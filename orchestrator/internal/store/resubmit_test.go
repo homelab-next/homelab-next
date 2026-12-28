@@ -99,7 +99,7 @@ func TestCreateResubmit_Refusals(t *testing.T) {
 	}{
 		{name: "unknown run", parent: "nope", kind: RefusalNotFound, reason: RefuseUnknownRun},
 		{name: "another caller's run", setup: func(t *testing.T, s *Store) { failedRun(t, s, "p", "bob", StateFailed, FailureCapacity) }, parent: "p",
-			check: ResubmitCheck{MayAccess: func(owner string) bool { return owner == "alice" }}, kind: RefusalNotFound, reason: RefuseUnknownRun},
+			check: ResubmitCheck{MayAccess: func(owner, _ string) bool { return owner == "alice" }}, kind: RefusalNotFound, reason: RefuseUnknownRun},
 		{name: "agent_key mismatch", setup: func(t *testing.T, s *Store) { failedRun(t, s, "p", "", StateFailed, FailureCapacity) }, parent: "p",
 			job: func(j *Job) { j.AgentKey = "other" }, kind: RefusalUnprocessable, reason: RefuseAgentKeyMismatch},
 		{name: "still running", setup: func(t *testing.T, s *Store) { failedRun(t, s, "p", "", StateRunning, "") }, parent: "p", kind: RefusalUnprocessable, reason: RefuseNotFailed},

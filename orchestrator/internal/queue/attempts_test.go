@@ -359,3 +359,11 @@ func TestShutdownRetry_OnlyForCanceledContext(t *testing.T) {
 		t.Errorf("reason = %q", r2.job("run-2").LocalFailedReason)
 	}
 }
+
+// The scheduler's own retry is for whom its parent was (ADR-0045 decision 9).
+func TestRetryOf_KeepsTheSubmitterAndTheActor(t *testing.T) {
+	got := retryOf(&store.Job{RunID: "p", SubmittedBy: "broker", OnBehalfOf: "profile:alpha"})
+	if got.SubmittedBy != "broker" || got.OnBehalfOf != "profile:alpha" {
+		t.Errorf("retry = %q for %q", got.SubmittedBy, got.OnBehalfOf)
+	}
+}

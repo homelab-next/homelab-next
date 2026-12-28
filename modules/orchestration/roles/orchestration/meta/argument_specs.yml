@@ -403,6 +403,15 @@ argument_specs:
         type: str
         description: 'secret: reference of the broker''s jobs token (ORCHESTRATOR_JOBS_TOKEN).'
         default: secret:orchestration/jobs-token
+      orchestration_broker_names_actors:
+        type: bool
+        description: 'The broker''s token may name the actor a job is for (ADR-0045 decision 9). Written only when the pinned binary reads the key.'
+        default: true
+      orchestration_broker_resubmit_actors:
+        type: list
+        elements: str
+        description: 'Actors that, named by the broker, may resubmit any run it submitted (the retry of failed jobs): no read, no cancel. Rendered only with orchestration_broker_names_actors.'
+        default: [profile:workflow-agents]
       orchestration_status_ref:
         type: str
         description: 'secret: reference of the status hub''s read token.'

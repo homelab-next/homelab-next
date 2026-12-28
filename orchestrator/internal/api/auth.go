@@ -15,12 +15,16 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/homelab-next/homelab-next/orchestrator/internal/store"
 )
 
 // Authentication. Each caller has its own bearer token; the controller holds only each token's
@@ -39,6 +43,12 @@ import (
 //     be given to automation that must not restart the fleet (ADR-0047 decision 11).
 //   - admin: everything above for every caller's jobs, plus /admin/* and /debug/pprof/* (when
 //     served at all).
+//
+// Actors (ADR-0045 decision 9): a token with names_actors, the broker's, says in the
+// On-Behalf-Of header which actor a request is for. The job it submits is recorded for that
+// actor, and a read or cancel that names one reaches only that actor's jobs, whatever else the
+// token may do. Without the header a jobs token reaches only its own jobs submitted for no
+// actor. A token without names_actors that sends the header is refused.
 //
 // Open, no token: GET /healthz, GET /health (whether the fleet is stopped, and by which switch) and GET /admin/backend-health (whose error text only an admin
 // token sees), so a liveness probe and a status page need no credential.
@@ -66,7 +76,16 @@ type TokenEntry struct {
 	Caller string   `yaml:"caller"`
 	SHA256 string   `yaml:"sha256"`
 	Scopes []string `yaml:"scopes"`
+	// NamesActors lets this caller name the actor a request is for (ActorHeader).
+	NamesActors bool `yaml:"names_actors,omitempty"`
+	// ResubmitActors are the actors that, named by this caller, may resubmit any run the
+	// caller submitted, whoever it was for (the retry of failed jobs). It gives no read and
+	// no cancel. Only with names_actors.
+	ResubmitActors []string `yaml:"resubmit_actors,omitempty"`
 }
+
+// OptionalTokenKeys are the keys of a TokenEntry a controller of an earlier release refuses.
+func OptionalTokenKeys() []string { return []string{"names_actors", "resubmit_actors"} }
 
 type tokensFile struct {
 	Tokens []TokenEntry `yaml:"tokens"`
@@ -76,6 +95,9 @@ type credential struct {
 	caller string
 	digest [sha256.Size]byte
 	scopes map[Scope]bool
+	// namesActors: the caller may send ActorHeader.
+	namesActors    bool
+	resubmitActors []string
 }
 
 // Authenticator checks bearer tokens against a set of digests. Reload swaps the set atomically,
@@ -165,7 +187,18 @@ func parseTokensFile(path string) ([]credential, error) {
 				return nil, fmt.Errorf("api tokens file %s: caller %q: unknown scope %q (want jobs, read, status, metrics, stop or admin)", path, t.Caller, s)
 			}
 		}
-		out = append(out, credential{caller: t.Caller, digest: d, scopes: scopes})
+		if t.NamesActors && !scopes[ScopeJobs] && !scopes[ScopeAdmin] {
+			return nil, fmt.Errorf("api tokens file %s: caller %q: names_actors needs the jobs or admin scope", path, t.Caller)
+		}
+		if len(t.ResubmitActors) > 0 && !t.NamesActors {
+			return nil, fmt.Errorf("api tokens file %s: caller %q: resubmit_actors needs names_actors", path, t.Caller)
+		}
+		for _, a := range t.ResubmitActors {
+			if !validActor(a) {
+				return nil, fmt.Errorf("api tokens file %s: caller %q: resubmit_actors: %q is not an actor's name", path, t.Caller, a)
+			}
+		}
+		out = append(out, credential{caller: t.Caller, digest: d, scopes: scopes, namesActors: t.NamesActors, resubmitActors: t.ResubmitActors})
 	}
 	return out, nil
 }
@@ -232,7 +265,7 @@ func (a *Authenticator) authenticate(token string) *credential {
 }
 
 func (c *credential) principal() principal {
-	return principal{caller: c.caller, admin: c.scopes[ScopeAdmin], read: c.scopes[ScopeRead]}
+	return principal{caller: c.caller, admin: c.scopes[ScopeAdmin], read: c.scopes[ScopeRead], mayName: c.namesActors, resubmitActors: c.resubmitActors}
 }
 
 func (c *credential) allows(s Scope) bool { return c.scopes[ScopeAdmin] || c.scopes[s] }
@@ -277,7 +310,50 @@ type principal struct {
 	caller  string
 	admin   bool
 	read    bool
-	authOff bool // the API is served without authentication: every job is every request's
+	authOff bool   // the API is served without authentication: every job is every request's
+	mayName bool   // the token may name an actor
+	actor   string // the actor this request is for, "" for none
+	// resubmitActors: named as the actor, these may resubmit any run of the caller's.
+	resubmitActors []string
+}
+
+// ActorHeader names the actor a request is made for.
+const ActorHeader = "On-Behalf-Of"
+
+// maxActorLen bounds an actor's name.
+const maxActorLen = 128
+
+// withActor gives p the actor r names: false, with the answer written, when the token may not
+// name one or the header is not one name of printable ASCII.
+func withActor(w http.ResponseWriter, r *http.Request, p *principal) bool {
+	got, present := r.Header[ActorHeader]
+	if !present {
+		return true
+	}
+	if !p.mayName && !p.authOff {
+		log.Printf("api: caller %q may not name an actor (%q %q)", p.caller, r.Method, r.URL.Path)
+		http.Error(w, "the token may not name an actor", http.StatusForbidden)
+		return false
+	}
+	if len(got) != 1 || !validActor(got[0]) {
+		http.Error(w, ActorHeader+" must be one name of at most "+strconv.Itoa(maxActorLen)+" printable characters, no space or comma", http.StatusBadRequest)
+		return false
+	}
+	p.actor = got[0]
+	return true
+}
+
+// validActor is one name of printable ASCII. A comma is refused: HTTP may join a repeated
+// header into one value with commas.
+func validActor(a string) bool {
+	return a != "" && len(a) <= maxActorLen &&
+		strings.IndexFunc(a, func(c rune) bool { return c < '!' || c > '~' || c == ',' }) < 0
+}
+
+// actorFrom returns the actor the request is for, or "".
+func actorFrom(ctx context.Context) string {
+	p, _ := principalFrom(ctx)
+	return p.actor
 }
 
 // CallerFrom returns the authenticated caller, or "" with auth off or on an open route.
@@ -293,30 +369,46 @@ func principalFrom(ctx context.Context) (principal, bool) {
 	return p, ok
 }
 
-// mayAccessJob reports whether the request may read or cancel a job owned by submittedBy: always
-// with auth off (the explicit auth-off principal), always for admin, otherwise only its
-// submitter. A request with no principal at all (a route reached without the handler NewHandler
-// builds) may access nothing.
-func mayAccessJob(ctx context.Context, submittedBy string) bool {
+// mayAccessJob reports whether the request may read or cancel a job submitted by submittedBy for
+// the actor onBehalfOf. A request that names an actor reaches that actor's jobs only. Beyond that:
+// everything with auth off (the explicit auth-off principal) and for admin, otherwise only the
+// caller's own jobs, and only those for the actor it named (none when it named none). A request
+// with no principal at all (a route reached without the handler NewHandler builds) may access
+// nothing.
+func mayAccessJob(ctx context.Context, submittedBy, onBehalfOf string) bool {
+	p, ok := principalFrom(ctx)
+	if !ok || (p.actor != "" && p.actor != onBehalfOf) {
+		return false
+	}
+	return p.authOff || p.admin || (p.caller != "" && p.caller == submittedBy && p.actor == onBehalfOf)
+}
+
+// mayResubmit reports whether the request may resubmit such a job: one it may access, or any
+// job of the caller's when the actor it names is one of the token's resubmit_actors.
+func mayResubmit(ctx context.Context, submittedBy, onBehalfOf string) bool {
+	if mayAccessJob(ctx, submittedBy, onBehalfOf) {
+		return true
+	}
+	p, ok := principalFrom(ctx)
+	return ok && p.caller != "" && p.caller == submittedBy && p.actor != "" && slices.Contains(p.resubmitActors, p.actor)
+}
+
+// listFilter narrows f to what GET /jobs may show the request, by mayAccessJob's rule; a read
+// token that names no actor lists every job. false for a request with no principal: it lists
+// nothing.
+func listFilter(ctx context.Context, f *store.ListFilter) bool {
 	p, ok := principalFrom(ctx)
 	if !ok {
 		return false
 	}
-	return p.authOff || p.admin || (p.caller != "" && p.caller == submittedBy)
-}
-
-// listOwnerFilter is the owner GET /jobs keeps: none with auth off, for admin and for a read
-// token; else the caller's own. allowed is false for a request with no principal: it lists
-// nothing.
-func listOwnerFilter(ctx context.Context) (owner string, restricted, allowed bool) {
-	p, ok := principalFrom(ctx)
-	switch {
-	case !ok:
-		return "", true, false
-	case p.authOff || p.admin || p.read:
-		return "", false, true
+	if p.actor != "" {
+		f.OnBehalfOf = &p.actor
 	}
-	return p.caller, true, true
+	if p.authOff || p.admin || p.read {
+		return true
+	}
+	f.SubmittedBy, f.OnBehalfOf = p.caller, &p.actor
+	return true
 }
 
 // authOffPrincipal is every request's principal when the API is served without authentication.
@@ -325,7 +417,11 @@ var authOffPrincipal = principal{authOff: true}
 // withAuthOff gives every request the auth-off principal.
 func withAuthOff(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), callerKey{}, authOffPrincipal)))
+		p := authOffPrincipal
+		if !withActor(w, r, &p) {
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), callerKey{}, p)))
 	})
 }
 
@@ -367,7 +463,11 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 			http.Error(w, fmt.Sprintf("the token lacks the %s scope", need), http.StatusForbidden)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), callerKey{}, c.principal())))
+		p := c.principal()
+		if !withActor(w, r, &p) {
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), callerKey{}, p)))
 	})
 }
 

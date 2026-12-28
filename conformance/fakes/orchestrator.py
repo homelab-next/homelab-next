@@ -80,6 +80,7 @@ class FakeOrchestrator:
             "fleet-stop",
             "budgets",
             "trace",
+            "auth",
         }
     )
     cancel_grace_s = 0.01  # every release is synchronous here; this only bounds a leak's wait
@@ -99,6 +100,7 @@ class FakeOrchestrator:
         self._timers: list[threading.Timer] = []
         self._stopped = False  # kept through a restart
         self._traces = itertools.count(1)
+        self._actors: dict[str, str | None] = {}  # run id -> whom it was submitted for
 
     # ---------------------------------------------------------------- contract
     def define(
@@ -198,6 +200,19 @@ class FakeOrchestrator:
             elif r["state"] == "running":
                 self._stop(run_id, "cancelled", None, why="cancel")
             return self._status(run_id)
+
+    # ---------------------------------------------------------------- auth
+    def as_caller(self, token, *, actor=None):
+        return _FakeCaller(self, token, actor)
+
+    def _refuses_anonymous(self) -> bool:
+        return True
+
+    def _refuses_read_administration(self) -> bool:
+        return True
+
+    def _hides(self, run_id: str, actor: str | None) -> bool:
+        return run_id not in self._actors or self._actors[run_id] != actor
 
     # ---------------------------------------------------------------- admission
     def capacity(self) -> Capacity:
@@ -485,6 +500,84 @@ class FakeOrchestrator:
                 r["state"], r["error"] = "failed", "orchestrator restarted: worker lost"
         self._holds.clear()  # rebuilt from live workers, and there are none
         self._cv.notify_all()
+
+
+class _FakeCaller:
+    """The fake as one caller (feature ``auth``)."""
+
+    def __init__(self, o: FakeOrchestrator, token: str | None, actor: str | None) -> None:
+        self._o, self._token, self._actor = o, token, actor
+
+    def _authenticate(self) -> None:
+        if self._token is None and self._o._refuses_anonymous():
+            raise PermissionError("no token")
+
+    def _write(self) -> None:
+        self._authenticate()
+        if self._token == "read":
+            raise PermissionError("a read token changes nothing")
+
+    def _own(self, run_id: str) -> None:
+        self._write()
+        if self._token is not None and self._o._hides(run_id, self._actor):
+            raise UnknownJob(run_id)
+
+    def submit(self, name, params, *, idempotency_key):
+        self._write()
+        key = f"{self._actor or ''}\x1f{idempotency_key}"
+        run_id = self._o.submit(name, params, idempotency_key=key)
+        self._o._actors[run_id] = self._actor
+        return run_id
+
+    def wait(self, run_id, timeout=5.0):
+        self._own(run_id)
+        return self._o.wait(run_id, timeout)
+
+    def cancel(self, run_id):
+        self._own(run_id)
+        return self._o.cancel(run_id)
+
+    def runs(self, state=None):
+        self._authenticate()
+        return [
+            r
+            for r in self._o.runs(state)
+            if self._token != "jobs" or not self._o._hides(r.run_id, self._actor)
+        ]
+
+    def drain(self):
+        self._administer()
+
+    def reload(self):
+        self._administer()
+
+    def _administer(self) -> None:
+        self._authenticate()
+        if self._token is not None and (
+            self._token != "read" or self._o._refuses_read_administration()
+        ):
+            raise PermissionError("needs the admin scope")
+
+
+class AnonymousAcceptedOrchestrator(FakeOrchestrator):
+    """Defect: a call without a token is served."""
+
+    def _refuses_anonymous(self) -> bool:
+        return False
+
+
+class ReadAdministersOrchestrator(FakeOrchestrator):
+    """Defect: a read token may drain a backend and reload the definitions."""
+
+    def _refuses_read_administration(self) -> bool:
+        return False
+
+
+class JobsSeeEveryActorOrchestrator(FakeOrchestrator):
+    """Defect: a jobs token reads and cancels any actor's run."""
+
+    def _hides(self, run_id: str, actor: str | None) -> bool:
+        return False
 
 
 class NoDedupeOrchestrator(FakeOrchestrator):

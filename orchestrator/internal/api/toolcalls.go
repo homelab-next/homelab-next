@@ -27,12 +27,15 @@ type ToolCallsResponse struct {
 }
 
 // handleToolCalls serves a run's tool calls to whoever may read the run, and to a read token,
-// which lists every run and gets no task or answer here either.
+// which lists every run and gets no task or answer here either. A request that names an actor
+// gets that actor's runs only, with a read token too (listFilter's rule).
 func handleToolCalls(s *store.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		j, err := s.GetJob(r.PathValue("id"))
 		if err == nil {
-			if p, _ := principalFrom(r.Context()); !p.read && !mayAccessJob(r.Context(), j.SubmittedBy) {
+			p, _ := principalFrom(r.Context())
+			byRead := p.read && (p.actor == "" || p.actor == j.OnBehalfOf)
+			if !byRead && !mayAccessJob(r.Context(), j.SubmittedBy, j.OnBehalfOf) {
 				err = store.ErrNotFound
 			}
 		}

@@ -166,7 +166,7 @@ prompt_contracts: []
 api_max_unfinished_per_caller: {{ orchestration_api_max_unfinished_per_caller | int }}
 api_auth:
   enabled: true
-  tokens_file: {{ orchestration_callers_yaml | to_json }}
+  tokens_file: {{ (orchestration_callers_check_yaml if orchestration_controller_check_copy | default(false) | bool else orchestration_callers_yaml) | to_json }}
 {% if orchestration_events_forwarder_url != '' %}
 events:
   forwarder_url: {{ orchestration_events_forwarder_url | to_json }}

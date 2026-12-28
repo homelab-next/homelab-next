@@ -366,7 +366,7 @@ subject also carries the hooks that add and withdraw records, so a live platform
 contract (clauses f-j): priority ordering (a SHOULD, needing a reported limit), shadow runs on the
 shadow lane only with one unfinished per job, placement constraints (tags, minimum context,
 exclusive), local-only jobs never re-run on cloud, a run list with each run once in its
-state, the fleet stop, run budgets and run traces. Each of its checks requires its own feature, so a target that declares none of them skips
+state, the fleet stop, run budgets, run traces and authentication. Each of its checks requires its own feature, so a target that declares none of them skips
 the suite ([orchestration-controller.md](orchestration-controller.md)). It is a suite of its own
 because the `orchestration` suite would reach the 24-check ceiling with these checks. Its priority check is a
 `should` (ordering is observable only while one slot is free), so its defect, a queue served first

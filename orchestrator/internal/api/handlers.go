@@ -13,6 +13,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/homelab-next/homelab-next/orchestrator/internal/store"
@@ -80,13 +81,15 @@ type SubmitError struct {
 // JobResponse is GET /jobs/{id}'s body.
 type JobResponse struct {
 	// Recall is the incident recall the run belongs to.
-	Recall            string     `json:"recall,omitempty"`
-	Routine           bool       `json:"routine,omitempty"`
-	RunID             string     `json:"run_id"`
-	AgentKey          string     `json:"agent_key"`
-	State             string     `json:"state"`
-	Priority          int        `json:"priority"`
-	Shadow            bool       `json:"shadow"`
+	Recall   string `json:"recall,omitempty"`
+	Routine  bool   `json:"routine,omitempty"`
+	RunID    string `json:"run_id"`
+	AgentKey string `json:"agent_key"`
+	State    string `json:"state"`
+	Priority int    `json:"priority"`
+	Shadow   bool   `json:"shadow"`
+	// OnBehalfOf is the actor the run was submitted for, when one was named.
+	OnBehalfOf        string     `json:"on_behalf_of,omitempty"`
 	TaskDescription   string     `json:"task_description,omitempty"`
 	CloudFallbackUsed bool       `json:"cloud_fallback_used"`
 	LocalFailedReason string     `json:"local_failed_reason,omitempty"`
@@ -261,6 +264,10 @@ func handleSubmit(s *store.Store, agentKnown func(string) bool, limits store.Sub
 			}
 			req.IdempotencyKey = h
 		}
+		if strings.ContainsRune(req.IdempotencyKey, 0x1f) {
+			http.Error(w, "the idempotency key holds a control character", http.StatusBadRequest)
+			return
+		}
 		if len(req.IdempotencyKey) > store.MaxIdempotencyKeyLen {
 			http.Error(w, "the idempotency key is longer than "+strconv.Itoa(store.MaxIdempotencyKeyLen)+" bytes", http.StatusBadRequest)
 			return
@@ -305,12 +312,12 @@ func handleSubmit(s *store.Store, agentKnown func(string) bool, limits store.Sub
 			RunID: newRunID(), AgentKey: req.AgentKey, ProfileID: req.ProfileID, Priority: req.Priority,
 			State: store.StateQueued, Shadow: req.Shadow, IdempotencyKey: req.IdempotencyKey,
 			CreatedAt: time.Now().UTC(), TaskDescription: req.TaskDescription,
-			SubmittedBy: CallerFrom(ctx), RetryOfRunID: req.RetryOfRunID, Routine: req.Routine,
+			SubmittedBy: CallerFrom(ctx), OnBehalfOf: actorFrom(ctx), RetryOfRunID: req.RetryOfRunID, Routine: req.Routine,
 		}
 		create := func() {
 			if req.RetryOfRunID != "" {
 				err = s.CreateResubmit(j, store.ResubmitCheck{
-					MayAccess: func(submittedBy string) bool { return mayAccessJob(ctx, submittedBy) },
+					MayAccess: func(submittedBy, onBehalfOf string) bool { return mayResubmit(ctx, submittedBy, onBehalfOf) },
 					Reason:    req.Reason,
 					Limits:    limits,
 				})
@@ -356,19 +363,19 @@ func handleSubmit(s *store.Store, agentKnown func(string) bool, limits store.Sub
 	}
 }
 
-// keyOwner is the submitter a replayed key is looked up under: the store keeps a caller's resubmit
-// under its parent's owner (an admin resubmitting another caller's run), so a replay is looked up
+// keyOwner is the submitter and actor a replayed key is looked up under: the store keeps a
+// caller's resubmit under its parent's (an admin resubmitting another caller's run), so a replay is looked up
 // there once the caller may see the parent, and under the caller's own name otherwise.
-func keyOwner(ctx context.Context, s *store.Store, req *SubmitRequest) string {
-	owner := CallerFrom(ctx)
+func keyOwner(ctx context.Context, s *store.Store, req *SubmitRequest) (string, string) {
+	owner, actor := CallerFrom(ctx), actorFrom(ctx)
 	if req.RetryOfRunID == "" {
-		return owner
+		return owner, actor
 	}
 	parent, err := s.GetJob(req.RetryOfRunID)
-	if err != nil || !mayAccessJob(ctx, parent.SubmittedBy) {
-		return owner
+	if err != nil || !mayResubmit(ctx, parent.SubmittedBy, parent.OnBehalfOf) {
+		return owner, actor
 	}
-	return parent.SubmittedBy
+	return parent.SubmittedBy, parent.OnBehalfOf
 }
 
 // answerReplay answers a submit whose idempotency key is taken: 200 with the key's run when the
@@ -376,8 +383,9 @@ func keyOwner(ctx context.Context, s *store.Store, req *SubmitRequest) string {
 // the same lane: a resubmit takes its parent's lane, whatever the request said), 422 when the key
 // was used for a different submit.
 func answerReplay(w http.ResponseWriter, ctx context.Context, s *store.Store, req *SubmitRequest) {
-	existing, err := s.FindByIdempotencyKey(keyOwner(ctx, s, req), req.IdempotencyKey)
-	if err != nil || !mayAccessJob(ctx, existing.SubmittedBy) {
+	owner, actor := keyOwner(ctx, s, req)
+	existing, err := s.FindByActorKey(owner, actor, req.IdempotencyKey)
+	if err != nil || !mayReplay(ctx, req, existing) {
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			log.Printf("api: replay lookup: %v", err)
 		}
@@ -392,10 +400,24 @@ func answerReplay(w http.ResponseWriter, ctx context.Context, s *store.Store, re
 	writeJSON(w, http.StatusOK, SubmitResponse{RunID: existing.RunID, RetryOfRunID: existing.RetryOfRunID})
 }
 
+// mayReplay reports whether a repeated submit may be answered with existing's run id: a job the
+// request may access; the submitter's own job for no actor (its key sent before the upgrade, or
+// before the caller named actors, and sent again); or a retry the request may make of the same parent.
+func mayReplay(ctx context.Context, req *SubmitRequest, existing *store.Job) bool {
+	if mayAccessJob(ctx, existing.SubmittedBy, existing.OnBehalfOf) {
+		return true
+	}
+	if existing.OnBehalfOf == "" && existing.SubmittedBy == CallerFrom(ctx) {
+		return true
+	}
+	return req.RetryOfRunID != "" && existing.RetryOfRunID == req.RetryOfRunID &&
+		mayResubmit(ctx, existing.SubmittedBy, existing.OnBehalfOf)
+}
+
 // jobFor reads runID for the request: another caller's job is a 404, like none.
 func jobFor(w http.ResponseWriter, r *http.Request, s *store.Store) (*store.Job, bool) {
 	j, err := s.GetJob(r.PathValue("id"))
-	if err == nil && !mayAccessJob(r.Context(), j.SubmittedBy) {
+	if err == nil && !mayAccessJob(r.Context(), j.SubmittedBy, j.OnBehalfOf) {
 		err = store.ErrNotFound
 	}
 	switch {
@@ -417,7 +439,7 @@ func handleGetJob(s *store.Store) http.HandlerFunc {
 			return
 		}
 		writeJSON(w, http.StatusOK, JobResponse{
-			Recall: j.Recall, Routine: j.Routine,
+			Recall: j.Recall, Routine: j.Routine, OnBehalfOf: j.OnBehalfOf,
 			RunID: j.RunID, AgentKey: j.AgentKey, State: string(j.State), Priority: j.Priority, Shadow: j.Shadow,
 			TaskDescription: j.TaskDescription, CloudFallbackUsed: j.CloudFallbackUsed, LocalFailedReason: j.LocalFailedReason,
 			CreatedAt: j.CreatedAt, StartedAt: j.StartedAt, FinishedAt: j.FinishedAt, Attempts: j.Attempts,

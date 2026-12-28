@@ -269,7 +269,11 @@ def test_the_harness_config_gives_sessions_only_the_pid_directory(tmp_path):
     # the API's authentication is on; the controller gets the digest, and no session the token
     assert cfg["api_auth"] == {"enabled": True, "tokens_file": str(tmp_path / "api-tokens.yaml")}
     token = harness.caller_token(tmp_path)
-    [caller] = yaml.safe_load((tmp_path / "api-tokens.yaml").read_text())["tokens"]
+    caller, reader, namer = yaml.safe_load((tmp_path / "api-tokens.yaml").read_text())["tokens"]
+    # the two `auth` callers hold their own tokens: only the second may name an actor
+    assert [reader["scopes"], namer["scopes"]] == [["read"], ["jobs"]]
+    assert namer["names_actors"] is True and "names_actors" not in caller | reader
+    assert len({caller["sha256"], reader["sha256"], namer["sha256"]}) == 3
     assert caller["sha256"] == hashlib.sha256(token.encode()).hexdigest() and len(token) == 64
     assert harness.TOKEN_ENV not in cfg["runner"]["env_allowlist"]
     assert (tmp_path / "api.token").stat().st_mode & 0o077 == 0

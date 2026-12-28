@@ -166,14 +166,41 @@ func TestCheck_EachRefusal(t *testing.T) {
 	}
 }
 
-// The check reads no secret: a tokens file it could not even parse passes, and nothing of it is
-// printed.
-func TestCheck_ReadsNoSecretFile(t *testing.T) {
+// The check reads the tokens file as serve does, so a file serve would not start on is refused
+// before anything is reloaded: an entry with a key this binary does not know, a broken file. No
+// value of it is printed.
+func TestCheck_ReadsTheTokensFileAsServeDoes(t *testing.T) {
+	entry := "  - {caller: operator, sha256: " + digest("token-one") + ", scopes: [jobs]"
+	for name, c := range map[string]struct{ body, want string }{
+		"a key of a later release": {"tokens:\n" + entry + ", names_things: true}\n", "names_things"},
+		"the second entry":         {"tokens:\n" + entry + "}\n  - {caller: b, sha256: x, scopes: [jobs]}\n", "sha256"},
+		"a token for a list":       {"tokens: SECRET-MARKER-VALUE\n", "parse the api tokens file"},
+		"no tokens":                {"tokens: []\n", "lists no tokens"},
+	} {
+		cfg, dir := siteConfig(t, nil)
+		writeFile(t, filepath.Join(dir, "api-tokens.yaml"), c.body, 0o600)
+		code, out, errs := runCmd(t, "check", "--config", cfg)
+		if code != exitProblem || !strings.Contains(out, c.want) || strings.Contains(out+errs, "SECRET-") {
+			t.Errorf("%s: check = %d\n%s%s", name, code, out, errs)
+		}
+	}
+}
+
+// The deploy asks which optional keys this binary reads before it writes them.
+func TestTokenKeys(t *testing.T) {
+	code, out, _ := runCmd(t, "token-keys")
+	if code != exitOK || out != "names_actors\nresubmit_actors\n" {
+		t.Errorf("token-keys = %d %q", code, out)
+	}
+	if code, _, _ := runCmd(t, "token-keys", "extra"); code != exitUsage {
+		t.Errorf("an argument: %d", code)
+	}
+	// each key it names is one the loader reads
 	cfg, dir := siteConfig(t, nil)
-	writeFile(t, filepath.Join(dir, "api-tokens.yaml"), "SECRET-MARKER: [unparsed\n", 0o600)
-	code, out, errs := runCmd(t, "check", "--config", cfg)
-	if code != exitOK || strings.Contains(out+errs, "SECRET-MARKER") {
-		t.Fatalf("check = %d\n%s%s", code, out, errs)
+	writeFile(t, filepath.Join(dir, "api-tokens.yaml"), "tokens:\n  - {caller: b, sha256: "+digest("t")+
+		", scopes: [jobs], names_actors: true, resubmit_actors: [a]}\n", 0o600)
+	if code, out, errs := runCmd(t, "check", "--config", cfg); code != exitOK {
+		t.Errorf("check = %d\n%s%s", code, out, errs)
 	}
 }
 

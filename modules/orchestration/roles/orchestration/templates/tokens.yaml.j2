@@ -3,5 +3,5 @@
 # hex), never the token.
 tokens:
 {% for c in orchestration_callers %}
-  - {caller: {{ c.name | to_json }}, sha256: {{ lookup('hnx_secret', c.secret) | hash('sha256') | to_json }}, scopes: {{ c.scopes | to_json }}}
+  - {caller: {{ c.name | to_json }}, sha256: {{ lookup('hnx_secret', c.secret) | hash('sha256') | to_json }}, scopes: {{ c.scopes | to_json }}{% if c.names_actors | default(false) | bool and 'names_actors' in orchestration_token_keys %}, names_actors: true{% if c.resubmit_actors | default([]) and 'resubmit_actors' in orchestration_token_keys %}, resubmit_actors: {{ c.resubmit_actors | to_json }}{% endif %}{% endif %}}
 {% endfor %}

@@ -258,6 +258,14 @@ orchestration_admin_ref: secret:orchestration/admin-token
 orchestration_jobs_ref: secret:orchestration/jobs-token
 orchestration_status_ref: secret:orchestration/status-token
 orchestration_metrics_ref: secret:orchestration/metrics-token
+# ADR-0045 decision 9: the broker's token names the actor each job is for (names_actors in the
+# tokens file). A handler from before actors sends none and is unaffected. Written only when the
+# pinned binary says it reads the key (`controller token-keys`).
+orchestration_broker_names_actors: true
+# The actors that, named by the broker, may resubmit any run it submitted, whoever it was for: the
+# retry of failed jobs (workflows/packs/agent-job-retry.yml runs as this one). No read, no cancel.
+# Rendered only while the token names actors.
+orchestration_broker_resubmit_actors: [profile:workflow-agents]
 # further callers: [{name, secret, scopes}]. A page that shows only the queue's counts needs no more
 # than scopes: [status] (a controller older than that scope refuses the tokens file)
 orchestration_extra_callers: []

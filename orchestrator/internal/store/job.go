@@ -114,6 +114,11 @@ type Job struct {
 	// SubmittedBy is the authenticated caller that submitted the job; empty with the API's
 	// auth off. A retry belongs to its parent's submitter.
 	SubmittedBy string
+	// OnBehalfOf is the actor that caller submitted the job for (ADR-0045 decision 9), given
+	// only by a token that may name one; "" when none was named, and on a run from before the
+	// column. A retry keeps its parent's. An idempotency key is scoped to it too, and a key of
+	// no actor's run also answers the same submitter's actors.
+	OnBehalfOf string
 
 	// FailureClass is why a failed run failed (a Failure* constant), recorded by the failing
 	// transition; "" when none was recorded. FailureReason reads it, and covers budget_killed

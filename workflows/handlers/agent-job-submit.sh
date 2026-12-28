@@ -21,6 +21,10 @@
 # resolved by the broker the same way, the controller's jobs scope) goes as the Authorization
 # header through a 0600 header file in the run's private TMPDIR, so it is never in curl's argv
 # (visible to every local user in ps) nor in a log line.
+# The actor the broker is serving (HNX_BROKER_ACTOR, which the broker sets from the peer, never
+# from the request) goes as the On-Behalf-Of header: the controller records the job for that actor
+# (ADR-0045 decision 9).  Its token must be one the controller's tokens file marks names_actors,
+# else the controller answers 403.  Without the variable (no broker) no header is sent.
 #
 # What the controller answers, and what this handler makes of it:
 #   2xx                    queued, or the idempotency key's original run (a replay): success
@@ -32,8 +36,8 @@
 #   429                    back-pressure (one unfinished shadow job per agent; the body is plain text):
 #                          a clean skip, `{"skipped": "back-pressure"}`, exit 0, so a firing that lands
 #                          while the last one runs is dropped, not retried or paged
-#   401, 403               the controller refused the token (missing, wrong, or without the jobs
-#                          scope): failure, logged, exit 1
+#   401, 403               the controller refused the token (missing, wrong, without the jobs
+#                          scope, or not one that may name an actor): failure, logged, exit 1
 #   anything else (400 input_unsupported is a defect in the pack; 5xx; no answer): failure, exit 1
 set -eu
 url=${ORCHESTRATOR_JOBS_URL:?the broker did not hand over ORCHESTRATOR_JOBS_URL}
@@ -48,6 +52,13 @@ case $token in
     exit 1
     ;;
 esac
+actor=${HNX_BROKER_ACTOR:-}
+case $actor in
+  *"$nl"* | *"$cr"* | *' '* | *,*)
+    echo "agent.job.submit: HNX_BROKER_ACTOR is not a single name" >&2
+    exit 1
+    ;;
+esac
 params=$(cat)
 # the schema restricts the key to [A-Za-z0-9._:-], so it is safe in a header as it stands
 key=$(printf '%s' "$params" | sed -n 's/.*"idempotency_key"[[:space:]]*:[[:space:]]*"\([A-Za-z0-9._:-]*\)".*/\1/p')
@@ -56,6 +67,7 @@ umask 077
 hdrs=$(mktemp "${TMPDIR:-/tmp}/agent-job-submit.XXXXXX")
 trap 'rm -f "$hdrs"' EXIT
 printf 'Authorization: Bearer %s\n' "$token" >"$hdrs"
+[ -z "$actor" ] || printf 'On-Behalf-Of: %s\n' "$actor" >>"$hdrs"
 out=$(printf '%s' "$params" | curl --silent --show-error --max-time 20 --proto '=https' \
   --header 'Content-Type: application/json' --header "Idempotency-Key: $key" --header "@$hdrs" \
   --data-binary @- --write-out "${nl}%{http_code}" -- "$url") || {
@@ -83,7 +95,7 @@ case $code in
     printf '{"skipped": "back-pressure", "status": 429}\n'
     ;;
   401 | 403)
-    echo "agent.job.submit: the controller refused the token: $code (ORCHESTRATOR_JOBS_TOKEN missing, wrong, or without the jobs scope)" >&2
+    echo "agent.job.submit: the controller refused the token: $code (ORCHESTRATOR_JOBS_TOKEN missing, wrong, without the jobs scope, or without names_actors)" >&2
     exit 1
     ;;
   404 | 422)

@@ -4,7 +4,7 @@
 # runner is the smoke session), the optional MCP catalog, the events token's environment file and
 # each backend's runner home. Every file is root's and read by the service group; the check
 # (check.yml) is the controller's own judgement of the whole set, run as the service user, before
-# controller.yaml is written and before anything restarts onto it.
+# controller.yaml and the live token digests are written and before anything restarts onto them.
 # The parent (/etc/hnx) is shared with every other module's configuration: file's state=directory would
 # create a missing parent with the restrictive owner and mode below, locking the other modules' service
 # users out of it. It is root's and traversable; only this module's own directory is restricted.
@@ -45,22 +45,43 @@
       is true (the gateway key then travels in clear)
   when: orchestration_gateway_id != ''
 
-- name: Write the controller's token digests
+# The controller refuses a tokens file with a key it does not know, at its next start, so the
+# installed binary is asked which optional keys it reads before the file is rendered. `token-keys`
+# only prints; a binary from before it answers "unknown command" and does nothing else. Any failure
+# means it knows none.
+- name: Ask the pinned binary which optional keys its tokens file takes
+  ansible.builtin.command:
+    argv: "{{ orchestration_as_service + ['timeout', '30', orchestration_release_dir ~ '/controller', 'token-keys'] }}"
+  register: orchestration_token_keys_asked
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: [upgrade]
+
+- name: Note the keys it reads
+  ansible.builtin.set_fact:
+    orchestration_token_keys: >-
+      {{ orchestration_token_keys_asked.stdout_lines | default([])
+         if orchestration_token_keys_asked.rc | default(1) == 0 else [] }}
+  no_log: true
+  tags: [upgrade]
+
+- name: Say that this binary's tokens name no actors
+  ansible.builtin.debug:
+    msg: "orchestration: the pinned controller does not read names_actors: the tokens file is written without it, and jobs record no actor"
+  when: orchestration_broker_names_actors | bool and 'names_actors' not in orchestration_token_keys
+  tags: [upgrade]
+
+# The copy the controller checks (check.yml): the live file is written only once it is accepted.
+- name: Render the token digests the controller checks
   ansible.builtin.template:
     src: tokens.yaml.j2
-    dest: "{{ orchestration_callers_yaml }}"
+    dest: "{{ orchestration_callers_check_yaml }}"
     owner: "{{ orchestration_owner }}"
     group: "{{ orchestration_group }}"
     mode: "0640"
-  register: orchestration_digests_file
   no_log: true
   diff: false
-
-- name: Mark a reload of the token digests as owed
-  ansible.builtin.include_tasks: mark_owed.yml
-  vars:
-    orchestration_owed_file: "{{ orchestration_reload_owed_file }}"
-  when: orchestration_digests_file is changed
 
 # Not controller.yaml itself: that is written by check.yml only once the controller has accepted
 # this copy, so a refused configuration never replaces the one the running controller restarts on

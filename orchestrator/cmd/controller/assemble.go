@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/homelab-next/homelab-next/orchestrator/internal/accept"
+	"github.com/homelab-next/homelab-next/orchestrator/internal/api"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/backends"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/config"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/grants"
@@ -29,9 +30,12 @@ import (
 	"github.com/homelab-next/homelab-next/orchestrator/internal/runner/perprofile"
 )
 
+// quotedValue is a value a YAML error quotes.
+var quotedValue = regexp.MustCompile("`[^`]*`")
+
 // site is a configuration and everything loaded from the files it names: what check judges and
 // serve runs. Loading it opens no database, binds no port, reaches no network and reads no secret
-// file's contents.
+// file's contents (the tokens file, which holds digests only, is read).
 type site struct {
 	cfg      config.Config
 	dir      string // the configuration's directory: relative paths in it are read from here
@@ -198,8 +202,20 @@ func loadSite(path string) (*site, []error) {
 		}
 	}
 	if cfg.APIAuth.On() {
-		if err := checkSecretFile(s.path(cfg.APIAuth.TokensFile)); err != nil {
+		// read as serve reads it, every entry and unknown keys refused: a file the controller
+		// would not start on is found before anything is reloaded or restarted
+		path := s.path(cfg.APIAuth.TokensFile)
+		err := checkSecretFile(path)
+		if err == nil {
+			_, err = api.LoadAuthenticator(path)
+		}
+		switch {
+		case errors.Is(err, errUnreadable):
 			problems = append(problems, fmt.Errorf("api_auth.tokens_file: %w", err))
+		case err != nil:
+			// a YAML type error quotes the value it choked on: a token pasted where its digest
+			// belongs is never printed
+			problems = append(problems, fmt.Errorf("api_auth.tokens_file: %s", quotedValue.ReplaceAllString(err.Error(), "`...`")))
 		}
 	}
 	if cfg.LockPath != "" && anyInterlock(cfg.Backends) {

@@ -22,13 +22,16 @@ import time
 from typing import Any
 
 from conformance.fakes.orchestrator import (
+    AnonymousAcceptedOrchestrator,
     BestEffortPlacementOrchestrator,
     BudgetFromTextOrchestrator,
     BudgetRetriedOrchestrator,
     DeadlinePerAttemptOrchestrator,
     ExclusiveNotEnforcedOrchestrator,
     FakeOrchestrator,
+    JobsSeeEveryActorOrchestrator,
     LocalOnlyEscalatesOrchestrator,
+    ReadAdministersOrchestrator,
     RestartForgetsStopOrchestrator,
     ResubmitKeepsTraceOrchestrator,
     RetryIgnoresConstraintsOrchestrator,
@@ -47,6 +50,7 @@ from conformance.protocols.orchestration import (
     OrchestrationError,
     ShadowRunPending,
     Unavailable,
+    UnknownJob,
 )
 from homelabnext.conform.core import Mutant, Skip, Suite
 
@@ -56,10 +60,10 @@ from .orchestration import START_S, _drive, _Gate, _grace, _until
 SUITE = Suite(
     "orchestration-features",
     "optional orchestration features: priority, shadow runs, placement constraints, local-only "
-    "jobs, the run list, the fleet stop, run budgets and run traces",
+    "jobs, the run list, the fleet stop, run budgets, run traces and authentication",
     "conformance.protocols.orchestration:OrchestrationFeatures",
     tier="extended",
-    version="1.2.1",
+    version="1.3.0",
 )
 
 
@@ -609,11 +613,99 @@ def _(o):
     assert o.attempt_traces(second) == (new.trace_id,), "the attempt carried another trace"
 
 
+# ---------------------------------------------------------------- l. auth
+ALPHA, BETA = "profile:alpha", "profile:beta"
+
+
+def _ran(o, calls):
+    """A job of ``o``, and one finished run of it submitted for ALPHA; ``calls`` collects."""
+    name = uniq("job")
+    o.define(name, lambda p: calls.append(p.get("tag")) or "done")
+    alpha = o.as_caller("jobs", actor=ALPHA)
+    key = uniq("k")
+    run = alpha.submit(name, {"tag": "alpha"}, idempotency_key=key)
+    st = alpha.wait(run, timeout=START_S)
+    assert st.state == "succeeded", f"an actor's own run: {st}"
+    return name, key, run, alpha
+
+
+@SUITE.check(
+    "no-token-is-refused",
+    "a call without a token is refused unauthenticated and changes nothing",
+    requires=["auth"],
+    since="1.3",
+)
+def _(o):
+    calls: list[Any] = []
+    name, _key, run, _alpha = _ran(o, calls)
+    nobody = o.as_caller(None)
+    for what, call in (
+        ("submit", lambda: nobody.submit(name, {"tag": "nobody"}, idempotency_key=uniq("k"))),
+        ("list", nobody.runs),
+        ("read", lambda: nobody.wait(run, timeout=0)),
+        ("cancel", lambda: nobody.cancel(run)),
+        ("drain", nobody.drain),
+        ("reload", nobody.reload),
+    ):
+        raises(call, f"{what} without a token", PermissionError)
+    assert calls == ["alpha"], f"a job ran that no token asked for: {calls}"
+
+
+@SUITE.check(
+    "read-token-cannot-drain-or-reload",
+    "a read token is refused the drain of a backend and the reload of the job definitions",
+    requires=["auth"],
+    since="1.3",
+)
+def _(o):
+    reader = o.as_caller("read")
+    raises(reader.drain, "drain with a read token", PermissionError)
+    raises(reader.reload, "reload with a read token", PermissionError)
+
+
+@SUITE.check(
+    "jobs-token-sees-only-its-actors-runs",
+    "a jobs token reads, cancels and lists only the runs of the actor it names; another's run "
+    "answers as one that does not exist, and its idempotency key finds nothing",
+    requires=["auth"],
+    since="1.3",
+)
+def _(o):
+    calls: list[Any] = []
+    name, key, run, alpha = _ran(o, calls)
+    for who, actor in (("another actor", BETA), ("no actor", None)):
+        other = o.as_caller("jobs", actor=actor)
+        raises(lambda c=other: c.wait(run, timeout=0), f"read by {who}", UnknownJob)
+        raises(lambda c=other: c.cancel(run), f"cancel by {who}", UnknownJob)
+        assert run not in {r.run_id for r in other.runs()}, f"{who} is shown the run"
+    assert run in {r.run_id for r in alpha.runs()}, "its own actor is not shown the run"
+    again = o.as_caller("jobs", actor=BETA).submit(name, {"tag": "beta"}, idempotency_key=key)
+    assert again != run, "another actor's idempotency key found the run"
+
+
 def make_fake():
     return FakeOrchestrator()
 
 
 MUTANTS = {
+    "anonymous-accepted": Mutant(
+        AnonymousAcceptedOrchestrator,
+        "no-token-is-refused",
+        "a call without a token is served",
+        features=frozenset({"auth"}),
+    ),
+    "read-administers": Mutant(
+        ReadAdministersOrchestrator,
+        "read-token-cannot-drain-or-reload",
+        "a read token drains a backend and reloads the definitions",
+        features=frozenset({"auth"}),
+    ),
+    "jobs-see-every-actor": Mutant(
+        JobsSeeEveryActorOrchestrator,
+        "jobs-token-sees-only-its-actors-runs",
+        "a jobs token reads and cancels any actor's run",
+        features=frozenset({"auth"}),
+    ),
     "shadow-retry-on-real-lane": Mutant(
         ShadowRetryOnRealLaneOrchestrator,
         "shadow-run-executes-only-on-the-shadow-lane",

@@ -405,11 +405,11 @@ func insertJobTx(tx *sql.Tx, j *Job, check *ResubmitCheck, lim *SubmitLimits) er
 		return ErrIdempotencyKeyTooLong
 	}
 	if j.IdempotencyKey != "" {
-		owner, err := keyOwner(tx, j, check)
+		owner, actor, err := keyOwner(tx, j, check)
 		if err != nil {
 			return err
 		}
-		if _, err := findByKey(tx, owner, j.IdempotencyKey); err == nil {
+		if _, err := findByKey(tx, owner, actor, j.IdempotencyKey); err == nil {
 			return ErrDuplicateIdempotencyKey
 		} else if !errors.Is(err, ErrNotFound) {
 			return fmt.Errorf("check idempotency key: %w", err)
@@ -451,16 +451,16 @@ func insertJobTx(tx *sql.Tx, j *Job, check *ResubmitCheck, lim *SubmitLimits) er
 			session_id, idempotency_key, created_at, started_at, deadline,
 			finished_at, result_path, evidence_refs, task_description, response_body,
 			retry_of_run_id, submitted_by, resubmits, parent_profile_revision, task_sha256, trace_id, parent_trace_id,
-			routine
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			routine, on_behalf_of
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		j.RunID, j.AgentKey, j.ProfileID, j.ProfileRevision, j.Priority, j.Seq, string(j.State),
 		boolToInt(j.Shadow), j.LocalAttempts, boolToInt(j.CloudFallbackUsed), j.LocalFailedReason,
-		j.SessionID, nullIfEmpty(j.IdempotencyKey), j.CreatedAt.Format(time.RFC3339Nano),
+		j.SessionID, nullIfEmpty(storedKey(j.OnBehalfOf, j.IdempotencyKey)), j.CreatedAt.Format(time.RFC3339Nano),
 		timePtrToString(j.StartedAt), timePtrToString(j.Deadline), timePtrToString(j.FinishedAt),
 		j.ResultPath, j.EvidenceRefs, j.TaskDescription, nullIfEmpty(j.ResponseBody),
 		nullIfEmpty(j.RetryOfRunID), nullIfEmpty(j.SubmittedBy), j.Resubmits, nullIfEmpty(j.ParentProfileRevision),
 		taskDigest(j.TaskDescription), nullIfEmpty(j.TraceID), nullIfEmpty(j.ParentTraceID),
-		boolToInt(j.Routine),
+		boolToInt(j.Routine), nullIfEmpty(j.OnBehalfOf),
 	)
 	if err != nil {
 		if j.IdempotencyKey != "" && strings.Contains(err.Error(), "idempotency") {
@@ -547,43 +547,70 @@ const MaxIdempotencyKeyLen = 128
 // ErrIdempotencyKeyTooLong: the key is longer than MaxIdempotencyKeyLen.
 var ErrIdempotencyKeyTooLong = fmt.Errorf("idempotency key longer than %d bytes", MaxIdempotencyKeyLen)
 
-// keyOwner is the submitter j's idempotency key is scoped to: the submitter the row will be
-// stored with. A caller's resubmit is stored under its parent's owner (checkCallerResubmit), so
-// its key is looked up there too, once the caller may see the parent; when it may not, the
-// caller's own name is used and checkResubmit refuses the resubmit as an unknown run.
-func keyOwner(tx *sql.Tx, j *Job, check *ResubmitCheck) (string, error) {
-	if j.RetryOfRunID == "" || check == nil {
-		return j.SubmittedBy, nil
+// keySeparator stands between the actor and the key in the idempotency_key column; a caller's
+// key may not hold it (the API refuses it).
+const keySeparator = "\x1f"
+
+// storedKey is the column's value for key: scoped to the actor a job was submitted for, so one
+// actor's key neither finds nor blocks another's run under the same submitter. Without an actor
+// it is the key itself, as on every row from before actors.
+func storedKey(onBehalfOf, key string) string {
+	if onBehalfOf == "" || key == "" {
+		return key
 	}
-	var owner sql.NullString
-	err := tx.QueryRow(`SELECT submitted_by FROM jobs WHERE run_id = ?`, j.RetryOfRunID).Scan(&owner)
-	if errors.Is(err, sql.ErrNoRows) {
-		return j.SubmittedBy, nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("read retry parent: %w", err)
-	}
-	if check.MayAccess != nil && !check.MayAccess(owner.String) {
-		return j.SubmittedBy, nil
-	}
-	return owner.String, nil
+	return onBehalfOf + keySeparator + key
 }
 
-func findByKey(q queryer, submittedBy, key string) (*Job, error) {
-	j, err := scanJob(q.QueryRow(`SELECT `+jobColumns+` FROM jobs WHERE COALESCE(submitted_by, '') = ? AND idempotency_key = ?`, submittedBy, key))
+// keyOwner is the submitter and actor j's idempotency key is scoped to: those the row will be
+// stored with. A caller's resubmit is stored under its parent's (checkCallerResubmit), so its
+// key is looked up there too, once the caller may see the parent; when it may not, the caller's
+// own are used and checkResubmit refuses the resubmit as an unknown run.
+func keyOwner(tx *sql.Tx, j *Job, check *ResubmitCheck) (submittedBy, onBehalfOf string, err error) {
+	if j.RetryOfRunID == "" || check == nil {
+		return j.SubmittedBy, j.OnBehalfOf, nil
+	}
+	var owner, actor sql.NullString
+	err = tx.QueryRow(`SELECT submitted_by, on_behalf_of FROM jobs WHERE run_id = ?`, j.RetryOfRunID).Scan(&owner, &actor)
+	if errors.Is(err, sql.ErrNoRows) {
+		return j.SubmittedBy, j.OnBehalfOf, nil
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("read retry parent: %w", err)
+	}
+	if check.MayAccess != nil && !check.MayAccess(owner.String, actor.String) {
+		return j.SubmittedBy, j.OnBehalfOf, nil
+	}
+	return owner.String, actor.String, nil
+}
+
+func findByKey(q queryer, submittedBy, onBehalfOf, key string) (*Job, error) {
+	j, err := scanJob(q.QueryRow(`SELECT `+jobColumns+` FROM jobs WHERE COALESCE(submitted_by, '') = ? AND idempotency_key = ? AND COALESCE(on_behalf_of, '') = ?`,
+		submittedBy, storedKey(onBehalfOf, key), onBehalfOf))
+	if errors.Is(err, sql.ErrNoRows) && onBehalfOf != "" {
+		// sent with no actor, before the upgrade or by a caller that named none yet: the same
+		// submitter's run for no actor, never another actor's
+		j, err = scanJob(q.QueryRow(`SELECT `+jobColumns+` FROM jobs WHERE COALESCE(submitted_by, '') = ? AND idempotency_key = ? AND COALESCE(on_behalf_of, '') = ''`,
+			submittedBy, key))
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	return j, err
 }
 
-// FindByIdempotencyKey returns the job submittedBy submitted with key ("" for a job submitted
-// with the API's auth off), or ErrNotFound: what a replayed submit should be answered with.
+// FindByIdempotencyKey returns the job submittedBy submitted with key for no actor ("" for a job
+// submitted with the API's auth off), or ErrNotFound: what a replayed submit should be answered
+// with.
 func (s *Store) FindByIdempotencyKey(submittedBy, key string) (*Job, error) {
+	return s.FindByActorKey(submittedBy, "", key)
+}
+
+// FindByActorKey is FindByIdempotencyKey for a job submitted for the actor onBehalfOf.
+func (s *Store) FindByActorKey(submittedBy, onBehalfOf, key string) (*Job, error) {
 	if key == "" {
 		return nil, ErrNotFound
 	}
-	return findByKey(s.db, submittedBy, key)
+	return findByKey(s.db, submittedBy, onBehalfOf, key)
 }
 
 // GetJob returns the job runID, or ErrNotFound.
@@ -669,7 +696,7 @@ const jobColumns = `run_id, agent_key, profile_id, profile_revision, priority, s
 		completed, failed, turn_exit_reason, cost_usd, cache_read_tokens, aux_by_task,
 		injected_lessons, injected_runbooks, prompt_sha256, prompt_bytes, attempts, submitted_by,
 		failure_class, resubmits, parent_profile_revision, model, task_sha256, acceptance, injected_facts, facts_notice,
-		trace_id, parent_trace_id, budget_exhausted, tool_calls, tool_calls_refused, routine, memory_index_digest, memory_block_sha256, memory_index_notice,
+		trace_id, parent_trace_id, budget_exhausted, tool_calls, tool_calls_refused, routine, memory_index_digest, memory_block_sha256, memory_index_notice, on_behalf_of,
 		(SELECT c.run_id FROM jobs c WHERE c.retry_of_run_id = jobs.run_id ORDER BY c.seq ASC LIMIT 1)`
 
 // MaxListLimit bounds one ListJobs page.
@@ -681,6 +708,8 @@ type ListFilter struct {
 	AgentKey string
 	// SubmittedBy, when not empty, keeps only that caller's jobs.
 	SubmittedBy string
+	// OnBehalfOf, when not nil, keeps only the jobs submitted for that actor; "" those for none.
+	OnBehalfOf *string
 	// SessionID, when not empty, keeps only the jobs whose runner session had that id.
 	SessionID string
 	// BeforeSeq, when > 0, keeps only jobs with seq < BeforeSeq: the cursor of the next, older
@@ -708,6 +737,10 @@ func (s *Store) ListJobs(f ListFilter) ([]*Job, error) {
 	if f.SubmittedBy != "" {
 		q += ` AND submitted_by = ?`
 		args = append(args, f.SubmittedBy)
+	}
+	if f.OnBehalfOf != nil {
+		q += ` AND COALESCE(on_behalf_of, '') = ?`
+		args = append(args, *f.OnBehalfOf)
 	}
 	if f.SessionID != "" {
 		q += ` AND session_id = ?`
@@ -1272,6 +1305,7 @@ func scanJob(row scannable) (*Job, error) {
 	var completed, failed, cacheReadTokens, promptBytes, attempts sql.NullInt64
 	var turnExitReason, auxByTask, injLessons, injRunbooks, injFacts, factsNotice, promptSHA sql.NullString
 	var costUSD sql.NullFloat64
+	var onBehalfOf sql.NullString
 	var submittedBy, failureClass, retriedBy, parentProfileRevision, model, taskSHA, acceptance sql.NullString
 	var resubmits sql.NullInt64
 	var traceID, parentTraceID, budgetExhausted sql.NullString
@@ -1287,7 +1321,7 @@ func scanJob(row scannable) (*Job, error) {
 		&completed, &failed, &turnExitReason, &costUSD, &cacheReadTokens, &auxByTask,
 		&injLessons, &injRunbooks, &promptSHA, &promptBytes, &attempts, &submittedBy,
 		&failureClass, &resubmits, &parentProfileRevision, &model, &taskSHA, &acceptance, &injFacts, &factsNotice,
-		&traceID, &parentTraceID, &budgetExhausted, &toolCalls, &toolRefused, &routine, &memDigest, &memBlock, &memNotice, &retriedBy,
+		&traceID, &parentTraceID, &budgetExhausted, &toolCalls, &toolRefused, &routine, &memDigest, &memBlock, &memNotice, &onBehalfOf, &retriedBy,
 	); err != nil {
 		return nil, err
 	}
@@ -1299,7 +1333,11 @@ func scanJob(row scannable) (*Job, error) {
 	j.CloudFallbackUsed = cloudFallback != 0
 	j.LocalFailedReason = localFailedReason.String
 	j.SessionID = sessionID.String
+	j.OnBehalfOf = onBehalfOf.String
 	j.IdempotencyKey = idempotencyKey.String
+	if j.OnBehalfOf != "" { // storedKey
+		j.IdempotencyKey = strings.TrimPrefix(j.IdempotencyKey, j.OnBehalfOf+keySeparator)
+	}
 	j.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdAt)
 	j.StartedAt = parseNullTime(startedAt)
 	j.Deadline = parseNullTime(deadline)

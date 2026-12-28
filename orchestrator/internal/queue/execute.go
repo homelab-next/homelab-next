@@ -670,6 +670,7 @@ func retryOf(job *store.Job) *store.Job {
 		Routine:         job.Routine,
 		RetryOfRunID:    job.RunID,
 		SubmittedBy:     job.SubmittedBy,
+		OnBehalfOf:      job.OnBehalfOf,
 	}
 }
 

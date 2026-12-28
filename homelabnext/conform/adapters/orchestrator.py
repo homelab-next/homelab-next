@@ -47,6 +47,12 @@ mapping (docs/orchestration-controller.md has the whole table):
   ``local-only``) and has no list route (``list-runs``).  Its check needs a reported limit, which
   ``capacity()`` never has, so it skips; the claim is held on the binary instead
   (tests/conform/test_conform_orchestration_features.py).
+* ``as_caller`` (feature ``auth``), only with ``read_token_env`` and ``actor_token_env``: the
+  same calls with no header, with the ``read`` token, or with a ``jobs`` token the controller's
+  tokens file marks ``names_actors``, its actor in ``On-Behalf-Of``.  ``401`` and ``403`` are
+  :class:`PermissionError` and ``404`` on a run
+  :class:`UnknownJob`; ``drain`` asks to drain a backend that does not exist, since the refusal
+  comes before the name is looked at.
 * ``stop`` / ``start`` (feature ``fleet-stop``) -> ``POST /admin/fleet/stop`` and ``start``,
   declared when ``GET /admin/fleet`` answers; a submit's ``503 fleet_stopped`` is
   :class:`OrchestrationError`.  The token needs the ``admin`` scope.
@@ -76,6 +82,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import copy
 import hmac
 import json
 import logging
@@ -408,8 +415,13 @@ class Controller:
         token: Callable[[], str] | None = None,
         usage_listen: str | None = None,
         session_trace: bool = False,
+        read_token: Callable[[], str] | None = None,
+        actor_token: Callable[[], str] | None = None,
     ):
         self._token = token
+        self._auth_tokens = {"read": read_token, "jobs": actor_token}
+        self._actor: str | None = None
+        self._as_caller = False  # a copy made by as_caller: refusals raise typed errors
         self._url = base_url.rstrip("/")
         self._profiles = Path(profiles_dir)
         if not self._profiles.is_dir():
@@ -466,15 +478,34 @@ class Controller:
             req.add_header("Content-Type", "application/json")
         if self._token is not None:
             req.add_header("Authorization", f"Bearer {self._token()}")
+        if self._actor is not None:
+            req.add_header("On-Behalf-Of", self._actor)
         try:
             with self._opener.open(req, timeout=self._timeout) as resp:
                 return resp.status, read_bounded(resp)
         except urllib.error.HTTPError as exc:
             with contextlib.closing(exc):
+                if self._as_caller:
+                    self._refused(exc.code, path)
                 return exc.code, exc.read(4096)
         except OSError as exc:
             orch_error, _, _ = _protocol()
             raise orch_error(f"{method} {path}: controller unreachable ({exc})") from exc
+
+    @staticmethod
+    def _refused(status: int, path: str) -> None:
+        if status in (401, 403):
+            raise PermissionError(f"{path}: HTTP {status}")
+        if status == 404 and path.startswith("/jobs/"):
+            _, _, unknown_job = _protocol()
+            raise unknown_job(path)
+
+    # ---------------------------------------------------------------- auth
+    def as_caller(self, token: str | None, *, actor: str | None = None):
+        view = copy.copy(self)
+        view._token = None if token is None else self._auth_tokens[token]
+        view._actor, view._as_caller = actor, True
+        return _Caller(view)
 
     def _fail(self, what: str, status: int, raw: bytes) -> Exception:
         orch_error, _, _ = _protocol()
@@ -514,6 +545,7 @@ class Controller:
             feats = {"priority"} | ({"fault-injection"} if self._faults is not None else set())
             feats |= {"budgets"} if self._usage is not None else set()
             feats |= {"trace"} if self._session_trace else set()
+            feats |= {"auth"} if all(self._auth_tokens.values()) else set()
             status, raw = self._request("GET", "/admin/backend-inflight")
             if status == 200:
                 self._parse_inflight(status, raw)
@@ -732,6 +764,35 @@ class Controller:
                 self._on_close()
 
 
+class _Caller:
+    """A :class:`Controller` as one caller (``view`` carries its token and actor)."""
+
+    def __init__(self, view: Controller) -> None:
+        self._view = view
+
+    def submit(self, name, params, *, idempotency_key):
+        return self._view.submit(name, params, idempotency_key=idempotency_key)
+
+    def wait(self, run_id, timeout=5.0):
+        return self._view.wait(run_id, timeout)
+
+    def cancel(self, run_id):
+        return self._view.cancel(run_id)
+
+    def runs(self, state=None):
+        status, raw = self._view._request("GET", "/jobs?limit=500")
+        if status != 200:
+            raise self._view._fail("list runs", status, raw)
+        rows = [r for r in json.loads(raw)["jobs"] if state is None or STATES[r["state"]] == state]
+        return [self._view._status(r["run_id"], r) for r in rows]
+
+    def drain(self):
+        self._view._request("POST", "/admin/backends/hnxconf-none/drain")
+
+    def reload(self):
+        self._view._request("POST", "/admin/reload-profiles")
+
+
 def make(
     *,
     profiles_dir: str | None = None,
@@ -741,6 +802,8 @@ def make(
     wait_floor: float = 60.0,
     fault_injection: bool = False,
     token_env: str | None = None,
+    read_token_env: str | None = None,
+    actor_token_env: str | None = None,
 ) -> Controller:
     """An ``orchestration`` subject on a controller: the one ``HNX_ENDPOINT_<CAPABILITY>`` names,
     with its profiles directory; with ``fault_injection``, the harness's process faults; with
@@ -757,6 +820,8 @@ def make(
         token=None if token_env is None else header_secret(token_env),
         usage_listen=os.environ.get(USAGE_LISTEN_ENV) or None,
         session_trace=bool(os.environ.get(SESSION_TRACE_ENV)),
+        read_token=None if read_token_env is None else header_secret(read_token_env),
+        actor_token=None if actor_token_env is None else header_secret(actor_token_env),
     )  # fmt: skip
     if fault_injection:
         pid_dir, raw = os.environ.get(PID_DIR_ENV), os.environ.get(RESTART_ENV)

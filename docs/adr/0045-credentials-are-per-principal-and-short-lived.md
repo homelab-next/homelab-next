@@ -2,14 +2,13 @@
 summary: Each principal holds its own credential, short-lived where it can be; every secret has an owner and rotates by a verb and a drill; standing ones expire.
 summary_of: outline:sha256:686d29d108eedbba
 build: partly
-build_done: 12
+build_done: 13
 build_total: 15
 ---
 # ADR-0045: Credentials are per principal and short-lived
 
-- **Status:** accepted (by the operator, 2026-12-08; steps 1 to 8 and 10 are in, of step 9
-  controller authentication on by default, of step 11 the per-run keys' delivery and check, and
-  steps 12 and 13. Not in: step 15, and the open parts of steps 9, 11 and 14. Step 3's schema is service 2.23, not 2.10; "Status of the build" has the
+- **Status:** accepted (by the operator, 2026-12-08; steps 1 to 10 are in, of step 11 the per-run keys' delivery and check, and
+  steps 12 and 13. Not in: step 15, and the open parts of steps 11 and 14. Step 3's schema is service 2.23, not 2.10; "Status of the build" has the
   detail)
 - **Date:** 2026-11-07
 - **Related:** ADR-0017 (the broker), ADR-0021 (the private overlay; credentials only in OpenBao),
@@ -260,6 +259,9 @@ holds each, for how long, and how it is replaced.
    - The broker passes the requesting actor (its peer-uid profile) with each job it submits; the
      controller records `submitted_by` (the token's caller) and `on_behalf_of` (that actor), and a
      `jobs`-scoped read returns only runs whose `on_behalf_of` matches the actor the broker passes.
+     The retry of failed jobs runs as its own actor, so the broker's token entry lists the actors
+     (`resubmit_actors`) that may resubmit any of its runs; they keep the parent's actor, and the
+     list gives no read and no cancel.
    - The orchestration conformance adapter gains an `auth` feature (no token is 401, a `read` token
      cannot drain or reload, a `jobs` token sees only its own actor's runs). The frozen private copy
      may turn its existing `api_auth` on now as a security backport (ADR-0026 decision 8), recorded
@@ -456,7 +458,7 @@ Plan steps against the tree. "Built" means present in homelab-next.
 | 6 `secrets rotate` | Built: `--run` writes, `--finish --run` destroys every older version that each verifier's probe (the spec's `probes`, a bearer `GET`) refuses; `--back` is the way back and keeps the value's date. A name nothing verifies is declared under `unverified` and destroyed by number. The Vaultwarden copy is written with `--copy` |
 | 7 `secrets audit`, F-04 and F-06 | Built: both modes; F-04 and F-06 are in the example register, run by the lab. F-06's drill-record rule came with step 14 |
 | 8 Gateway client keys | Built: `key-svc-<service>`, the `svc-` slug refusal and `render --check --registry [--secrets]`; off without `--registry` |
-| 9 Controller authentication | Part: on by default, profiling behind `admin`. Not found: `on_behalf_of` and the conformance `auth` feature |
+| 9 Controller authentication | Built: on by default, profiling behind `admin`; `on_behalf_of` on every job, a named actor reaches only its own runs (list, read, tool calls, cancel, retry), `resubmit_actors`, and the conformance `auth` feature (contract 1.3) |
 | 10 Agent users | Built: the `agent_users` role and the keyring check's three refusals |
 | 11 Per-run agent keys | Part: the sealed keys, per-profile units and polkit rule (orchestration role) and the `per-run-credential` check. Missing: the backend-key standing exception with the cutover's date |
 | 12 Site `access.ssh`, break-glass account | Built: site schema 1.7, the `guests validate` refusals and the `break_glass_account` role with its probe. Differs from decision 8: with `lab/ssh-ca.yml` present and no `access` at all, `validate` prints a note and does not refuse, so a site that changed nothing stays green; it refuses once `access` is there and is not `certificates` without the `deploy/ssh-key` exception. `certificates` also needs that spec with a deploy role. A new guest's first deploy still needs a key on its cloud-init account. Open: certificate trust from the first boot. It needs a site field for the CA public key and principals, user data that writes the sshd drop-in and principals file, the `access` section passed to the renderer, and every VM snippet uploaded again |

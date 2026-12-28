@@ -48,7 +48,7 @@ SUITE = Suite(
     "named jobs: run once per idempotency key, retry a bounded number of times, cancel, isolate, "
     "and hold capacity only for live work",
     "conformance.protocols.orchestration:Orchestrator",
-    version="1.2.1",
+    version="1.3.0",
 )
 
 

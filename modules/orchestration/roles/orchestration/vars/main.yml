@@ -55,6 +55,7 @@ orchestration_controller_yaml: "{{ orchestration_config_dir }}/controller.yaml"
 # rendering, beside it so relative paths resolve alike, without the events credential path
 orchestration_controller_check_yaml: "{{ orchestration_config_dir }}/controller.check.yaml"
 orchestration_callers_yaml: "{{ orchestration_config_dir }}/api-tokens.yaml"
+orchestration_callers_check_yaml: "{{ orchestration_config_dir }}/api-tokens.check.yaml"
 orchestration_profiles_dir: "{{ orchestration_config_dir }}/profiles"
 orchestration_homes_dir: "{{ orchestration_config_dir }}/homes"
 orchestration_events_token_file: "{{ orchestration_config_dir }}/events.token"
@@ -67,7 +68,7 @@ orchestration_databases: [controller.db]
 orchestration_base_url: "http://{{ orchestration_bind }}:{{ orchestration_port | int }}"
 orchestration_callers_fixed:
   - {name: operator, secret: "{{ orchestration_admin_ref }}", scopes: [admin]}
-  - {name: broker, secret: "{{ orchestration_jobs_ref }}", scopes: [jobs]}
+  - {name: broker, secret: "{{ orchestration_jobs_ref }}", scopes: [jobs], names_actors: "{{ orchestration_broker_names_actors }}", resubmit_actors: "{{ orchestration_broker_resubmit_actors }}"}
   - {name: status-hub, secret: "{{ orchestration_status_ref }}", scopes: [read]}
   - {name: metrics, secret: "{{ orchestration_metrics_ref }}", scopes: [metrics]}
 orchestration_callers: "{{ orchestration_callers_fixed + orchestration_extra_callers }}"

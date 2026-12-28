@@ -79,6 +79,15 @@ k. *Fleet stop* (product feature ``fleet-stop``, ADR-0047 decision 11):
    A second ``stop`` is no error, and a restart while stopped stays stopped.
    :meth:`FleetStop.start` ends the stop: queued runs run and submits are accepted again.
 
+l. *Authentication* (product feature ``auth``, contract 1.3, ADR-0045 decision 9):
+   :meth:`Authentication.as_caller` is the product as one of its callers: no token, a ``read``
+   token, or a ``jobs`` token acting for an ``actor``.  A call without a token raises
+   :class:`PermissionError` (the controller's 401) and changes nothing.  A ``read`` token cannot
+   drain a backend or reload the job definitions (:class:`PermissionError`, its 403).  A ``jobs`` token reaches only the
+   runs submitted for the actor it names: another actor's run, or one asked for with no actor,
+   raises :class:`UnknownJob` exactly as a run that does not exist, it is left out of the list,
+   and another actor's idempotency key neither finds nor blocks a run.
+
 ``shadow``, ``constraints`` and ``local-only`` are observed through
 :meth:`OrchestrationFeatures.placements` (where each attempt of a run executed: backend and lane)
 and :meth:`OrchestrationFeatures.backends`.
@@ -105,7 +114,9 @@ __all__ = [
     "MAX_CANCEL_GRACE_S",
     "TERMINAL",
     "Admission",
+    "Authentication",
     "Backend",
+    "Caller",
     "Capacity",
     "ConstraintsUnsatisfiable",
     "Deadlines",
@@ -136,6 +147,13 @@ LOCALITIES = ("local", "cloud")
 
 #: members newer than contract 1.0 (ADR-0041)
 SINCE = {
+    "Authentication.as_caller": "1.3",
+    "Caller.cancel": "1.3",
+    "Caller.drain": "1.3",
+    "Caller.reload": "1.3",
+    "Caller.runs": "1.3",
+    "Caller.submit": "1.3",
+    "Caller.wait": "1.3",
     "FleetStop.start": "1.1",
     "FleetStop.stop": "1.1",
     "OrchestrationPortability.export": "1.2",
@@ -360,6 +378,35 @@ class Tracing(Protocol):
 
     def resubmit(self, run_id: str) -> str:
         """A new run of failed ``run_id``'s job with its parameters."""
+
+
+@runtime_checkable
+class Caller(Protocol):
+    """The calls of :meth:`Authentication.as_caller`, each made with that caller's token."""
+
+    def submit(self, name: str, params: Mapping[str, Any], *, idempotency_key: str) -> str: ...
+
+    def wait(self, run_id: str, timeout: float = 5.0) -> RunStatus: ...
+
+    def cancel(self, run_id: str) -> RunStatus: ...
+
+    def runs(self, state: str | None = None) -> list[RunStatus]:
+        """The runs this caller is shown."""
+
+    def drain(self) -> None:
+        """Take a backend out of service."""
+
+    def reload(self) -> None:
+        """Load the job definitions again."""
+
+
+@runtime_checkable
+class Authentication(Protocol):
+    """Product feature ``auth``: the product as one of its callers."""
+
+    def as_caller(self, token: str | None, *, actor: str | None = None) -> Caller:
+        """``token`` is the caller's scope (``None`` for no token, ``"read"`` or ``"jobs"``);
+        ``actor`` is whom a ``jobs`` caller acts for."""
 
 
 @runtime_checkable
