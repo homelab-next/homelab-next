@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import re
+from array import array
 from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import cache
@@ -28,6 +29,15 @@ from importlib import resources
 from typing import Any
 
 _KEY_PREFIX = r"[A-Za-z0-9_.-]{0,48}"
+
+#: Where Python's reading of the list can differ from the gateway's: a letter, digit or space outside
+#: ASCII (``\b``, ``\s``), and the control characters Python alone takes for spaces.
+_READ_APART = re.compile(r"[\x0b\x1c-\x1f]|(?![\x00-\x7f])[\w\s]")
+#: The list reads as it does in Go when compiled with ``re.ASCII``, after two replacements of one
+#: character for one. Those controls are no space in Go: always replaced. The long s and the Kelvin
+#: sign fold to ``s`` and ``k`` there but are no letter to ``\b``: read once as they are, once folded.
+_NO_SPACE_IN_GO = str.maketrans(dict.fromkeys("\x0b\x1c\x1d\x1e\x1f", "\x01"))
+_FOLDED_IN_GO = str.maketrans({"\u017f": "s", "\u212a": "k"})
 
 
 @dataclass(frozen=True)
@@ -76,17 +86,25 @@ class Masker:
         # holds of a following line written as an escape, and must name no key
         self._keep_matches = tuple(re.compile(r) for r in doc.get("keep_matches", []))
         self._names_re = re.compile("(?i)" + names)
-        self._patterns = tuple(
-            _Pattern(
-                p["id"],
-                re.compile(p["regex"].replace("{key}", _KEY_PREFIX + names)),
-                p.get("group", 0),
-                (re.compile(p["unclosed"]["end"]), re.compile(p["unclosed"]["regex"]))
-                if "unclosed" in p
-                else None,
+
+        def compiled(flags: int) -> tuple[_Pattern, ...]:
+            return tuple(
+                _Pattern(
+                    p["id"],
+                    re.compile(p["regex"].replace("{key}", _KEY_PREFIX + names), flags),
+                    p.get("group", 0),
+                    (
+                        re.compile(p["unclosed"]["end"], flags),
+                        re.compile(p["unclosed"]["regex"], flags),
+                    )
+                    if "unclosed" in p
+                    else None,
+                )
+                for p in doc["patterns"]
             )
-            for p in doc["patterns"]
-        )
+
+        self._patterns = compiled(0)
+        self._as_go = compiled(re.ASCII)
 
     def _leave_alone(self, value: str) -> bool:
         trimmed = value.strip().strip("\"'")
@@ -100,23 +118,63 @@ class Masker:
         return False
 
     def text(self, s: str) -> tuple[str, int]:
-        """``s`` with every credential replaced, and how many were."""
-        count = 0
-        for p in self._patterns:
+        """``s`` with every credential replaced, and how many replacements were made (one for
+        credentials that lie in one another)."""
+        merged: list[tuple[int, int]] = []
+        spans = self._find(self._patterns, s)
+        # a text that Python and Go could read differently is read more than one way, and what any
+        # reading finds is replaced
+        if _READ_APART.search(s):
+            as_go = s.translate(_NO_SPACE_IN_GO)
+            for read in dict.fromkeys((as_go, as_go.translate(_FOLDED_IN_GO))):  # once if one
+                spans += self._find(self._as_go, read)
+        for lo, hi in sorted(spans):
+            if merged and lo < merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], hi))
+            else:
+                merged.append((lo, hi))
+        out, last = [], 0
+        for lo, hi in merged:
+            out += (s[last:lo], self.replacement)
+            last = hi
+        return "".join(out) + s[last:], len(merged)
+
+    def _hits(self, p: _Pattern, s: str) -> Iterator[tuple[int, int]]:
+        for m in p.matches(s):
+            lo, hi = m.span(p.group)
+            if lo >= 0 and not self._leave_alone(s[lo:hi]) and not self._keep_match(m.group(0)):
+                yield lo, hi
+
+    def _find(self, patterns: tuple[_Pattern, ...], given: str) -> list[tuple[int, int]]:
+        """The places of ``given`` to mask. Each pattern reads the text twice over: with the finds of
+        the patterns before it replaced, and as it was given. The second reading is what keeps a
+        credential that lies inside another one's value: the replaced text would end that value, or
+        make it look masked already."""
+        spans: list[tuple[int, int]] = []
+        s = given
+        # once something is replaced: each character's place in ``given``, -1 for a replacement's
+        at: array[int] | None = None
+        for p in patterns:
+            if at is not None:
+                spans.extend(self._hits(p, given))
+            hits = list(self._hits(p, s))
+            if not hits:
+                continue
+            if at is None:
+                at = array("i", range(len(s)))
             out: list[str] = []
+            moved = array("i")
             last = 0
-            for m in p.matches(s):
-                lo, hi = m.span(p.group)
-                if lo < 0 or self._leave_alone(s[lo:hi]) or self._keep_match(m.group(0)):
-                    continue
-                out.append(s[last:lo])
-                out.append(self.replacement)
+            for lo, hi in hits:
+                if places := [i for i in at[lo:hi] if i >= 0]:
+                    spans.append((places[0], places[-1] + 1))
+                out += (s[last:lo], self.replacement)
+                moved += at[last:lo]
+                moved += array("i", [-1]) * len(self.replacement)
                 last = hi
-                count += 1
-            if out:
-                out.append(s[last:])
-                s = "".join(out)
-        return s, count
+            s = "".join(out) + s[last:]
+            at = moved + at[last:]
+        return spans
 
     def value(self, v: Any, key: str = "") -> tuple[Any, int]:
         """A decoded JSON value masked: a string under a credential-named key is replaced whole,
