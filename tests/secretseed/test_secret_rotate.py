@@ -857,7 +857,7 @@ def test_bw_and_the_store_keep_no_value_in_an_exception(tmp_path, bao, bw, what,
     vault.create(APP, OLD, "seeded")
     stub = bindir / "bw"
     stub.write_text('#!/bin/sh\nprintf \'{"login": "' + OLD + "'\n")
-    os.chmod(stub, 0o755)
+    os.chmod(stub, 0o700)
     with pytest.raises(SeedError) as failed:
         vault.update(APP, NEW, "note")
     clean(bao, chain(failed.value))
