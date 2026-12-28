@@ -1956,7 +1956,7 @@ tests:
         alertname: DiskReallocatedSectorsIncreasing
         exp_alerts:
           - exp_labels: {severity: critical, instance: p, device: /dev/sda, model: M, serial: S2}
-            exp_annotations: {summary: "p disk /dev/sda (M S2) has more reallocated sectors than 2h ago: it is failing, plan a replacement now (smartctl -a)"}
+            exp_annotations: {summary: "p disk /dev/sda (M S2) has more reallocated sectors than 2h ago (0 before, 8 now): one rise alone is a sign to watch, so check pending and uncorrectable sectors; a second rise within weeks means plan a replacement (smartctl -a)"}
       - eval_time: 10m
         alertname: DiskSmartCriticalWarning
         exp_alerts:
@@ -2184,6 +2184,18 @@ def test_without_an_inference_metric_prefix_the_throughput_rule_is_not_rendered(
     assert render(tmp_path).returncode == 0
     rules = (tmp_path / "data/config/rules.yml").read_text()
     assert "LlmDecodeCollapsed" not in rules and "hnx-llm-throughput" not in rules
+
+
+def test_one_rise_in_reallocated_sectors_is_not_called_a_failing_disk(tmp_path):
+    assert render(tmp_path).returncode == 0  # reads the words where there is no promtool
+    groups = yaml.safe_load((tmp_path / "data/config/rules.yml").read_text())["groups"]
+    said = {
+        r["alert"]: r["annotations"]["summary"] for g in groups for r in g["rules"] if "alert" in r
+    }
+    reallocated = said.pop("DiskReallocatedSectorsIncreasing")
+    assert "it is failing" not in reallocated
+    assert "a second rise within weeks means plan a replacement" in reallocated
+    assert "it is failing, plan a replacement now" in said["DiskPendingSectorsIncreasing"]
 
 
 def test_the_snmp_and_llm_probe_rules_fire_and_clear_on_what_they_should(tmp_path):
