@@ -66,6 +66,7 @@ func TestTheSchemaNamesTheLoadersKeys(t *testing.T) {
 		{"path_scope", s.Properties["path_scope"], reflect.TypeFor[PathScope]()},
 		{"toolsets", s.Properties["toolsets"], reflect.TypeFor[Toolsets]()},
 		{"prompt_context", s.Properties["prompt_context"], reflect.TypeFor[PromptContext]()},
+		{"memory_index", s.Properties["prompt_context"].Properties["memory_index"], reflect.TypeFor[MemoryIndex]()},
 		{"backend_affinity", s.Properties["backend_affinity"], reflect.TypeFor[BackendAffinity]()},
 		{"grants", s.Properties["grants"], reflect.TypeFor[grants.Set]()},
 		{"grant", s.Defs["grant"], reflect.TypeFor[grants.Grant]()},

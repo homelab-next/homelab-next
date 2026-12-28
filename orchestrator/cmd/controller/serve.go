@@ -10,12 +10,14 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	osexec "os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -283,6 +285,7 @@ func serve(args []string, stderr io.Writer, hooks *serveHooks) int {
 		Fleet:  fleet, Tokens: s.tokens, Usage: usage,
 		Store: st, Pool: pool, Profiles: s.profiles, Lessons: s.lessons, Contracts: s.contracts, Acceptance: s.acceptance, Grants: s.catalog,
 		KeyringDir: s.path(cfg.KeyringDir), ProfileSystems: s.profileSystems, RunbooksFull: cfg.RunbooksFullCount(),
+		MemoryIndexDir: s.path(cfg.MemoryIndexDir), MemoryIndexUID: cfg.MemoryIndexUID,
 		ReferenceFactsFile: s.path(cfg.ReferenceFactsFile), ReferenceFactsAgents: cfg.ReferenceFactsAgents, MaxFacts: maxFacts, MaxFactChars: maxFactChars,
 		Concurrency: max(cfg.Concurrency, 1), UsageDir: filepath.Join(filepath.Dir(dbPath), "usage"),
 		TreeRoot: cfg.TreeRoot, FindingsRecordOnly: cfg.FindingsCheck == config.FindingsRecord,
@@ -622,6 +625,14 @@ func writeMetrics(w io.Writer, sch *queue.Scheduler, pool *backends.Policy, st *
 		l := c.LastByAgent[agent]
 		m.Sample(metrics.Name("agent_last_job_failed"), metrics.Bool(l.Failed), metrics.Label{Name: "agent", Value: agent})
 		m.Sample(metrics.Name("agent_last_job_finished_timestamp_seconds"), float64(l.At.Unix()), metrics.Label{Name: "agent", Value: agent})
+	}
+	m.Family(metrics.Name("memory_index_left_out_total"), "counter", "Dispatches whose profile's memory index was left out since the controller started, by agent and reason.")
+	left := slices.SortedFunc(maps.Keys(c.MemoryIndexLeftOut), func(a, b queue.MemoryLeftOut) int {
+		return cmp.Or(cmp.Compare(a.Agent, b.Agent), cmp.Compare(a.Reason, b.Reason))
+	})
+	for _, k := range left {
+		m.Sample(metrics.Name("memory_index_left_out_total"), float64(c.MemoryIndexLeftOut[k]),
+			metrics.Label{Name: "agent", Value: k.Agent}, metrics.Label{Name: "reason", Value: k.Reason})
 	}
 	m.Family(metrics.Name("backend_up"), "gauge", "Whether the backend's last health probe answered (1) or not (0).")
 	m.Family(metrics.Name("backend_in_flight"), "gauge", "Sessions the controller has running on the backend.")

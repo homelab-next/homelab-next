@@ -558,6 +558,14 @@ type Config struct {
 	// the human_text of its agent's file as a [key-ring] block. Relative to the config's
 	// directory. Unset: no block. A missing file leaves one prompt's block out and logs a notice.
 	KeyringDir string `yaml:"keyring_dir"`
+	// MemoryIndexDir holds the memory index files `hnx agent memory index render` writes
+	// (ADR-0050 decision 6): a profile with prompt_context.memory_index gets its file as the
+	// [memory-index] block. Relative to the config's directory. Unset: no index. The directory,
+	// the file and every directory above it must be owned by root or MemoryIndexUID and be
+	// writable by no group or other, else the block is left out and a notice logged.
+	MemoryIndexDir string `yaml:"memory_index_dir"`
+	// MemoryIndexUID is the uid of the platform's memory user. Unset (0): root alone.
+	MemoryIndexUID int `yaml:"memory_index_uid"`
 	// ReferenceFactsFile holds short facts, each tagged with the systems it is about (package
 	// lessons, LoadFacts): a prompt carries a few that share a system with the job's profile
 	// (profile_systems_file, required with it), one for each of its systems first, then the best
@@ -860,6 +868,9 @@ func (c Config) check() error {
 	}
 	if err := c.checkReferenceFacts(); err != nil {
 		return err
+	}
+	if c.MemoryIndexUID < 0 || (c.MemoryIndexUID != 0 && c.MemoryIndexDir == "") {
+		return errors.New("memory_index_uid is a uid and needs memory_index_dir")
 	}
 	if c.APIPprof && !c.APIAuth.On() {
 		return errors.New("api_pprof: profiling needs authentication on (it would open the process's profiles to every local user)")

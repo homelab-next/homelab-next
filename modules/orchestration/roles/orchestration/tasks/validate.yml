@@ -64,13 +64,16 @@
       - orchestration_runbooks_path == '' or orchestration_lessons_path != ''
       - >-
         [orchestration_lessons_path, orchestration_runbooks_path, orchestration_profile_systems_file,
-         orchestration_reference_facts_file, orchestration_keyring_dir, orchestration_acceptance_dir, orchestration_tree_root]
+         orchestration_reference_facts_file, orchestration_keyring_dir, orchestration_acceptance_dir, orchestration_tree_root,
+         orchestration_memory_index_dir]
         | select | reject('match', orchestration_readable_path_pattern) | list | length == 0
       - orchestration_lessons_unfixed_statuses is sequence and orchestration_lessons_unfixed_statuses is not string
       - orchestration_lessons_unfixed_statuses | reject('string') | list | length == 0
       - orchestration_lessons_unfixed_statuses | reject('match', '^[a-z][a-z_-]{0,31}\Z') | list | length == 0
       - orchestration_lessons_unfixed_statuses | unique | list | length == orchestration_lessons_unfixed_statuses | length
       - orchestration_runbooks_full is integer and orchestration_runbooks_full >= 0 and orchestration_runbooks_full <= 4
+      - orchestration_memory_index_uid is integer and orchestration_memory_index_uid >= 0
+      - orchestration_memory_index_uid == 0 or orchestration_memory_index_dir != ''
       # reference facts are chosen by the systems they share with a profile
       - orchestration_reference_facts_file == '' or orchestration_profile_systems_file != ''
       - orchestration_reference_facts_agents is sequence and orchestration_reference_facts_agents is not string

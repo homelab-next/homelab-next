@@ -233,6 +233,12 @@ orchestration_reference_facts_max: 12
 orchestration_reference_facts_max_chars: 2500
 # optional: the directory of generated key-ring files (<agent key>.<lane>.yaml); a prompt carries its agent's as [key-ring]
 orchestration_keyring_dir: ""
+# optional: the directory of memory index files (`hnx agent memory index render`, ADR-0050 decision 6), already on the host; a profile with
+# prompt_context.memory_index gets its file as [memory-index]. The directory and everything above it must be owned by root or the uid below and be
+# writable by no group or other. Empty: no prompt carries an index.
+orchestration_memory_index_dir: ""
+# the uid that writes the files (the platform's memory user, none of the agents' users); 0: root alone
+orchestration_memory_index_uid: 0
 # optional: the directory of acceptance contracts (<agent key>.yml, one per profile), already on the host; empty: no run is verified. Read once
 # at start (restart the controller after a contract changes). Its finding checks need orchestration_tree_root: without it they stay unchecked.
 orchestration_acceptance_dir: ""

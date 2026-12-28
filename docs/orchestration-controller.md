@@ -1221,7 +1221,7 @@ paths the job names and the profile's systems); the `[reference-facts]` block (o
 `reference_facts_file` is set); the site's contracts; the `[run-budgets]` block (only when the
 profile has `budgets`: the ones it sets, by name, and the wrap-up rule in one sentence); then, each only
 when the profile's `prompt_context` turns it on, `[known-incidents]`, `[deterministic-facts]`,
-`[own-state]` and `[prior-cursor]`; then the appendix texts for every lane and for the job's lane.
+`[own-state]`, `[memory-purpose]` and `[memory-index]` (`memory_index`, below) and `[prior-cursor]`; then the appendix texts for every lane and for the job's lane.
 It returns the uids of the records it quoted (and which of them rendered in full, and which scored
 the systems bonus), whether a key-ring block was added, the reference facts carried (or why none could
 be), and the sha256 and length of the exact text. A lane
@@ -1236,6 +1236,24 @@ facts command that fails, leaves its block out and never fails a dispatch.
   and free of control characters other than newlines. A missing or invalid file leaves the block out,
   logs one notice and never fails the dispatch, as for a state block; the check fails only when
   `keyring_dir` itself is not a directory.
+- **Memory index** (ADR-0050 decision 6). A profile with `prompt_context.memory_index`
+  (`{profile, digest, ceiling, max_bytes, max_entries}`, the values of its compiled agent profile)
+  always carries `[memory-purpose]` (which says so when there is no index), and `[memory-index]` from
+  `<memory_index_dir>/<profile id, ':' as '-'>.json`, the file `hnx agent memory index render`
+  writes. Every line of it is prefixed with `| `, behind the notice the state blocks use. The file
+  and every directory above it must be owned by root or `memory_index_uid` and writable by no group
+  or other; it must be a plain file within the size bound, naming that profile, digest and ceiling,
+  its `tlp` within that ceiling, its text having its digest and within the caps. Anything else
+  leaves the block out whole; it is never cut, and it also gives way to the prompt's byte bound,
+  after the full runbooks have. The job's record says what was carried (`memory_index_digest`, the
+  file's text; `memory_block_sha256`, the block the session got) or why nothing was
+  (`memory_index_notice`: `no-dir`, `missing`, `untrusted`, `unreadable`, `invalid`, `mismatch`,
+  `label`, `over-cap`, `prompt-bound`), and `memory_index_left_out_total{agent,reason}` counts the
+  second. A ceiling above `clear`, the most a cloud model may be sent, needs `local_only: true`:
+  without it the profile still loads, the log names it, and its prompts carry no index (`label`). The controller does not read compiled
+  profiles, so after a recompile with no `render` it goes on serving the old file under the old
+  block: run `hnx agent memory index render --dispatch` on every recompile; it fails on a block
+  that is not the new profile's.
 - **Contracts.** Three are built in (`prompt.DefaultContracts`): `[evidence-appendix]` (the exact
   query behind every claim a decision could rest on), `[loop-detection]` (stop re-deriving a
   conclusion already reached) and `[required-tool-call]` (a run is done only once it has called its

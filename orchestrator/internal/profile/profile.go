@@ -445,6 +445,11 @@ func buildRegistry(files []profileFile, opts LoadOptions) (*Registry, error) {
 		p.Revision = revisionOf(append(data, extra...))
 		p.findingsRoot = opts.Zones.FindingsRoot
 		reg.profiles[p.AgentKey] = &p
+		if m := p.PromptContext.MemoryIndex; m != nil {
+			if why := m.Unusable(p.LocalOnly); why != "" {
+				reg.notices = append(reg.notices, fmt.Sprintf("%s: the memory index of %s is left out of its prompts: %s", full, p.AgentKey, why))
+			}
+		}
 	}
 	// A cursor_file is one agent's own store; a profile that names another's state_file would read
 	// a shared multi-agent state file as its own (and the other way round).

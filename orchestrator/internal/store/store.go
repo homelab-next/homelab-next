@@ -669,7 +669,7 @@ const jobColumns = `run_id, agent_key, profile_id, profile_revision, priority, s
 		completed, failed, turn_exit_reason, cost_usd, cache_read_tokens, aux_by_task,
 		injected_lessons, injected_runbooks, prompt_sha256, prompt_bytes, attempts, submitted_by,
 		failure_class, resubmits, parent_profile_revision, model, task_sha256, acceptance, injected_facts, facts_notice,
-		trace_id, parent_trace_id, budget_exhausted, tool_calls, tool_calls_refused, routine,
+		trace_id, parent_trace_id, budget_exhausted, tool_calls, tool_calls_refused, routine, memory_index_digest, memory_block_sha256, memory_index_notice,
 		(SELECT c.run_id FROM jobs c WHERE c.retry_of_run_id = jobs.run_id ORDER BY c.seq ASC LIMIT 1)`
 
 // MaxListLimit bounds one ListJobs page.
@@ -1084,6 +1084,15 @@ type PromptProvenance struct {
 	Bytes                          int
 }
 
+// UpdateMemoryProvenance records the memory index the prompt of the run's latest dispatch
+// carried (the digest of the file's text, the sha256 of the block), or the class of why it carried
+// none (ADR-0050). All "" for a profile with no memory index.
+func (s *Store) UpdateMemoryProvenance(runID, digest, blockSHA256, notice string) error {
+	_, err := s.db.Exec(`UPDATE jobs SET memory_index_digest = ?, memory_block_sha256 = ?, memory_index_notice = ? WHERE run_id = ?`,
+		nullIfEmpty(digest), nullIfEmpty(blockSHA256), nullIfEmpty(notice), runID)
+	return err
+}
+
 // UpdatePromptProvenance records a dispatch's PromptProvenance. It runs before the runner starts.
 func (s *Store) UpdatePromptProvenance(runID string, p PromptProvenance) error {
 	_, err := s.db.Exec(
@@ -1267,6 +1276,7 @@ func scanJob(row scannable) (*Job, error) {
 	var resubmits sql.NullInt64
 	var traceID, parentTraceID, budgetExhausted sql.NullString
 	var toolCalls, toolRefused, routine sql.NullInt64
+	var memDigest, memBlock, memNotice sql.NullString
 
 	if err := row.Scan(
 		&j.RunID, &j.AgentKey, &profileID, &profileRevision, &j.Priority, &j.Seq, &state,
@@ -1277,7 +1287,7 @@ func scanJob(row scannable) (*Job, error) {
 		&completed, &failed, &turnExitReason, &costUSD, &cacheReadTokens, &auxByTask,
 		&injLessons, &injRunbooks, &promptSHA, &promptBytes, &attempts, &submittedBy,
 		&failureClass, &resubmits, &parentProfileRevision, &model, &taskSHA, &acceptance, &injFacts, &factsNotice,
-		&traceID, &parentTraceID, &budgetExhausted, &toolCalls, &toolRefused, &routine, &retriedBy,
+		&traceID, &parentTraceID, &budgetExhausted, &toolCalls, &toolRefused, &routine, &memDigest, &memBlock, &memNotice, &retriedBy,
 	); err != nil {
 		return nil, err
 	}
@@ -1330,6 +1340,7 @@ func scanJob(row scannable) (*Job, error) {
 	j.InjectedLessons = injLessons.String
 	j.InjectedRunbooks = injRunbooks.String
 	j.InjectedFacts, j.FactsNotice = injFacts.String, factsNotice.String
+	j.MemoryIndexDigest, j.MemoryBlockSHA256, j.MemoryIndexNotice = memDigest.String, memBlock.String, memNotice.String
 	j.PromptSHA256 = promptSHA.String
 	j.PromptBytes = int(promptBytes.Int64)
 	j.Attempts = int(attempts.Int64)

@@ -1117,8 +1117,9 @@ decision.
 ### Consolidation (ADR-0050): what is there
 
 Offline consolidation of memory is being built in steps. The store and the memory index file are
-built. No pass runs yet: nothing builds a pass's pack or calls a model, and the controller does not
-inject the index.
+built, and the controller injects the index ([A job's
+prompt](orchestration-controller.md#a-jobs-prompt)). No pass runs yet: nothing builds a pass's pack
+or calls a model.
 
 A profile opts in with `memory_consolidation`, and may then state `memory_index`:
 
@@ -1176,12 +1177,16 @@ In an opted-in profile's own scopes:
 with `tail: keys` the unconfirmed keys, cut off before the first entry that passes a cap.
 
 ```
-hnx agent memory index render --profile COMPILED.json ... --policy P --lock L --state memory.json --deny memory-deny.json --out DIR
+hnx agent memory index render --profile COMPILED.json ... --policy P --lock L --state memory.json --deny memory-deny.json --out DIR \
+    (--dispatch DISPATCH.yaml ... | --no-dispatch)
+hnx agent memory index block --profile COMPILED.json --policy P --lock L
 hnx agent memory index check DIR [FILE ...] [--owner MEMORY_USER]
 ```
 
 A deploy runs `render`; it renders every profile it is given and fails if one of them did, leaving
-no file for that one. Writers hold a lock on the directory from the read of memory to the rename, so
+no file for that one. It also fails, naming the key, when a dispatch profile given with
+`--dispatch` states a `memory_index` block that is not the compiled profile's; `block` prints the
+right one. A dispatch profile whose ceiling is above `clear` also needs `local_only: true`. Writers hold a lock on the directory from the read of memory to the rename, so
 an older render cannot put a purged value back, and a render reads memory again after its rename.
 A writer that cannot get the lock removes the file without it and fails, saying that a render was
 running: run `render` and check. Every `--apply` of `hnx agent memory` (`retract`, `review`,

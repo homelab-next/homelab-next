@@ -80,6 +80,9 @@ type PromptContext struct {
 	AppendixFiles       []string `yaml:"appendix_files"`
 	RealAppendixFiles   []string `yaml:"real_appendix_files"`
 	ShadowAppendixFiles []string `yaml:"shadow_appendix_files"`
+	// MemoryIndex puts the platform's memory index file into the prompt (ADR-0050 decision 6):
+	// [memory-purpose] and, from the controller's memory_index_dir, [memory-index]. nil = neither.
+	MemoryIndex *MemoryIndex `yaml:"memory_index"`
 
 	// Resolved at load (never from YAML).
 	FactsCommand   FactsCommand `yaml:"-"` // the catalog entry Facts names
@@ -308,6 +311,11 @@ func (c *PromptContext) resolve(env promptEnv, agentKey string) ([]byte, error) 
 	if c.FactsTimeoutS < 0 || c.FactsTimeoutS > maxFactsTimeoutS {
 		return nil, fmt.Errorf("prompt_context: facts_timeout_s must be 0 (the 60s default) or 1..%d, got %d", maxFactsTimeoutS, c.FactsTimeoutS)
 	}
+	if c.MemoryIndex != nil {
+		if err := c.MemoryIndex.check(); err != nil {
+			return nil, fmt.Errorf("prompt_context: memory_index: %w", err)
+		}
+	}
 	if (c.CursorFile != "" || c.CursorLabel != "") && !c.Cursor {
 		return nil, fmt.Errorf("prompt_context: cursor_file and cursor_label need cursor: true")
 	}
@@ -386,6 +394,10 @@ func (c *PromptContext) resolve(env promptEnv, agentKey string) ([]byte, error) 
 func (c PromptContext) clone() PromptContext {
 	cp := c
 	cp.FactsCommand = c.FactsCommand.clone()
+	if c.MemoryIndex != nil {
+		m := *c.MemoryIndex
+		cp.MemoryIndex = &m
+	}
 	cp.AppendixFiles = append([]string(nil), c.AppendixFiles...)
 	cp.RealAppendixFiles = append([]string(nil), c.RealAppendixFiles...)
 	cp.ShadowAppendixFiles = append([]string(nil), c.ShadowAppendixFiles...)

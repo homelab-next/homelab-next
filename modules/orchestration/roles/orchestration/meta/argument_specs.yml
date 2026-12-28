@@ -374,6 +374,14 @@ argument_specs:
         type: str
         description: 'The directory of generated key-ring files (<agent key>.<lane>.yaml); a prompt carries its agent''s human_text as a [key-ring] block. Empty: none.'
         default: ''
+      orchestration_memory_index_dir:
+        type: str
+        description: 'The directory of memory index files on the host; a profile with prompt_context.memory_index gets its file as [memory-index]. Empty: none.'
+        default: ''
+      orchestration_memory_index_uid:
+        type: int
+        description: The uid that owns the memory index files beside root (0 = root alone).
+        default: 0
       orchestration_acceptance_dir:
         type: str
         description: 'The directory on the host of acceptance contracts (<agent key>.yml), each naming a registered profile; a run of that profile is verified against it. Empty: no run is verified.'

@@ -117,7 +117,11 @@ type JobResponse struct {
 	FactsNotice      string   `json:"facts_notice,omitempty"`
 	PromptSHA256     string   `json:"prompt_sha256,omitempty"`
 	PromptBytes      int      `json:"prompt_bytes,omitempty"`
-	Model            string   `json:"model,omitempty"`
+	// The memory index the prompt carried, or why it carried none (ADR-0050).
+	MemoryIndexDigest string `json:"memory_index_digest,omitempty"`
+	MemoryBlockSHA256 string `json:"memory_block_sha256,omitempty"`
+	MemoryIndexNotice string `json:"memory_index_notice,omitempty"`
+	Model             string `json:"model,omitempty"`
 	// The retry lineage: the run this one retries, the run that retried it, and how many retries
 	// precede it (0: an original submit).
 	RetryOfRunID   string `json:"retry_of_run_id,omitempty"`
@@ -424,7 +428,9 @@ func handleGetJob(s *store.Store) http.HandlerFunc {
 			InjectedLessons: j.InjectedLessons, InjectedRunbooks: j.InjectedRunbooks,
 			InjectedFacts: j.InjectedFacts, FactsNotice: j.FactsNotice,
 			PromptSHA256: j.PromptSHA256, PromptBytes: j.PromptBytes, Model: j.Model,
-			RetryOfRunID: j.RetryOfRunID, RetriedByRunID: j.RetriedByRunID, Resubmits: j.Resubmits,
+			MemoryIndexDigest: j.MemoryIndexDigest, MemoryBlockSHA256: j.MemoryBlockSHA256,
+			MemoryIndexNotice: j.MemoryIndexNotice,
+			RetryOfRunID:      j.RetryOfRunID, RetriedByRunID: j.RetriedByRunID, Resubmits: j.Resubmits,
 			FailureClass: j.FailureReason(), ProfileRevision: j.ProfileRevision,
 			ParentProfileRevision: j.ParentProfileRevision, ProfileRevisionDrift: j.ProfileRevisionDrift(),
 			TraceID: j.TraceID, ParentTraceID: j.ParentTraceID,

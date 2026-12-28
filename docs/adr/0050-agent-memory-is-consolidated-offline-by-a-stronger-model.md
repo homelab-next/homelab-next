@@ -2,7 +2,7 @@
 summary: A scheduled pass, run by a stronger model, checks each agent's memory against its transcripts and promotes, corrects or retires it as sourced revisions.
 summary_of: outline:sha256:597ab90217001f40
 build: partly
-build_done: 4
+build_done: 5
 build_total: 9
 ---
 # ADR-0050: Agent memory is consolidated offline, by a stronger model
@@ -640,7 +640,7 @@ word of the operator's. Whatever the pass finds goes out as a suggestion that a 
 | 2. Contracts | Built: `agent/profile` 1.9, `report_result` 1.3, `context_manifest` 1.4, the draft event. `prompt_context.memory_index` moved to step 5 |
 | 3. The store | Built: rungs, the pass's rules, expiry, review, retraction through transcripts |
 | 4. The renderer and the index file | Built. No deploy role calls `render` yet |
-| 5. The controller's blocks | Not built |
+| 5. The controller's blocks | Built. The dispatch profile's block is written by hand |
 | 6. The pass | Not built |
 | 7. Counting and the replay | Not built |
 | 8. Memory arms in the task evals | Not built |
@@ -698,3 +698,21 @@ Where step 4 differs from the text above:
   in `tests/agent/fixtures/memory_index/`, for step 5 to be tested against. The bound is twice
   `max_bytes` (the text is JSON-escaped), 10,240 bytes a row and 4,096.
 - **A retracted revision** in a pack's index leaves the whole index out: one line cannot be cut.
+
+Where step 5 differs from the text above:
+
+- **The block's keys** are `{profile, digest, ceiling, max_bytes, max_entries}` under
+  `prompt_context.memory_index`, all required. No tool renders a dispatch profile, so the block is
+  written by hand and checked: `hnx agent memory index block` prints it, and `render` must be given
+  the dispatch profiles (or `--no-dispatch`) and fails when a block is not the compiled profile's.
+  The directory and the memory user's uid are the controller's `memory_index_dir` and
+  `memory_index_uid`.
+- **Who may be sent it.** The controller has no role table. A block whose ceiling is above `clear`
+  is used only for a `local_only` profile, so memory never takes the cloud leg; a site that raised
+  a cloud role to `green` gets the stricter rule. For another profile the index is
+  left out and the load logs its name; this setting never stops the controller. A file whose `tlp` is above the block's ceiling is left out.
+- **Order.** `[own-state]`, `[memory-purpose]`, `[memory-index]`, `[prior-cursor]`; an incident
+  recall stays ahead of them.
+- **Result.** The job's record holds the digest of the text carried and of the block given, or the
+  class of why none was, and the controller counts the latter. The entries themselves are not in
+  the record until the pack's memory block is (the stage-3 runner contract).

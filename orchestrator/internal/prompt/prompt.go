@@ -67,6 +67,11 @@ type Input struct {
 	// says so in Meta.FactsNotice.
 	ReferenceFactsFile     string
 	MaxFacts, MaxFactChars int
+	// MemoryIndexDir is the directory of the memory index files the platform writes (ADR-0050
+	// decision 6), and MemoryIndexUID the user that owns them beside root. A profile without
+	// prompt_context.memory_index reads neither.
+	MemoryIndexDir string
+	MemoryIndexUID int
 	// Logf receives the notices (a key-ring or facts file left out, full runbooks dropped to
 	// summaries); nil = none.
 	Logf func(format string, args ...any)
@@ -87,8 +92,13 @@ type Meta struct {
 	// none although a facts file is set ("" when it was read: a profile may have no fact).
 	FactIDs     []string
 	FactsNotice string
-	SHA256      string
-	Bytes       int
+	// MemoryIndex names the memory index the prompt carries; nil = it carries none. MemoryNotice
+	// says why a profile with memory_index carries none although its file should have given one
+	// ("" otherwise).
+	MemoryIndex  *MemoryIndexRef
+	MemoryNotice string
+	SHA256       string
+	Bytes        int
 }
 
 // Build composes the prompt. In order, each block separated by a blank line:
@@ -102,7 +112,8 @@ type Meta struct {
 //     (the [run-budgets] block, when the profile has budgets, follows them);
 //  4. from the profile's prompt context, each only when the profile turns it on:
 //     [known-incidents] (known_incidents_key), [deterministic-facts] (facts), [own-state]
-//     (own_state or inject_own_state), [prior-cursor] (cursor: the cursor store, or the state
+//     (own_state or inject_own_state), [memory-purpose] and [memory-index] (memory_index),
+//     [prior-cursor] (cursor: the cursor store, or the state
 //     file's block while the store does not exist yet or when no cursor_file is set);
 //  5. the appendix texts for every lane, then those for this lane.
 //
@@ -127,11 +138,12 @@ func Build(ctx context.Context, in Input) (string, Meta, error) {
 		pre += "\n\n" + kr
 		meta.Keyring = true
 	}
-	var post strings.Builder
+	var post, tail strings.Builder
+	into := &post
 	add := func(block string) {
 		if block != "" {
-			post.WriteString("\n\n")
-			post.WriteString(block)
+			into.WriteString("\n\n")
+			into.WriteString(block)
 		}
 	}
 
@@ -162,6 +174,10 @@ func Build(ctx context.Context, in Input) (string, Meta, error) {
 	if pc.OwnState || p.InjectOwnState {
 		add(OwnState(pc.ResolvedStateFile(), pc.Label(), p.AgentKey))
 	}
+	// the memory blocks follow post; tail is what follows them
+	index, ref, notice := memoryParts(in)
+	meta.MemoryNotice = notice
+	into = &tail
 	if pc.Cursor {
 		cursor, fallback := "", true
 		if pc.CursorFile != "" {
@@ -176,11 +192,12 @@ func Build(ctx context.Context, in Input) (string, Meta, error) {
 		add(text)
 	}
 
-	facts, factIDs, notice := referenceFacts(in)
-	meta.FactIDs, meta.FactsNotice = factIDs, notice
+	facts, factIDs, factsNotice := referenceFacts(in)
+	meta.FactIDs, meta.FactsNotice = factIDs, factsNotice
 
 	// The register block with the most full runbooks asked for; over the bound, the reference facts
-	// go first, then one full runbook at a time, down to summaries only, before the prompt fails.
+	// go first, then one full runbook at a time down to summaries only, then the memory index (it is
+	// never cut), before the prompt fails.
 	var out string
 	for full := max(in.FullRunbooks, 0); ; full = min(full, len(meta.FullRunbookUIDs)) - 1 {
 		res := lessons.ResolveContextQuery(in.Index, lessons.Query{Task: in.Task, Paths: in.Paths, Systems: in.Systems, FullRunbooks: full})
@@ -188,7 +205,8 @@ func Build(ctx context.Context, in Input) (string, Meta, error) {
 		if res.Payload != "" {
 			out += "\n\n" + res.Payload
 		}
-		if facts != "" && len(out)+len("\n\n")+len(facts)+post.Len() > MaxPromptBytes {
+		rest := post.Len() + len(memoryBlocks(in, index)) + tail.Len()
+		if facts != "" && len(out)+len("\n\n")+len(facts)+rest > MaxPromptBytes {
 			facts, meta.FactIDs = "", nil
 			meta.FactsNotice = noFacts(in, fmt.Sprintf("the prompt would be over the %d-byte bound", MaxPromptBytes))
 		}
@@ -196,6 +214,18 @@ func Build(ctx context.Context, in Input) (string, Meta, error) {
 			out += "\n\n" + facts
 		}
 		out += post.String()
+		noRunbookLeft := full <= 0 || len(res.FullRunbookUIDs) == 0
+		if index != "" && noRunbookLeft && len(out)+len(memoryBlocks(in, index))+tail.Len() > MaxPromptBytes {
+			index, meta.MemoryNotice = "", indexPromptBound
+			if in.Logf != nil {
+				in.Logf("prompt: the memory index is left out: the prompt would be over the %d-byte bound", MaxPromptBytes)
+			}
+		}
+		out += memoryBlocks(in, index) + tail.String()
+		meta.MemoryIndex = nil
+		if index != "" {
+			meta.MemoryIndex = ref
+		}
 		meta.LessonUIDs, meta.RunbookUIDs, meta.FullRunbookUIDs, meta.SystemUIDs = res.LessonUIDs, res.RunbookUIDs, res.FullRunbookUIDs, res.SystemUIDs
 		if len(out) <= MaxPromptBytes || full <= 0 {
 			break

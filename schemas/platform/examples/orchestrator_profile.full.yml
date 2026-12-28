@@ -14,6 +14,12 @@ prompt_context:
   known_incidents_key: watcher
   facts: example
   facts_timeout_s: 30
+  memory_index:
+    profile: profile:watcher
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    ceiling: green
+    max_bytes: 25000
+    max_entries: 200
 local_only: true
 backend_affinity: {require_tags: [general], exclude_backends: [engine-b], min_context: 32768, exclusive: false}
 max_attempts: 2
