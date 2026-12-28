@@ -2791,6 +2791,43 @@ tests:
         exp_alerts:
           - exp_labels: {severity: critical, instance: a, name: job.service, state: failed, type: oneshot}
             exp_annotations: {summary: "a timer job job.service has failed on every run for 1h: nothing it feeds is being updated (journalctl -u)"}
+  - name: a unit that failed for seconds and was then unloaded does not ring; one still failed does, also after a target outage
+    interval: 1m
+    input_series:
+      - {series: 'up{instance="gone", job="node"}', values: '1x40'}
+      - {series: 'node_systemd_unit_state{instance="gone", job="node", name="foo.service", state="failed"}', values: '_x20 1 1 stale'}
+      - {series: 'node_systemd_unit_state{instance="gone", job="node", name="wazuh-agent.service", state="failed"}', values: '_x25 1 stale'}
+      - {series: 'up{instance="kept", job="node"}', values: '1x40'}
+      - {series: 'node_systemd_unit_state{instance="kept", job="node", name="foo.service", state="failed"}', values: '1x40'}
+      # the target was unreachable for two thirds of the window: the unit is judged on the scrapes that worked
+      - {series: 'up{instance="outage", job="node"}', values: '1x15 0x9 1x15'}
+      - {series: 'node_systemd_unit_state{instance="outage", job="node", name="foo.service", state="failed"}', values: '1x15 stale _x9 1x15'}
+    alert_rule_test:
+      - eval_time: 27m
+        alertname: CriticalUnitFailed
+        exp_alerts: []
+      - eval_time: 27m
+        alertname: SystemdUnitFailed
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: kept, job: node, name: foo.service, state: failed}
+            exp_annotations: {summary: "kept unit foo.service has been failed for most of 15m (systemctl status; journalctl -u)"}
+          - exp_labels: {severity: warning, instance: outage, job: node, name: foo.service, state: failed}
+            exp_annotations: {summary: "outage unit foo.service has been failed for most of 15m (systemctl status; journalctl -u)"}
+  - name: a timer job flips to activating at each run and rings as before; one that was unloaded after seconds does not
+    interval: 1m
+    input_series:
+      - {series: 'up{instance="a", job="node"}', values: '1x100'}
+      - {series: 'node_systemd_unit_state{instance="a", job="node", name="job.service", state="failed", type="oneshot"}', values: '1x44 0 1x54'}
+      - {series: 'node_systemd_timer_last_trigger_seconds{instance="a", job="node", name="job.timer"}', values: '0x44 600x55'}
+      - {series: 'up{instance="gone", job="node"}', values: '1x100'}
+      - {series: 'node_systemd_unit_state{instance="gone", job="node", name="job.service", state="failed", type="oneshot"}', values: '_x50 1 1 stale'}
+      - {series: 'node_systemd_timer_last_trigger_seconds{instance="gone", job="node", name="job.timer"}', values: '_x50 0 600 stale'}
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: TimerJobNotSucceeding
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: a, job: node, name: job.service, state: failed, type: oneshot}
+            exp_annotations: {summary: "a timer job job.service has failed on every run for 1h: nothing it feeds is being updated (journalctl -u)"}
   - name: an OOM kill in the window fires; a counter that is not moving does not
     interval: 1m
     input_series:
@@ -3014,6 +3051,24 @@ def test_the_reliability_rules_fire_on_what_they_should_and_not_on_what_they_sho
         RELIABILITY_TESTS,
         prometheus_alert_critical_units=r"wazuh-agent\.service|hnx-lake-writer@.+\.service|vector\.service|hnx-llamacpp.*\.service",
     )
+
+
+def test_the_failed_unit_rules_want_the_unit_seen_in_half_of_the_good_scrapes(tmp_path):
+    """Without it, a unit unloaded after seconds in failed is judged on those samples alone (runs without promtool)."""
+    assert render(tmp_path).returncode == 0
+    rules = yaml.safe_load((tmp_path / "data/config/rules.yml").read_text())
+    by = {x["alert"]: x for g in rules["groups"] for x in g["rules"] if "alert" in x}
+    for name, window in (
+        ("SystemdUnitFailed", "15m"),
+        ("CriticalUnitFailed", "5m"),
+        ("TimerJobNotSucceeding", "1h"),
+    ):
+        expr = by[name]["expr"]
+        selector = re.search(r"avg_over_time\((.+?)\[", expr)[1]
+        assert (
+            f"unless (count_over_time({selector}[{window}]) < on (instance, job) group_left () "
+            f"(0.5 * max by (instance, job) (sum_over_time(up[{window}]))))"
+        ) in expr, name
 
 
 def test_the_certificate_rules_bands_and_the_non_tls_probe(tmp_path):

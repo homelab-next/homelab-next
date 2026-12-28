@@ -131,10 +131,15 @@ groups:
   # (node_systemd_*), node_vmstat_oom_kill and node_filesystem_*; a host without the series never fires them.
   - name: hnx-reliability
     rules:
+{#- an unloaded unit's series ends, and its few failed samples alone would be the average: want half the good scrapes #}
+{% macro seen(selector, window) %} unless (count_over_time({{ selector }}[{{ window }}]) < on (instance, job) group_left () (0.5 * max by (instance, job) (sum_over_time(up[{{ window }}])))){% endmacro %}
       # a unit in the failed state for most of the window. A oneshot a timer starts stays "failed" until its next
       # run succeeds, and flips to activating for seconds at each run, so the window is averaged, not "for"-ed.
       - alert: SystemdUnitFailed
-        expr: avg_over_time(node_systemd_unit_state{state="failed", name!~`{{ prometheus_alert_critical_units }}`{% if prometheus_alert_unit_failed_ignore != '' %}, name!~`{{ prometheus_alert_unit_failed_ignore }}`{% endif %}}[{{ prometheus_alert_unit_failed_for }}]) > 0.7
+{% set failed = 'node_systemd_unit_state{state="failed", name!~`' ~ prometheus_alert_critical_units ~ '`' ~ (', name!~`' ~ prometheus_alert_unit_failed_ignore ~ '`' if prometheus_alert_unit_failed_ignore != '' else '') ~ '}' %}
+        expr: >-
+          avg_over_time({{ failed }}[{{ prometheus_alert_unit_failed_for }}]) > 0.7
+          {{ seen(failed, prometheus_alert_unit_failed_for) }}
         labels:
           severity: warning
         annotations:
@@ -143,7 +148,10 @@ groups:
 {% endraw %}
       # the units that matter (a variable list: the agents, the lake writers, the shippers, the model servers)
       - alert: CriticalUnitFailed
-        expr: avg_over_time(node_systemd_unit_state{state="failed", name=~`{{ prometheus_alert_critical_units }}`}[{{ prometheus_alert_critical_unit_failed_for }}]) > 0.7
+{% set critical = 'node_systemd_unit_state{state="failed", name=~`' ~ prometheus_alert_critical_units ~ '`}' %}
+        expr: >-
+          avg_over_time({{ critical }}[{{ prometheus_alert_critical_unit_failed_for }}]) > 0.7
+          {{ seen(critical, prometheus_alert_critical_unit_failed_for) }}
         labels:
           severity: critical
         annotations:
@@ -157,6 +165,7 @@ groups:
           avg_over_time(node_systemd_unit_state{state="failed", type="oneshot"}[{{ prometheus_alert_timer_job_failing_for }}]) > 0.9
           and on (instance, name)
           label_replace(changes(node_systemd_timer_last_trigger_seconds[{{ prometheus_alert_timer_job_failing_for }}]) >= 1, "name", "$1.service", "name", "(.+)\\.timer")
+          {{ seen('node_systemd_unit_state{state="failed", type="oneshot"}', prometheus_alert_timer_job_failing_for) }}
         labels:
           severity: critical
         annotations:
