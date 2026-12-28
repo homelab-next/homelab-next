@@ -5,15 +5,18 @@ file and check, and the query over the table, all on the in-memory lake."""
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import jsonschema
 import pytest
 import yaml
 
+from homelabnext.conform.adapters.lake import make_insert_lake, make_lake
 from homelabnext.lake.errors import LakeError
 from homelabnext.lake.fake import FakeLake
-from homelabnext.lake.tables import load_schemas
+from homelabnext.lake.tables import Column, load_schemas
+from tests.lake.fake_lab import FakeLab, parse_using
 from tests.modules import endpoint_forensics_hunts_sample as SAMPLE
 from tests.modules.endpoint_forensics_module import MID, MODULE, ROOT
 from tests.modules.endpoint_forensics_script import FILES, catalog_doc, load
@@ -662,3 +665,80 @@ def test_what_a_mark_without_a_list_stands_for_is_the_catalogue_without_the_scri
         for s in a.get("sources") or [""]
     }
     assert set(SENDER.UNSAID) == parts - {SCRIPTS}
+
+
+# --- through the query engine alone (make_insert_lake) --------------------------------------------
+
+
+@pytest.fixture
+def engine(monkeypatch):
+    with FakeLab() as fl:
+        fl.schemas = load_schemas(FILES / "schemas")
+        monkeypatch.setenv("HNX_ENDPOINT_LAKE_QUERY", fl.url)
+        yield fl
+
+
+def make_table(engine):
+    """What a site does once, as an administrator (README)."""
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("HNX_ENDPOINT_LAKE_CATALOG", engine.url)
+        make_lake(
+            namespace=SENDER.NAMESPACE, user="admin", warehouse="w", domain="example.invalid",
+            schemas=list(engine.schemas.values()), ensure=False,
+        ).ensure_tables()  # fmt: skip
+    engine.auth.clear()
+
+
+def through(engine):
+    return make_insert_lake(
+        namespace=SENDER.NAMESPACE, user="w", domain="example.invalid",
+        schemas=list(engine.schemas.values()),
+    )  # fmt: skip
+
+
+def uids(engine):
+    found = through(engine).query("SELECT uid, count(*) AS n FROM hunts GROUP BY uid")
+    return sorted(r["n"] for r in found)
+
+
+def test_a_run_after_a_lost_answer_completes_the_hunt_with_every_row_once(dirs, engine):
+    make_table(engine)
+    write(dirs[0], "H.A", [line("H.A", 1, {"Command": c}) for c in ("x", "y")])
+    engine.proxy_errors["INSERT"] = [504]  # the engine ran it; the answer never came
+    doc = send(dirs, through(engine))
+    assert doc["hunts"]["H.A"]["pending_since"] == 1000.0 and len(doc["problems"]) == 1
+    doc = send(dirs, through(engine), 1900.0)
+    assert doc["problems"] == [] and doc["hunts"]["H.A"]["pending_since"] is None
+    assert set(uids(engine)) == {
+        1
+    }  # no key twice, the rows and the ones that say the hunt is there
+    (rows,) = through(engine).query("SELECT count(*) AS n FROM hunts WHERE artifact <> ''")
+    assert rows["n"] == 2
+    assert all(path.startswith("/v1/statement") for _, path, _ in engine.auth)  # no catalog
+
+
+def test_a_missing_table_is_one_line_however_many_hunts_wait(dirs, engine):
+    for hunt in ("H.A", "H.B", "H.C"):
+        write(dirs[0], hunt, [line(hunt, 1, {"Command": "x"})])
+    doc = send(dirs, through(engine))
+    assert doc["problems"] == [
+        "the table endpoint_forensics.hunts does not exist: make the table first (README)"
+    ]
+    assert all(h["pending_since"] == 1000.0 for h in doc["hunts"].values())
+
+
+def test_a_table_that_differs_is_one_line_and_takes_no_row(dirs, engine):
+    lake = through(engine)  # the columns the sender knows
+    hunts = engine.schemas["hunts"]
+    # the stand-in's table has one column more than that
+    wider = replace(hunts, columns=(*hunts.columns, Column("added", "string")))
+    engine.schemas["hunts"] = wider
+    make_table(engine)
+    write(dirs[0], "H.A", [line("H.A", 1, {"Command": "x"})])
+    doc = send(dirs, lake)
+    (said,) = doc["problems"]
+    assert said.startswith("the table endpoint_forensics.hunts differs from the schema: ")
+    assert "added" in said and doc["hunts"]["H.A"]["pending_since"] == 1000.0
+    sent = [parse_using(s)[0] for s in engine.statements]
+    assert any(s.startswith("SHOW COLUMNS") for s in sent)
+    assert not any(s.startswith("INSERT") for s in sent)

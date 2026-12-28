@@ -504,7 +504,8 @@ LAKE_UNIT = f"hnx-{MID}-server-lake"
 def lake_vars(tmp_path: Path, env: dict, on: bool) -> dict:
     registry = tmp_path / "registry.yml"
     row = {"host": "query.example.com", "port": 443, "scheme": "https"}
-    registry.write_text(yaml.safe_dump({"services": {"lake-query": row, "lake-catalog": row}}))
+    # the query engine alone: the sender has no use for a catalog
+    registry.write_text(yaml.safe_dump({"services": {"lake-query": row}}))
     v = sv(
         tmp_path,
         **{
@@ -519,7 +520,6 @@ def lake_vars(tmp_path: Path, env: dict, on: bool) -> dict:
         v |= {
             f"{SP}lake_enabled": True,
             f"{SP}lake_domain": "example.com",
-            f"{SP}lake_warehouse": "lake",
             f"{SP}lake_python": sys.executable,
             "hnx_registry_file": str(registry),
         }
