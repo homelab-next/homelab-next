@@ -4,6 +4,10 @@
 nifi_container_home: /opt/nifi/nifi-current
 nifi_container_tls: /opt/nifi/tls
 nifi_container_port: 9443
+# files/common.sh stands in for the image's own (it keeps passwords off command lines): the sha256 of
+# the file it was made from. An image that brings another one is refused (tasks/start_scripts.yml).
+nifi_common_sh_path: /opt/nifi/scripts/common.sh
+nifi_common_sh_sha256: 4131e9eccd55e8934e0d48e2a7302822ac8d849afbb4709095ce90463e25a711
 # the product version the health hook expects the service to report
 nifi_product_version: "2.12.0"
 nifi_ref_pattern: '^secret:[a-z0-9][a-z0-9/_.-]*\Z'

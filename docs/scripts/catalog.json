@@ -1231,6 +1231,23 @@
     },
     {
       "exit": {
+        "0": "done"
+      },
+      "id": "dataflow-start-common",
+      "inputs": "the values the start-up scripts hand its functions",
+      "kind": "tool",
+      "language": "shell",
+      "outputs": "the edited property files",
+      "owner": "platform",
+      "path": "modules/nifi/roles/nifi/files/common.sh",
+      "purpose": "The functions the dataflow image's start-up scripts load, with values kept off command lines.",
+      "status": "active",
+      "trigger": [
+        "role:nifi"
+      ]
+    },
+    {
+      "exit": {
         "0": "no reference remains",
         "1": "references remain",
         "2": "usage error"

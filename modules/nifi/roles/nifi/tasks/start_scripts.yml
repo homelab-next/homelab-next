@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: Apache-2.0
+# The image's start-up scripts edit nifi.properties with a function of common.sh that put each value,
+# passwords among them, on sed's command line. The role mounts its own common.sh over the image's,
+# read-only, after proving that the image (nifi_start_scripts_image) still brings the file it was made
+# from: a changed one would be silently replaced by an old copy.
+# KNOWN EXPOSURE (single-user sign-in only): `nifi.sh set-single-user-credentials`, which start.sh runs
+# at each start, takes the password only as an argument, so it is in the process list for that moment.
+- name: Read the checksum of the image's common.sh
+  ansible.builtin.command:
+    argv: [docker, run, --rm, --pull, "{{ 'never' if ansible_check_mode else 'missing' }}", --network, none,
+           --entrypoint, sha256sum, "{{ nifi_start_scripts_image }}", "{{ nifi_common_sh_path }}"]
+  register: nifi_common_sh
+  changed_when: false
+  check_mode: false
+  failed_when: nifi_common_sh.rc != 0 and not ansible_check_mode
+  when: nifi_start | bool
+  tags: [upgrade]
+
+- name: Say that a dry run could not compare
+  ansible.builtin.debug:
+    msg: >-
+      nifi (dry run): {{ nifi_start_scripts_image }} could not be asked (a dry run pulls no image), so its
+      common.sh was not compared with the one the role replaces
+  when: nifi_start | bool and nifi_common_sh.rc != 0
+  tags: [upgrade]
+
+- name: Refuse an image whose common.sh is not the one the role's file replaces
+  ansible.builtin.assert:
+    that: nifi_common_sh.stdout.split() | first | default('') == nifi_common_sh_sha256
+    fail_msg: >-
+      nifi: {{ nifi_start_scripts_image }} brings another {{ nifi_common_sh_path }} than the one the
+      role's files/common.sh was made from. Compare the two, carry the change to prop_replace over, and
+      record the new checksum (nifi_common_sh_sha256) with a role release
+  when: nifi_start | bool and nifi_common_sh.rc == 0
+  tags: [upgrade]
+
+- name: Create the directory of the start-up script
+  ansible.builtin.file:
+    path: "{{ nifi_dir }}/scripts"
+    state: directory
+    owner: "{{ nifi_owner }}"
+    group: "{{ nifi_group }}"
+    mode: "0750"
+  tags: [upgrade]
+
+- name: Write the common.sh that keeps values off command lines
+  ansible.builtin.copy:
+    src: common.sh
+    dest: "{{ nifi_dir }}/scripts/common.sh"
+    owner: "{{ nifi_owner }}"
+    group: "{{ nifi_group }}"
+    mode: "0644"
+  register: nifi_common_sh_file
+  tags: [upgrade]

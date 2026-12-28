@@ -21,6 +21,10 @@
       ansible.builtin.include_tasks: validate.yml
     - name: Build the application spec
       ansible.builtin.include_tasks: app.yml
+    - name: Refuse a target whose start-up script the role's file does not fit (before it is recorded)
+      ansible.builtin.include_tasks: start_scripts.yml
+      vars:
+        nifi_start_scripts_image: "{{ nifi_target_image }}"
     - name: Validate and record the bump (compose_app upgrade)
       ansible.builtin.include_role:
         name: compose_app
