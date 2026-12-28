@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 import ast
-import os
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -297,7 +296,6 @@ def test_reader_reads_all_lanes_and_filters_by_type(rec, tree):
         r.read("inbox", "../x.md")
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root may look into any directory")
 def test_a_lane_nobody_may_look_into_is_an_error_and_never_empty(tmp_path):
     r = RecordsReader(tmp_path / "records")
     assert r.list("inbox") == []  # not there yet

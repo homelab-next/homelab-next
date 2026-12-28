@@ -4,7 +4,6 @@ events (a repeat adds nothing), and roll up MOP -> MOE -> objective -> SO."""
 
 import datetime as dt
 import json
-import os
 
 import pytest
 from strategy_helpers import NOW, U, edit
@@ -69,7 +68,6 @@ def test_each_binding_reads_at_the_injected_time(records, source, value, finding
     assert r.evidence.startswith(source)
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root may look into any directory")
 def test_a_closed_records_tree_is_a_finding_and_never_a_count_of_zero(records):
     records.chmod(0)
     try:
