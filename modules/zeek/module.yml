@@ -22,7 +22,7 @@ version: 0.2.0
 origin: {kind: in-tree}
 product:
   name: zeek
-  version: 8.0.8
+  version: 8.0.12
 licence:
   kind: open-source
   spdx: BSD-3-Clause

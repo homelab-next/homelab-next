@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The module-keyed part of swap record 1.2 (draft schema ``platform/module_swap`` 1.0;
+"""The module-keyed part of swap record 1.2 (draft schema ``platform/module_swap`` 1.1;
 docs/modules.md, "Swap record 1.2"), as plain functions over a swap document, the manifests and
 the site selection the swap starts from.
 
@@ -23,10 +23,14 @@ legs against :class:`ModelEvidence` (both role tables, the reports, the store): 
 bindings differ between the tables has exactly one leg and no other role has one, each binding
 resolves on the backend the incoming provider serves (``svc:<instance>`` of the leg's moving
 instance), and the report is the one pinned and passes ``hnx golden pins check`` against the new
-table, canary entry of the new binding included.  How live that check is, and whether a store is
+table, canary entry of the new binding included (an owner's acceptance aside, below).  How live that check is, and whether a store is
 needed, is the evidence's policy (live and a store by default); a leg may ask for live, never
 waive it.  A swap that moves ``inference`` is refused without evidence, legs or none: the two
 tables are what show which roles it rebinds.
+
+A leg's ``evaluation.accepted`` is a named owner's acceptance of the egress-canary problems of a
+role the swap does not touch (:func:`_acceptances` says when one holds).  It takes away that
+role's canary problems and nothing else.
 
 These functions check the evidence they are given.  :mod:`homelabnext.modules.swap_evidence`
 builds it from the repository (``hnx modules swap-check``): the table before from the base commit,
@@ -39,9 +43,11 @@ field of the record, so it is not enforced.
 from __future__ import annotations
 
 import copy
+import datetime as dt
 import json
 import os
 import re
+import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -160,7 +166,11 @@ class ModelEvidence:
     the model store.  ``require_live`` is policy, not the record's: by default every canary entry
     in the pinned report must have run live and the store is required; with it off, the new
     binding's entry must still be live unless the table after is the shipped example, and a
-    record's ``require_live: true`` turns it back on for its leg."""
+    record's ``require_live: true`` turns it back on for its leg.
+
+    ``before_rows`` and ``after_rows`` are the two tables' raw ``roles`` mappings (a
+    :class:`RoleTable` drops fields such as ``leaves_lab``) and ``today`` the date an owner
+    acceptance may not be later than; without them no acceptance holds."""
 
     before: RoleTable
     after: RoleTable
@@ -168,6 +178,9 @@ class ModelEvidence:
     suites: Sequence[Path] = field(default_factory=lambda: tuple(gp.DEFAULT_SUITES))
     store: Store | None = None
     require_live: bool = True
+    before_rows: Mapping[str, Any] | None = None
+    after_rows: Mapping[str, Any] | None = None
+    today: dt.date | None = None
 
 
 def _pin_of(b: Binding) -> str:
@@ -178,6 +191,12 @@ def _pin_of(b: Binding) -> str:
 
 
 _SHA = re.compile(r"^sha256:[0-9a-f]{64}$")
+
+#: the keys of one item of ``evaluation.accepted``, all required
+ACCEPTED_KEYS = ("role", "pins", "accepted_by", "date", "reason")
+#: names that are not an owner (compared without case): an agent cannot accept its own model
+NOT_OWNERS = frozenset({"claude", "agent", "bot", "ci", "auto", "automation", "none", "n/a", "tbd"})
+_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 
 def _ref_problem(ref: Any) -> str:
@@ -226,7 +245,157 @@ def _leg_problem(leg: Any) -> str:
         return "evaluation must name its report digest"
     if not isinstance(ev.get("require_live", False), bool):
         return "evaluation.require_live must be a boolean"
+    if "accepted" in ev:
+        return _accepted_shape(ev["accepted"])
     return ""
+
+
+def _accepted_shape(items: Any) -> str:
+    """Why ``evaluation.accepted`` is malformed ("" when its shape holds)."""
+    if not isinstance(items, list) or not items:
+        return "evaluation.accepted must be a non-empty list, or absent"
+    for item in items:
+        if not isinstance(item, dict) or set(item) != set(ACCEPTED_KEYS):
+            return f"an accepted item has exactly the keys {', '.join(ACCEPTED_KEYS)}"
+        role, pins = item["role"], item["pins"]
+        if not (isinstance(role, str) and role.startswith("mdl:") and _role_of(role)):
+            return "an accepted item's role must be a mdl: alias"
+        if not (isinstance(pins, list) and pins and all(isinstance(p, str) for p in pins)):
+            return "an accepted item's pins must be a non-empty list of pin digests"
+    return ""
+
+
+def _words(text: str) -> list[str]:
+    """``text`` as words: NFKC and casefold, split at everything that is not a letter or digit."""
+    text = unicodedata.normalize("NFKC", text).casefold()
+    return "".join(c if c.isalnum() else " " for c in text).split()
+
+
+def _is_owner(name: Any) -> bool:
+    """A printable name with a word of two letters or more and no non-owner among its words.  It
+    catches an honest mistake, no more: the review of the record is the control."""
+    if not isinstance(name, str) or not name.isprintable():
+        return False
+    words = _words(name)
+    if not any(sum(c.isalpha() for c in w) >= 2 for w in words):
+        return False
+    text = f" {' '.join(words)} "
+    return not any(f" {' '.join(_words(x))} " in text for x in NOT_OWNERS)
+
+
+def _date_problem(value: Any, today: dt.date | None) -> str:
+    if not isinstance(value, str) or not _DATE.fullmatch(value):
+        return "date must be YYYY-MM-DD"
+    try:
+        day = dt.date.fromisoformat(value)
+    except ValueError:
+        return f"date {value} is not a real date"
+    if today is None:
+        return "no date to check it against is given"
+    if day > today:
+        return f"date {value} is in the future"
+    return ""
+
+
+def _fallbacks(table: RoleTable, role: str) -> set[str]:
+    """The roles ``role``'s fallback chain reaches, walked as the resolver walks it."""
+    out: set[str] = set()
+    cur = table.roles[role].fallback if role in table.roles else None
+    while cur is not None and cur not in out and cur in table.roles:
+        out.add(cur)
+        cur = table.roles[cur].fallback
+    return out
+
+
+def _new_fallbacks_into(role: str, leg_roles: set, models: ModelEvidence) -> list[str]:
+    """The roles this change touches (added, its row differs, or a leg's) whose fallback chain
+    reaches ``role`` in the table after and did not in the table before."""
+    before, after = models.before_rows or {}, models.after_rows or {}
+    touched = {
+        r
+        for r in models.after.roles
+        if r in leg_roles
+        or json.dumps(before.get(r), sort_keys=True) != json.dumps(after.get(r), sort_keys=True)
+    }
+    return sorted(
+        r
+        for r in touched
+        if role in _fallbacks(models.after, r) and role not in _fallbacks(models.before, r)
+    )
+
+
+def _acceptances(
+    where: str,
+    leg: Doc,
+    swap: Doc,
+    models: ModelEvidence,
+    report: Any,
+    live: bool,
+) -> tuple[list[Doc], list[str]]:
+    """The leg's ``evaluation.accepted`` items that hold, and why each other one does not.
+
+    An item holds for a role that is in both tables with an identical row, is neither this leg's
+    role nor one another leg or ``model_role_changes`` names, has no binding on an instance the
+    swap moves, is newly in no touched role's fallback chain, is pinned exactly as the item says,
+    by a named owner, on a real date not in the future, with a reason, and whose egress canary
+    does not pass in the report.  Its role's canary problems are then not judged."""
+    items = leg["evaluation"].get("accepted", [])
+    legs = [x for x in swap.get("model_roles", []) if isinstance(x, dict)]
+    named = [_role_of(str(x.get("role"))) for x in legs]
+    changes = swap.get("model_role_changes", [])
+    changes = {_role_of(str(x)) for x in changes} if isinstance(changes, list) else set()
+    roles = [_role_of(item["role"]) for item in items]
+    moving = {si["instance"] for si in swap.get("slots", []) if si.get("slot") == "inference"} | {
+        x["instance"] for x in legs if isinstance(x.get("instance"), str)
+    }
+    held: list[Doc] = []
+    out: list[str] = []
+    for item, role in zip(items, roles, strict=True):
+        why: list[str] = []
+        if roles.count(role) > 1:
+            why.append("the role is accepted more than once")
+        if role == _role_of(leg["role"]):
+            why.append("it is the leg's own role")
+        elif role in named:
+            why.append("another leg of the swap names the role")
+        if role in changes:
+            why.append("model_role_changes names the role")
+        if role not in models.before.roles or role not in models.after.roles:
+            why.append("the role is not in both role tables")
+        else:
+            rows = (models.before_rows, models.after_rows)
+            old, new = (r.get(role) if r is not None else None for r in rows)
+            if old is None or new is None:
+                why.append("the role's rows are not given, so it cannot be shown unchanged")
+            elif json.dumps(old, sort_keys=True) != json.dumps(new, sort_keys=True):
+                why.append("the role's row differs between the role tables")
+            bindings = [*models.before.get(role).bindings, *models.after.get(role).bindings]
+            if any(b.backend in moving for b in bindings):
+                why.append("the swap changes the engine that role runs on")
+            why += [
+                f"the change makes mdl:{r} fall back into it"
+                for r in _new_fallbacks_into(role, set(named), models)
+            ]
+            want = sorted(gp.pin_digest(p) for p in models.after.pins()[role])
+            if sorted(item["pins"]) != want:
+                why.append("pins are not exactly the role's pins in the table")
+        if not _is_owner(item["accepted_by"]):
+            why.append("accepted_by must be an owner's name, not an agent or a placeholder")
+        if bad := _date_problem(item["date"], models.today):
+            why.append(bad)
+        if not (isinstance(item["reason"], str) and item["reason"].strip()):
+            why.append("reason is blank")
+        if (
+            isinstance(report, Mapping)
+            and role in models.after.roles
+            and not gp.role_canary_problems(report, models.after, role, require_live=live)
+        ):
+            why.append("unnecessary: the role's egress canary passes in the report")
+        if why:
+            out += [f"{where}: accepted {item['role']}: {w}" for w in why]
+        else:
+            held.append(item)
+    return held, out
 
 
 def _binding(
@@ -305,7 +474,9 @@ def _kind_problem(change: str, role: str, changed: set, added: set, removed: set
     return ""
 
 
-def model_role_problems(swap: Doc, models: ModelEvidence) -> list[str]:
+def model_role_problems(
+    swap: Doc, models: ModelEvidence, *, used: list[Doc] | None = None
+) -> list[str]:
     """The ``model_roles`` legs against the role tables, the store and the pinned reports.
 
     Every role that differs between the tables has exactly one leg, of the change that fits it,
@@ -330,11 +501,14 @@ def model_role_problems(swap: Doc, models: ModelEvidence) -> list[str]:
 
     A new binding's backend is the instance the leg moves (``svc:<instance>``, the row the swap
     renames the incoming provider's to; inferred from the name, no manifest is read).  Every leg,
-    a remove included, pins the report for the table after, which must pass ``pins check``
+    a remove included, pins the report for the table after, which must pass ``pins check`` (but for
+    the canary of a role an owner accepted, :func:`_acceptances`)
     against that table, live as :class:`ModelEvidence` says (and the fake-canary guard of
     ``pins check`` either way): an add carries exactly the evidence a rebind does.  So a leg
     cannot add a binding on another backend, a fallback included, and a role cannot appear or
-    disappear without a leg naming it."""
+    disappear without a leg naming it.
+
+    Each owner acceptance a leg's report was checked with is appended to ``used``, once."""
     legs = swap.get("model_roles", [])
     if not isinstance(legs, list) or ("model_roles" in swap and not legs):
         return ["model_roles must be a non-empty list of legs, or absent"]
@@ -455,13 +629,23 @@ def model_role_problems(swap: Doc, models: ModelEvidence) -> list[str]:
             out.append(f"{where}: live evidence is required, and no model store is given")
         ev = leg["evaluation"]
         report = reports.get(ev["report"])
+        held, refused = _acceptances(where, leg, swap, models, report, live)
+        out += refused
         if report is None:
             out.append(
                 f"{where}: the evaluation report {ev['report'][:19]}... is not supplied; the leg's "
                 "evidence is the pinned report for the role table after the change"
             )
             continue
-        found = gp.check_report(report, models.after, models.suites, require_live=live)
+        if used is not None:
+            used += [item for item in held if item not in used]
+        found = gp.check_report(
+            report,
+            models.after,
+            models.suites,
+            require_live=live,
+            accepted=frozenset(_role_of(item["role"]) for item in held),
+        )
         if not live:
             if guard := gp.fake_canary_on_a_real_table(report, models.after):
                 found.append(guard)
@@ -507,13 +691,18 @@ def _new_binding_problems(
 
 
 def module_swap_problems(
-    swap: Doc, mods: dict[str, Doc], site: Doc, *, models: ModelEvidence | None = None
+    swap: Doc,
+    mods: dict[str, Doc],
+    site: Doc,
+    *,
+    models: ModelEvidence | None = None,
+    used: list[Doc] | None = None,
 ) -> list[str]:
     """The rules JSON Schema cannot say, against the manifests and the site the swap starts from.
     Each problem is one string; an empty list is a record that holds.  Whether its cutover may run
     is :func:`cutover_problems`, which also refuses a blocking dependant.  A record with
     ``model_roles`` legs, or that moves the ``inference`` slot, needs ``models``, the evidence
-    :func:`model_role_problems` checks it against."""
+    :func:`model_role_problems` checks it against; ``used`` receives the acceptances it used."""
     out: list[str] = []
     frm, to = swap["from_module"], swap["to_module"]
     # gate modules-differ (it replaces 1.1's adapters-differ: the same adapter is normal)
@@ -604,7 +793,7 @@ def module_swap_problems(
             out.append(f"credentials_revoked names {s}, which {frm} does not issue")
     moves_inference = any(si["slot"] == "inference" for si in swap["slots"])
     if models is not None:
-        out += model_role_problems(swap, models)
+        out += model_role_problems(swap, models, used=used)
     elif "model_roles" in swap:
         out.append("the record rebinds model roles, and no model evidence is given to check it")
     elif moves_inference:

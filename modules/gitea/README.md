@@ -384,7 +384,9 @@ The overlay carries every real value ([selection](../../docs/modules/selection.m
 `gitea_oidc_enabled: true` with `gitea_oidc_issuer_url`, `gitea_oidc_client_id` and
 `secret:gitea/oidc-client-secret` creates (or updates) an authentication source named
 `gitea_oidc_name` through Gitea's own `gitea admin auth add-oauth`, the secret passed in the
-docker client's environment. The issuer's certificate is verified against a trust bundle,
+docker client's environment. Each create or update restarts the service once, because it keeps the
+source it read at its start; a mark, `oidc-restart.pending`, makes the next run restart if this one
+stopped before the service answered. The issuer's certificate is verified against a trust bundle,
 `tls/ca-bundle.pem`: the host's public root store (`gitea_system_ca_file`, Debian's
 `/etc/ssl/certs/ca-certificates.crt` by default) followed by the lab CA, the container's
 `SSL_CERT_FILE` (set only then). The bundle carries both because `SSL_CERT_FILE` replaces the image's

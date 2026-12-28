@@ -1,0 +1,252 @@
+{
+ "collection": "Trial public",
+ "numbers": {
+  "4": "pages",
+  "5": "pages",
+  "6": "pages",
+  "7": "pages",
+  "8": "none",
+  "9": "pages",
+  "10": "pages",
+  "11": "pages",
+  "12": "none",
+  "13": "none",
+  "14": "pages",
+  "15": "pages",
+  "16": "pages",
+  "17": "pages",
+  "18": "pages",
+  "19": "pages",
+  "20": "pages",
+  "21": "pages",
+  "22": "pages"
+ },
+ "report": "## Findings\n\nStatement 1 is supported [[1]](https://web0.example.org/24/a).\nStatement 2 is supported [[2]](https://web1.example.org/24/a).\nStatement 3 is supported [[3]](https://web2.example.org/24/a).\nStatement 4 is supported [[4]](/library/document/5cf60f98-056d-4556-9397-c97620cb561c/chunks#chunk-7).\nStatement 5 is supported [[5]](/library/document/5cf60f98-056d-4556-9397-c97620cb561c/chunks#chunk-6).\nStatement 6 is supported [[6]](/library/document/745dfdee-e654-433f-a738-c4c8e6cfd758/chunks#chunk-3).\nStatement 7 is supported [[7]](/library/document/5cf60f98-056d-4556-9397-c97620cb561c/chunks#chunk-0).\nStatement 8 is supported [[8]](/library/document/e742029f-c7f9-4831-872f-1e2c5fc7d267/chunks#chunk-0).\nStatement 9 is supported [[9]](/library/document/5cf60f98-056d-4556-9397-c97620cb561c/chunks#chunk-5).\nStatement 10 is supported [[10]](/library/document/745dfdee-e654-433f-a738-c4c8e6cfd758/chunks#chunk-2).\nStatement 11 is supported [[11]](/library/document/745dfdee-e654-433f-a738-c4c8e6cfd758/chunks#chunk-5).\nStatement 12 is supported [[12]](/library/document/e742029f-c7f9-4831-872f-1e2c5fc7d267/chunks#chunk-1).\nStatement 13 is supported [[13]](/library/document/aef5b5cc-a56e-446b-ad23-74a29288372f/chunks#chunk-0).\nStatement 14 is supported [[14]](/library/document/745dfdee-e654-433f-a738-c4c8e6cfd758/chunks#chunk-4).\nStatement 15 is supported [[15]](/library/document/5cf60f98-056d-4556-9397-c97620cb561c/chunks#chunk-3).\nStatement 16 is supported [[16]](/library/document/5cf60f98-056d-4556-9397-c97620cb561c/chunks#chunk-1).\nStatement 17 is supported [[17]](/library/document/745dfdee-e654-433f-a738-c4c8e6cfd758/chunks#chunk-1).\nStatement 18 is supported [[18]](/library/document/5cf60f98-056d-4556-9397-c97620cb561c/chunks#chunk-2).\nStatement 19 is supported [[19]](/library/document/745dfdee-e654-433f-a738-c4c8e6cfd758/chunks#chunk-0).\nStatement 20 is supported [[20]](/library/document/745dfdee-e654-433f-a738-c4c8e6cfd758/chunks#chunk-6).\nStatement 21 is supported [[21]](/library/document/5cf60f98-056d-4556-9397-c97620cb561c/chunks#chunk-4).\nStatement 22 is supported [[22]](/library/document/5cf60f98-056d-4556-9397-c97620cb561c/chunks#chunk-8).\n\nSynthetic filler sentence for length. Synthetic filler sentence for length. Synthetic filler sentence for length. Synthetic filler sentence for length. Synthetic filler sentence for length. Synthetic filler sentence for length. Synthetic filler sentence for length. Synthetic filler sentence for length. Synthetic filler sentence for length. Synthetic filler sentence for length. Synthetic filler sentence for length. Synthetic filler sentence for length. Synthetic filler sentence for length. Synthetic filler sentence for length. Synthetic filler sentence for length. Synthetic filler sentence for length. Synthetic filler sentence for length. Synthetic filler sentence for length. Synthetic filler sentence for length. Synthetic filler sentence for length.\n\n## Sources\n\n[1] Web result 0 q (source nr: 1)\n   URL: https://web0.example.org/24/a\n\n[2] Web result 1 q (source nr: 2)\n   URL: https://web1.example.org/24/a\n\n[3] Web result 2 q (source nr: 3)\n   URL: https://web2.example.org/24/a\n\n[4, 5, 7, 9, 15, 16, 18, 21, 22] reporting_2026-01-02__aaaaaaaaaaaa.md (source nr: 4, 5, 7, 9, 15, 16, 18, 21, 22)\n   URL: /library/document/5cf60f98-056d-4556-9397-c97620cb561c/chunks#chunk-7\n\n[6, 10, 11, 14, 17, 19, 20] feeds_2026-01-02__bbbbbbbbbbbb.md (source nr: 6, 10, 11, 14, 17, 19, 20)\n   URL: /library/document/745dfdee-e654-433f-a738-c4c8e6cfd758/chunks#chunk-3\n\n[8, 12] cve_2026-01__cccccccccccc.md (source nr: 8, 12)\n   URL: /library/document/e742029f-c7f9-4831-872f-1e2c5fc7d267/chunks#chunk-0\n\n[13] actor_group-x__dddddddddddd.md (source nr: 13)\n   URL: /library/document/aef5b5cc-a56e-446b-ad23-74a29288372f/chunks#chunk-0\n",
+ "resources": [
+  {
+   "url": "https://web0.example.org/24/a",
+   "metadata": {
+    "original_data": {
+     "index": "1"
+    }
+   }
+  },
+  {
+   "url": "https://web1.example.org/24/a",
+   "metadata": {
+    "original_data": {
+     "index": "2"
+    }
+   }
+  },
+  {
+   "url": "https://web2.example.org/24/a",
+   "metadata": {
+    "original_data": {
+     "index": "3"
+    }
+   }
+  },
+  {
+   "url": "/library/document/5cf60f98-056d-4556-9397-c97620cb561c/chunks#chunk-7",
+   "metadata": {
+    "original_data": {
+     "index": "4"
+    }
+   }
+  },
+  {
+   "url": "/library/document/5cf60f98-056d-4556-9397-c97620cb561c/chunks#chunk-6",
+   "metadata": {
+    "original_data": {
+     "index": "5"
+    }
+   }
+  },
+  {
+   "url": "/library/document/745dfdee-e654-433f-a738-c4c8e6cfd758/chunks#chunk-3",
+   "metadata": {
+    "original_data": {
+     "index": "6"
+    }
+   }
+  },
+  {
+   "url": "/library/document/5cf60f98-056d-4556-9397-c97620cb561c/chunks#chunk-0",
+   "metadata": {
+    "original_data": {
+     "index": "7"
+    }
+   }
+  },
+  {
+   "url": "/library/document/e742029f-c7f9-4831-872f-1e2c5fc7d267/chunks#chunk-0",
+   "metadata": {
+    "original_data": {
+     "index": "8"
+    }
+   }
+  },
+  {
+   "url": "/library/document/5cf60f98-056d-4556-9397-c97620cb561c/chunks#chunk-5",
+   "metadata": {
+    "original_data": {
+     "index": "9"
+    }
+   }
+  },
+  {
+   "url": "/library/document/745dfdee-e654-433f-a738-c4c8e6cfd758/chunks#chunk-2",
+   "metadata": {
+    "original_data": {
+     "index": "10"
+    }
+   }
+  },
+  {
+   "url": "/library/document/745dfdee-e654-433f-a738-c4c8e6cfd758/chunks#chunk-5",
+   "metadata": {
+    "original_data": {
+     "index": "11"
+    }
+   }
+  },
+  {
+   "url": "/library/document/e742029f-c7f9-4831-872f-1e2c5fc7d267/chunks#chunk-1",
+   "metadata": {
+    "original_data": {
+     "index": "12"
+    }
+   }
+  },
+  {
+   "url": "/library/document/aef5b5cc-a56e-446b-ad23-74a29288372f/chunks#chunk-0",
+   "metadata": {
+    "original_data": {
+     "index": "13"
+    }
+   }
+  },
+  {
+   "url": "/library/document/745dfdee-e654-433f-a738-c4c8e6cfd758/chunks#chunk-4",
+   "metadata": {
+    "original_data": {
+     "index": "14"
+    }
+   }
+  },
+  {
+   "url": "/library/document/5cf60f98-056d-4556-9397-c97620cb561c/chunks#chunk-3",
+   "metadata": {
+    "original_data": {
+     "index": "15"
+    }
+   }
+  },
+  {
+   "url": "/library/document/5cf60f98-056d-4556-9397-c97620cb561c/chunks#chunk-1",
+   "metadata": {
+    "original_data": {
+     "index": "16"
+    }
+   }
+  },
+  {
+   "url": "/library/document/745dfdee-e654-433f-a738-c4c8e6cfd758/chunks#chunk-1",
+   "metadata": {
+    "original_data": {
+     "index": "17"
+    }
+   }
+  },
+  {
+   "url": "/library/document/5cf60f98-056d-4556-9397-c97620cb561c/chunks#chunk-2",
+   "metadata": {
+    "original_data": {
+     "index": "18"
+    }
+   }
+  },
+  {
+   "url": "/library/document/745dfdee-e654-433f-a738-c4c8e6cfd758/chunks#chunk-0",
+   "metadata": {
+    "original_data": {
+     "index": "19"
+    }
+   }
+  },
+  {
+   "url": "/library/document/745dfdee-e654-433f-a738-c4c8e6cfd758/chunks#chunk-6",
+   "metadata": {
+    "original_data": {
+     "index": "20"
+    }
+   }
+  },
+  {
+   "url": "/library/document/5cf60f98-056d-4556-9397-c97620cb561c/chunks#chunk-4",
+   "metadata": {
+    "original_data": {
+     "index": "21"
+    }
+   }
+  },
+  {
+   "url": "/library/document/5cf60f98-056d-4556-9397-c97620cb561c/chunks#chunk-8",
+   "metadata": {
+    "original_data": {
+     "index": "22"
+    }
+   }
+  }
+ ],
+ "documents": {
+  "5cf60f98-056d-4556-9397-c97620cb561c": {
+   "text": "Analysed security reporting, 2026-01-02\n\nSource: homelab CTI lake, cti.x (public feeds)\n\nTLP: CLEAR\n\nReports: 7\n\nVendor report 1 on phishing credential theft\n\nSource: Vendor 1 | Published: 2026-01-02 | Marking: CLEAR | Confidence: high\n\nURL: https://vendor1.example.com/reports/1\n\nActors: GROUP-1\n\nCVEs: CVE-2026-1001\n\nPhishing credential theft note 1-0: Defenders should review authentication logs for impossible travel patterns. Phishing credential theft note 1-1: The loader fetches a second stage over HTTPS and runs it in memory. Phishing credential theft note 1-2: Victims were mostly in manufacturing, logistics and local government.\n\nIOCs: bad1.example.test, host-1\n\nVendor report 2 on vpn appliance exploitation\n\nSource: Vendor 2 | Published: 2026-01-02 | Marking: CLEAR | Confidence: high\n\nURL: https://vendor2.example.com/reports/2\n\nActors: GROUP-2\n\nCVEs: CVE-2026-1002\n\nVpn appliance exploitation note 2-0: The loader fetches a second stage over HTTPS and runs it in memory. Vpn appliance exploitation note 2-1: Victims were mostly in manufacturing, logistics and local government. Vpn appliance exploitation note 2-2: Persistence relied on scheduled tasks and a modified service registry key. Vpn appliance exploitation note 2-3: Exfiltration used cloud storage clients renamed to look like updaters. Vpn appliance exploitation note 2-4: The operators staged tooling on rented servers and rotated them weekly. Vpn appliance exploitation note 2-5: Defenders should review authentication logs for impossible travel patterns. Vpn appliance exploitation note 2-6: The loader fetches a second stage over HTTPS and runs it in memory. Vpn appliance exploitation note 2-7: Victims were mostly in manufacturing, logistics and local government. Vpn appliance exploitation note 2-8: Persistence relied on scheduled tasks and a modified service registry key. Vpn appliance exploitation note 2-9: Exfiltration used cloud storage clients renamed to look like updaters. Vpn appliance exploitation note 2-10: The operators staged tooling on rented servers and rotated them weekly. Vpn appliance exploitation note 2-11: Defenders should review authentication logs for impossible travel patterns. Vpn appliance exploitation note 2-12: The loader fetches a second stage over HTTPS and runs it in memory. Vpn appliance exploitation note 2-13: Victims were mostly in manufacturing, logistics and local government. Vpn appliance exploitation note 2-14: Persistence relied on scheduled tasks and a modified service registry key. Vpn appliance exploitation note 2-15: Exfiltration used cloud storage clients renamed to look like updaters.\n\nIOCs: bad2.example.test, host-2\n\nLoader \"Q\" & friends: caf\u00e9 a < b\n\nSource: Vendor 3 | Published: 2026-01-02 | Marking: CLEAR | Confidence: high\n\nURL: https://vendor3.example.com/reports/3\n\nActors: GROUP-3\n\nCVEs: CVE-2026-1003\n\nStealer malware delivery note 3-0: Victims were mostly in manufacturing, logistics and local government. Stealer malware delivery note 3-1: Persistence relied on scheduled tasks and a modified service registry key. Stealer malware delivery note 3-2: Exfiltration used cloud storage clients renamed to look like updaters.\n\nA hash line\n\nAnother hash line & more\n\nIOCs: bad3.example.test, host-3\n\nVendor report 4 on supply chain package\n\nSource: Vendor 4 | Published: 2026-01-02 | Marking: CLEAR | Confidence: high\n\nURL: https://vendor4.example.com/reports/4\n\nActors: GROUP-4\n\nCVEs: CVE-2026-1004\n\nSupply chain package note 4-0: Persistence relied on scheduled tasks and a modified service registry key. Supply chain package note 4-1: Exfiltration used cloud storage clients renamed to look like updaters. Supply chain package note 4-2: The operators staged tooling on rented servers and rotated them weekly.\n\nIOCs: bad4.example.test, host-4\n\nVendor report 5 on wiper against energy\n\nSource: Vendor 5 | Published: 2026-01-02 | Marking: CLEAR | Confidence: high\n\nURL: https://vendor5.example.com/reports/5\n\nActors: GROUP-5\n\nCVEs: CVE-2026-1005\n\nWiper against energy note 5-0: Exfiltration used cloud storage clients renamed to look like updaters.\n\nIOCs: bad5.example.test, host-5\n\nVendor report 6 on ransomware loader campaign\n\nSource: Vendor 6 | Published: 2026-01-02 | Marking: CLEAR | Confidence: high\n\nURL: https://vendor6.example.com/reports/6\n\nActors: GROUP-6\n\nCVEs: CVE-2026-1006\n\nRansomware loader campaign note 6-0: The operators staged tooling on rented servers and rotated them weekly.\n\nIOCs: bad6.example.test, host-6\n\nVendor report 7 on phishing credential theft\n\nSource: Vendor 7 | Published: 2026-01-02 | Marking: CLEAR | Confidence: high\n\nURL: https://vendor7.example.com/reports/7\n\nActors: GROUP-7\n\nCVEs: CVE-2026-1007\n\nPhishing credential theft note 7-0: Defenders should review authentication logs for impossible travel patterns. Phishing credential theft note 7-1: The loader fetches a second stage over HTTPS and runs it in memory. Phishing credential theft note 7-2: Victims were mostly in manufacturing, logistics and local government. Phishing credential theft note 7-3: Persistence relied on scheduled tasks and a modified service registry key. Phishing credential theft note 7-4: Exfiltration used cloud storage clients renamed to look like updaters. Phishing credential theft note 7-5: The operators staged tooling on rented servers and rotated them weekly. Phishing credential theft note 7-6: Defenders should review authentication logs for impossible travel patterns. Phishing credential theft note 7-7: The loader fetches a second stage over HTTPS and runs it in memory. Phishing credential theft note 7-8: Victims were mostly in manufacturing, logistics and local government. Phishing credential theft note 7-9: Persistence relied on scheduled tasks and a modified service registry key. Phishing credential theft note 7-10: Exfiltration used cloud storage clients renamed to look like updaters. Phishing credential theft note 7-11: The operators staged tooling on rented servers and rotated them weekly.\n\nIOCs: bad7.example.test, host-7",
+   "sections": {
+    "Trial public": [
+     "Analysed security reporting, 2026-01-02\n\nSource: homelab CTI lake, cti.x (public feeds)\n\nTLP: CLEAR\n\nReports: 7\n\nVendor report 1 on phishing credential theft\n\nSource: Vendor 1 | Published: 2026-01-02 | Marking: CLEAR | Confidence: high\n\nURL: https://vendor1.example.com/reports/1\n\nActors: GROUP-1\n\nCVEs: CVE-2026-1001\n\nPhishing credential theft note 1-0: Defenders should review authentication logs for impossible travel patterns. Phishing credential theft note 1-1: The loader fetches a second stage over HTTPS and runs it in memory. Phishing credential theft note 1-2: Victims were mostly in manufacturing, logistics and local government.\n\nIOCs: bad1.example.test, host-1\n\nVendor report 2 on vpn appliance exploitation\n\nSource: Vendor 2 | Published: 2026-01-02 | Marking: CLEAR | Confidence: high\n\nURL: https://vendor2.example.com/reports/2\n\nActors: GROUP-2\n\nCVEs: CVE-2026-1002",
+     "Vpn appliance exploitation note 2-0: The loader fetches a second stage over HTTPS and runs it in memory. Vpn appliance exploitation note 2-1: Victims were mostly in manufacturing, logistics and local government. Vpn appliance exploitation note 2-2: Persistence relied on scheduled tasks and a modified service registry key. Vpn appliance exploitation note 2-3: Exfiltration used cloud storage clients renamed to look like updaters. Vpn appliance exploitation note 2-4: The operators staged tooling on rented servers and rotated them weekly. Vpn appliance exploitation note 2-5: Defenders should review authentication logs for impossible travel patterns. Vpn appliance exploitation note 2-6: The loader fetches a second stage over HTTPS and runs it in memory. Vpn appliance exploitation note 2-7: Victims were mostly in manufacturing, logistics and local government. Vpn appliance exploitation note 2-8: Persistence relied on scheduled tasks and a modified service registry key",
+     ". Vpn appliance exploitation note 2-8: Persistence relied on scheduled tasks and a modified service registry key. Vpn appliance exploitation note 2-9: Exfiltration used cloud storage clients renamed to look like updaters. Vpn appliance exploitation note 2-10: The operators staged tooling on rented servers and rotated them weekly. Vpn appliance exploitation note 2-11: Defenders should review authentication logs for impossible travel patterns. Vpn appliance exploitation note 2-12: The loader fetches a second stage over HTTPS and runs it in memory. Vpn appliance exploitation note 2-13: Victims were mostly in manufacturing, logistics and local government. Vpn appliance exploitation note 2-14: Persistence relied on scheduled tasks and a modified service registry key. Vpn appliance exploitation note 2-15: Exfiltration used cloud storage clients renamed to look like updaters.",
+     "IOCs: bad2.example.test, host-2\n\nLoader \"Q\" & friends: caf\u00e9 a < b\n\nSource: Vendor 3 | Published: 2026-01-02 | Marking: CLEAR | Confidence: high\n\nURL: https://vendor3.example.com/reports/3\n\nActors: GROUP-3\n\nCVEs: CVE-2026-1003\n\nStealer malware delivery note 3-0: Victims were mostly in manufacturing, logistics and local government. Stealer malware delivery note 3-1: Persistence relied on scheduled tasks and a modified service registry key. Stealer malware delivery note 3-2: Exfiltration used cloud storage clients renamed to look like updaters.\n\nA hash line\n\nAnother hash line & more\n\nIOCs: bad3.example.test, host-3\n\nVendor report 4 on supply chain package\n\nSource: Vendor 4 | Published: 2026-01-02 | Marking: CLEAR | Confidence: high\n\nURL: https://vendor4.example.com/reports/4\n\nActors: GROUP-4\n\nCVEs: CVE-2026-1004",
+     "Source: Vendor 4 | Published: 2026-01-02 | Marking: CLEAR | Confidence: high\n\nURL: https://vendor4.example.com/reports/4\n\nActors: GROUP-4\n\nCVEs: CVE-2026-1004\n\nSupply chain package note 4-0: Persistence relied on scheduled tasks and a modified service registry key. Supply chain package note 4-1: Exfiltration used cloud storage clients renamed to look like updaters. Supply chain package note 4-2: The operators staged tooling on rented servers and rotated them weekly.\n\nIOCs: bad4.example.test, host-4\n\nVendor report 5 on wiper against energy\n\nSource: Vendor 5 | Published: 2026-01-02 | Marking: CLEAR | Confidence: high\n\nURL: https://vendor5.example.com/reports/5\n\nActors: GROUP-5\n\nCVEs: CVE-2026-1005\n\nWiper against energy note 5-0: Exfiltration used cloud storage clients renamed to look like updaters.\n\nIOCs: bad5.example.test, host-5\n\nVendor report 6 on ransomware loader campaign\n\nSource: Vendor 6 | Published: 2026-01-02 | Marking: CLEAR | Confidence: high",
+     "IOCs: bad5.example.test, host-5\n\nVendor report 6 on ransomware loader campaign\n\nSource: Vendor 6 | Published: 2026-01-02 | Marking: CLEAR | Confidence: high\n\nURL: https://vendor6.example.com/reports/6\n\nActors: GROUP-6\n\nCVEs: CVE-2026-1006\n\nRansomware loader campaign note 6-0: The operators staged tooling on rented servers and rotated them weekly.\n\nIOCs: bad6.example.test, host-6\n\nVendor report 7 on phishing credential theft\n\nSource: Vendor 7 | Published: 2026-01-02 | Marking: CLEAR | Confidence: high\n\nURL: https://vendor7.example.com/reports/7\n\nActors: GROUP-7\n\nCVEs: CVE-2026-1007",
+     "Phishing credential theft note 7-0: Defenders should review authentication logs for impossible travel patterns. Phishing credential theft note 7-1: The loader fetches a second stage over HTTPS and runs it in memory. Phishing credential theft note 7-2: Victims were mostly in manufacturing, logistics and local government. Phishing credential theft note 7-3: Persistence relied on scheduled tasks and a modified service registry key. Phishing credential theft note 7-4: Exfiltration used cloud storage clients renamed to look like updaters. Phishing credential theft note 7-5: The operators staged tooling on rented servers and rotated them weekly. Phishing credential theft note 7-6: Defenders should review authentication logs for impossible travel patterns. Phishing credential theft note 7-7: The loader fetches a second stage over HTTPS and runs it in memory. Phishing credential theft note 7-8: Victims were mostly in manufacturing, logistics and local government",
+     ". Phishing credential theft note 7-8: Victims were mostly in manufacturing, logistics and local government. Phishing credential theft note 7-9: Persistence relied on scheduled tasks and a modified service registry key. Phishing credential theft note 7-10: Exfiltration used cloud storage clients renamed to look like updaters. Phishing credential theft note 7-11: The operators staged tooling on rented servers and rotated them weekly.",
+     "IOCs: bad7.example.test, host-7"
+    ]
+   }
+  },
+  "aef5b5cc-a56e-446b-ad23-74a29288372f": {
+   "text": "Threat actor profile: group-x\n\nSource: homelab CTI lake\n\nSources consulted: 3\n\nKey narrative\n\nVpn appliance exploitation note 2-0: The loader fetches a second stage over HTTPS and runs it in memory. Vpn appliance exploitation note 2-1: Victims were mostly in manufacturing, logistics and local government. Vpn appliance exploitation note 2-2: Persistence relied on scheduled tasks and a modified service registry key. Vpn appliance exploitation note 2-3: Exfiltration used cloud storage clients renamed to look like updaters. Vpn appliance exploitation note 2-4: The operators staged tooling on rented servers and rotated them weekly.\n\nSources\n\nA: https://a.example.com/1",
+   "sections": {
+    "Trial public": [
+     "Threat actor profile: group-x\n\nSource: homelab CTI lake\n\nSources consulted: 3\n\nKey narrative\n\nVpn appliance exploitation note 2-0: The loader fetches a second stage over HTTPS and runs it in memory. Vpn appliance exploitation note 2-1: Victims were mostly in manufacturing, logistics and local government. Vpn appliance exploitation note 2-2: Persistence relied on scheduled tasks and a modified service registry key. Vpn appliance exploitation note 2-3: Exfiltration used cloud storage clients renamed to look like updaters. Vpn appliance exploitation note 2-4: The operators staged tooling on rented servers and rotated them weekly.\n\nSources\n\nA: https://a.example.com/1"
+    ]
+   }
+  },
+  "745dfdee-e654-433f-a738-c4c8e6cfd758": {
+   "text": "Security news feed items, 2026-01-02\n\nSource: homelab CTI lake, cti.x (public feeds)\n\nTLP: CLEAR\n\nItems: 7\n\nFeed item 10: supply chain package\n\nFeed: Feed 10 | Published: 2026-01-02 00:15Z\n\nURL: https://feed10.example.net/post/10\n\nSupply chain package note 10-0: Persistence relied on scheduled tasks and a modified service registry key. Supply chain package note 10-1: Exfiltration used cloud storage clients renamed to look like updaters. Supply chain package note 10-2: The operators staged tooling on rented servers and rotated them weekly. Supply chain package note 10-3: Defenders should review authentication logs for impossible travel patterns.\n\nFeed item 11: wiper against energy\n\nFeed: Feed 11 | Published: 2026-01-02 01:15Z\n\nURL: https://feed11.example.net/post/11\n\nWiper against energy note 11-0: Exfiltration used cloud storage clients renamed to look like updaters. Wiper against energy note 11-1: The operators staged tooling on rented servers and rotated them weekly. Wiper against energy note 11-2: Defenders should review authentication logs for impossible travel patterns. Wiper against energy note 11-3: The loader fetches a second stage over HTTPS and runs it in memory.\n\nFeed item 12: ransomware loader campaign\n\nFeed: Feed 12 | Published: 2026-01-02 02:15Z\n\nURL: https://feed12.example.net/post/12\n\nRansomware loader campaign note 12-0: The operators staged tooling on rented servers and rotated them weekly. Ransomware loader campaign note 12-1: Defenders should review authentication logs for impossible travel patterns. Ransomware loader campaign note 12-2: The loader fetches a second stage over HTTPS and runs it in memory. Ransomware loader campaign note 12-3: Victims were mostly in manufacturing, logistics and local government.\n\nFeed item 13: phishing credential theft\n\nFeed: Feed 13 | Published: 2026-01-02 03:15Z\n\nURL: https://feed13.example.net/post/13\n\nPhishing credential theft note 13-0: Defenders should review authentication logs for impossible travel patterns. Phishing credential theft note 13-1: The loader fetches a second stage over HTTPS and runs it in memory. Phishing credential theft note 13-2: Victims were mostly in manufacturing, logistics and local government. Phishing credential theft note 13-3: Persistence relied on scheduled tasks and a modified service registry key.\n\nFeed item 14: vpn appliance exploitation\n\nFeed: Feed 14 | Published: 2026-01-02 04:15Z\n\nURL: https://feed14.example.net/post/14\n\nVpn appliance exploitation note 14-0: The loader fetches a second stage over HTTPS and runs it in memory. Vpn appliance exploitation note 14-1: Victims were mostly in manufacturing, logistics and local government. Vpn appliance exploitation note 14-2: Persistence relied on scheduled tasks and a modified service registry key. Vpn appliance exploitation note 14-3: Exfiltration used cloud storage clients renamed to look like updaters.\n\nFeed item 15: stealer malware delivery\n\nFeed: Feed 15 | Published: 2026-01-02 05:15Z\n\nURL: https://feed15.example.net/post/15\n\nStealer malware delivery note 15-0: Victims were mostly in manufacturing, logistics and local government. Stealer malware delivery note 15-1: Persistence relied on scheduled tasks and a modified service registry key. Stealer malware delivery note 15-2: Exfiltration used cloud storage clients renamed to look like updaters. Stealer malware delivery note 15-3: The operators staged tooling on rented servers and rotated them weekly.\n\nFeed item 16: supply chain package\n\nFeed: Feed 16 | Published: 2026-01-02 06:15Z\n\nURL: https://feed16.example.net/post/16\n\nSupply chain package note 16-0: Persistence relied on scheduled tasks and a modified service registry key. Supply chain package note 16-1: Exfiltration used cloud storage clients renamed to look like updaters. Supply chain package note 16-2: The operators staged tooling on rented servers and rotated them weekly. Supply chain package note 16-3: Defenders should review authentication logs for impossible travel patterns.",
+   "sections": {
+    "Trial public": [
+     "Security news feed items, 2026-01-02\n\nSource: homelab CTI lake, cti.x (public feeds)\n\nTLP: CLEAR\n\nItems: 7\n\nFeed item 10: supply chain package\n\nFeed: Feed 10 | Published: 2026-01-02 00:15Z\n\nURL: https://feed10.example.net/post/10\n\nSupply chain package note 10-0: Persistence relied on scheduled tasks and a modified service registry key. Supply chain package note 10-1: Exfiltration used cloud storage clients renamed to look like updaters. Supply chain package note 10-2: The operators staged tooling on rented servers and rotated them weekly. Supply chain package note 10-3: Defenders should review authentication logs for impossible travel patterns.\n\nFeed item 11: wiper against energy\n\nFeed: Feed 11 | Published: 2026-01-02 01:15Z\n\nURL: https://feed11.example.net/post/11",
+     "Feed item 11: wiper against energy\n\nFeed: Feed 11 | Published: 2026-01-02 01:15Z\n\nURL: https://feed11.example.net/post/11\n\nWiper against energy note 11-0: Exfiltration used cloud storage clients renamed to look like updaters. Wiper against energy note 11-1: The operators staged tooling on rented servers and rotated them weekly. Wiper against energy note 11-2: Defenders should review authentication logs for impossible travel patterns. Wiper against energy note 11-3: The loader fetches a second stage over HTTPS and runs it in memory.\n\nFeed item 12: ransomware loader campaign\n\nFeed: Feed 12 | Published: 2026-01-02 02:15Z\n\nURL: https://feed12.example.net/post/12",
+     "Feed item 12: ransomware loader campaign\n\nFeed: Feed 12 | Published: 2026-01-02 02:15Z\n\nURL: https://feed12.example.net/post/12\n\nRansomware loader campaign note 12-0: The operators staged tooling on rented servers and rotated them weekly. Ransomware loader campaign note 12-1: Defenders should review authentication logs for impossible travel patterns. Ransomware loader campaign note 12-2: The loader fetches a second stage over HTTPS and runs it in memory. Ransomware loader campaign note 12-3: Victims were mostly in manufacturing, logistics and local government.\n\nFeed item 13: phishing credential theft\n\nFeed: Feed 13 | Published: 2026-01-02 03:15Z\n\nURL: https://feed13.example.net/post/13",
+     "Feed item 13: phishing credential theft\n\nFeed: Feed 13 | Published: 2026-01-02 03:15Z\n\nURL: https://feed13.example.net/post/13\n\nPhishing credential theft note 13-0: Defenders should review authentication logs for impossible travel patterns. Phishing credential theft note 13-1: The loader fetches a second stage over HTTPS and runs it in memory. Phishing credential theft note 13-2: Victims were mostly in manufacturing, logistics and local government. Phishing credential theft note 13-3: Persistence relied on scheduled tasks and a modified service registry key.\n\nFeed item 14: vpn appliance exploitation\n\nFeed: Feed 14 | Published: 2026-01-02 04:15Z\n\nURL: https://feed14.example.net/post/14",
+     "Feed item 14: vpn appliance exploitation\n\nFeed: Feed 14 | Published: 2026-01-02 04:15Z\n\nURL: https://feed14.example.net/post/14\n\nVpn appliance exploitation note 14-0: The loader fetches a second stage over HTTPS and runs it in memory. Vpn appliance exploitation note 14-1: Victims were mostly in manufacturing, logistics and local government. Vpn appliance exploitation note 14-2: Persistence relied on scheduled tasks and a modified service registry key. Vpn appliance exploitation note 14-3: Exfiltration used cloud storage clients renamed to look like updaters.\n\nFeed item 15: stealer malware delivery\n\nFeed: Feed 15 | Published: 2026-01-02 05:15Z\n\nURL: https://feed15.example.net/post/15",
+     "Feed item 15: stealer malware delivery\n\nFeed: Feed 15 | Published: 2026-01-02 05:15Z\n\nURL: https://feed15.example.net/post/15\n\nStealer malware delivery note 15-0: Victims were mostly in manufacturing, logistics and local government. Stealer malware delivery note 15-1: Persistence relied on scheduled tasks and a modified service registry key. Stealer malware delivery note 15-2: Exfiltration used cloud storage clients renamed to look like updaters. Stealer malware delivery note 15-3: The operators staged tooling on rented servers and rotated them weekly.\n\nFeed item 16: supply chain package\n\nFeed: Feed 16 | Published: 2026-01-02 06:15Z\n\nURL: https://feed16.example.net/post/16",
+     "Feed item 16: supply chain package\n\nFeed: Feed 16 | Published: 2026-01-02 06:15Z\n\nURL: https://feed16.example.net/post/16\n\nSupply chain package note 16-0: Persistence relied on scheduled tasks and a modified service registry key. Supply chain package note 16-1: Exfiltration used cloud storage clients renamed to look like updaters. Supply chain package note 16-2: The operators staged tooling on rented servers and rotated them weekly. Supply chain package note 16-3: Defenders should review authentication logs for impossible travel patterns."
+    ]
+   }
+  },
+  "e742029f-c7f9-4831-872f-1e2c5fc7d267": {
+   "text": "Vulnerabilities published 2026-01\n\nSource: homelab CTI lake, cti.x (public feeds)\n\nTLP: CLEAR\n\nCVEs: 4\n\nCVE-2026-2000\n\nCVSS 9.8 CRITICAL\n\nPublished: 2026-01-02\n\nRansomware loader campaign note 0-0: The operators staged tooling on rented servers and rotated them weekly. Ransomware loader campaign note 0-1: Defenders should review authentication logs for impossible travel patterns. Ransomware loader campaign note 0-2: The loader fetches a second stage over HTTPS and runs it in memory.\n\nReferences: https://ref0.example.org/x\n\nCVE-2026-2001\n\nCVSS 9.8 CRITICAL\n\nPublished: 2026-01-02\n\nPhishing credential theft note 1-0: Defenders should review authentication logs for impossible travel patterns. Phishing credential theft note 1-1: The loader fetches a second stage over HTTPS and runs it in memory. Phishing credential theft note 1-2: Victims were mostly in manufacturing, logistics and local government.\n\nReferences: https://ref1.example.org/x\n\nCVE-2026-2002\n\nCVSS 9.8 CRITICAL\n\nPublished: 2026-01-02\n\nVpn appliance exploitation note 2-0: The loader fetches a second stage over HTTPS and runs it in memory. Vpn appliance exploitation note 2-1: Victims were mostly in manufacturing, logistics and local government. Vpn appliance exploitation note 2-2: Persistence relied on scheduled tasks and a modified service registry key.\n\nReferences: https://ref2.example.org/x\n\nCVE-2026-2003\n\nCVSS 9.8 CRITICAL\n\nPublished: 2026-01-02\n\nStealer malware delivery note 3-0: Victims were mostly in manufacturing, logistics and local government. Stealer malware delivery note 3-1: Persistence relied on scheduled tasks and a modified service registry key. Stealer malware delivery note 3-2: Exfiltration used cloud storage clients renamed to look like updaters.\n\nReferences: https://ref3.example.org/x",
+   "sections": {
+    "Trial public": [
+     "Vulnerabilities published 2026-01\n\nSource: homelab CTI lake, cti.x (public feeds)\n\nTLP: CLEAR\n\nCVEs: 4\n\nCVE-2026-2000\n\nCVSS 9.8 CRITICAL\n\nPublished: 2026-01-02\n\nRansomware loader campaign note 0-0: The operators staged tooling on rented servers and rotated them weekly. Ransomware loader campaign note 0-1: Defenders should review authentication logs for impossible travel patterns. Ransomware loader campaign note 0-2: The loader fetches a second stage over HTTPS and runs it in memory.\n\nReferences: https://ref0.example.org/x\n\nCVE-2026-2001\n\nCVSS 9.8 CRITICAL\n\nPublished: 2026-01-02\n\nPhishing credential theft note 1-0: Defenders should review authentication logs for impossible travel patterns. Phishing credential theft note 1-1: The loader fetches a second stage over HTTPS and runs it in memory. Phishing credential theft note 1-2: Victims were mostly in manufacturing, logistics and local government.\n\nReferences: https://ref1.example.org/x\n\nCVE-2026-2002\n\nCVSS 9.8 CRITICAL",
+     "References: https://ref1.example.org/x\n\nCVE-2026-2002\n\nCVSS 9.8 CRITICAL\n\nPublished: 2026-01-02\n\nVpn appliance exploitation note 2-0: The loader fetches a second stage over HTTPS and runs it in memory. Vpn appliance exploitation note 2-1: Victims were mostly in manufacturing, logistics and local government. Vpn appliance exploitation note 2-2: Persistence relied on scheduled tasks and a modified service registry key.\n\nReferences: https://ref2.example.org/x\n\nCVE-2026-2003\n\nCVSS 9.8 CRITICAL\n\nPublished: 2026-01-02\n\nStealer malware delivery note 3-0: Victims were mostly in manufacturing, logistics and local government. Stealer malware delivery note 3-1: Persistence relied on scheduled tasks and a modified service registry key. Stealer malware delivery note 3-2: Exfiltration used cloud storage clients renamed to look like updaters.\n\nReferences: https://ref3.example.org/x"
+    ]
+   }
+  }
+ }
+}

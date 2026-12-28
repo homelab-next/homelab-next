@@ -327,7 +327,8 @@ records `generated_at` and `valid_until` (one period plus a twelfth of it, at le
 stopped never stays green. `hnx invariants
 assemble --modules-dir DIR --module ID ... --out FILE` writes the assembled register (`--without ID` leaves out a
 criterion something else runs); `hnx invariants units
-REGISTER --out DIR --default-runs-on ROLE [--notify-cmd CMD --notify-ceiling LABEL | --no-notify-module ID]`
+REGISTER --out DIR --default-runs-on ROLE [--notify-cmd CMD --notify-ceiling LABEL | --no-notify-module ID]
+[--site FILE] [--freshness FILE]`
 renders one `fleet_units` service and timer per (module, cadence, `runs_on`) under `DIR/<host role>/`:
 the module's own account (never root), the hardening set, `UMask=0027`, the shared last-run writer on
 start and stop, and the state diff in `<state dir>/<module>.<cadence>.json`. A module with neither a

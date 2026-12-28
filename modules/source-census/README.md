@@ -23,8 +23,9 @@ Each criterion has a positive control: `--control FILE` judges a recorded input 
 nobody, writes no state and starts each verdict line with `CONTROL`.
 
 `hnx lake source-census` runs both. The daily unit (`source-census-run`, 07:15 UTC) runs it with
-the settings file the role writes and pages through the `notify` slot; the criteria's observable runs
-it with `--no-notify`, so an ad-hoc run never pages and never touches the paging state.
+the settings file the role writes and pages through the `notify` slot; the criteria run it through
+[checks/census-criteria.py](checks/census-criteria.py) (`hnx scripts run
+source-census/census-criteria`), which never pages and never touches the paging state.
 
 ### How a source's cadence is learned
 

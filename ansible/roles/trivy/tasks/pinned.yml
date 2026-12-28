@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: Apache-2.0
+# The weekly scan of pinned images (trivy_pinned_refs or trivy_pinned_refs_file); with both empty, nothing of it
+# stays on the machine, its last-run record included (a record without a job would read as a job that is late).
+- name: Write the pinned images' scan, its list and its timer
+  when: trivy_pinned_on | bool
+  block:
+    - name: Ensure the state directory exists
+      ansible.builtin.file:
+        path: "{{ trivy_state_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Write the list of pinned images (not when another job keeps the file)
+      ansible.builtin.copy:
+        content: |
+          # Managed by homelabnext (role trivy); local changes are overwritten.
+          {% for image in trivy_pinned_refs %}
+          {{ image }}
+          {% endfor %}
+        dest: "{{ trivy_pinned_list }}"
+        mode: "0644"
+      when: trivy_pinned_refs_file == ''
+
+    - name: Write the pinned images' scan script
+      ansible.builtin.template:
+        src: pinned-images.sh.j2
+        dest: "{{ trivy_pinned_script }}"
+        mode: "0750"
+
+    - name: Write the pinned images' service and timer units
+      ansible.builtin.template:
+        src: "pinned-images.{{ item }}.j2"
+        dest: "{{ trivy_unit_dir }}/hnx-trivy-pinned.{{ item }}"
+        mode: "0644"
+      loop: [service, timer]
+      register: trivy_pinned_units
+
+    - name: Ask whether the pinned images' timer is enabled and started
+      ansible.builtin.command:
+        argv: ["{{ trivy_systemctl_cli }}", "{{ item }}", hnx-trivy-pinned.timer]
+      loop: [is-enabled, is-active]
+      register: trivy_pinned_timer
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Reload systemd and enable and start the pinned images' timer (changed, or not both)
+      ansible.builtin.command:
+        argv: "{{ [trivy_systemctl_cli] + item }}"
+      vars:
+        trivy_pinned_owed: >-
+          {{ trivy_pinned_units is changed
+             or trivy_pinned_timer.results | map(attribute='stdout') | map('trim') | list != ['enabled', 'active'] }}
+      loop: >-
+        {{ ([['daemon-reload']] if trivy_pinned_units is changed else [])
+           + ([['enable', '--now', 'hnx-trivy-pinned.timer']] if trivy_pinned_owed | bool else []) }}
+      loop_control:
+        label: "{{ item | join(' ') }}"
+      changed_when: true
+
+- name: Remove the pinned images' scan (both settings empty)
+  when: not trivy_pinned_on | bool
+  block:
+    - name: Ask whether the pinned images' timer was installed
+      ansible.builtin.stat:
+        path: "{{ trivy_unit_dir }}/hnx-trivy-pinned.timer"
+      register: trivy_pinned_was
+
+    - name: Disable and stop its timer
+      ansible.builtin.command:
+        argv: ["{{ trivy_systemctl_cli }}", disable, --now, hnx-trivy-pinned.timer]
+      when: trivy_pinned_was.stat.exists
+      changed_when: true
+
+    - name: Remove its files, reports and last-run record
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ trivy_unit_dir }}/hnx-trivy-pinned.service"
+        - "{{ trivy_unit_dir }}/hnx-trivy-pinned.timer"
+        - "{{ trivy_pinned_script }}"
+        - "{{ trivy_pinned_state_dir }}"
+        - "{{ trivy_state_dir }}/pinned-images.list"
+        - "{{ trivy_last_run_dir }}/timer%3Atrivy%2Fpinned-images.json"
+
+    - name: Reload systemd (its units are gone)
+      ansible.builtin.command:
+        argv: ["{{ trivy_systemctl_cli }}", daemon-reload]
+      when: trivy_pinned_was.stat.exists
+      changed_when: true

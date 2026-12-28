@@ -145,6 +145,23 @@ def _controls(ns) -> int:
     return report.exit_code
 
 
+def _host_data(ns, root: pathlib.Path | None, now: dt.datetime | None = None) -> dict:
+    """The checks that read the tree and get their input made here, at deploy time
+    (:func:`modsel.check_files`).  With no checkout there is nothing to read, and the check says
+    on the host that it could not measure."""
+    today = (now or dt.datetime.now(dt.UTC)).date()
+
+    def end_of_life(mdir: pathlib.Path) -> dict[str, bytes]:
+        if root is None:
+            return {}
+        from ..recovery import eol
+
+        table = mdir / "data" / "end-of-life.yml"
+        return eol.host_files(root, table, today, site=ns.site, freshness=ns.freshness)
+
+    return {"core-recovery/end-of-life": end_of_life}
+
+
 def _units(ns) -> int:
     from ..generators import fleet_units
 
@@ -156,7 +173,9 @@ def _units(ns) -> int:
         root = paths.checkout_root()
         module_dirs = ns.modules_dir or ([root / "modules"] if root else [])
         needs = {
-            c["id"]: modsel.check_files(c, module_dirs) for c in reg["criteria"] if c.get("cadence")
+            c["id"]: modsel.check_files(c, module_dirs, _host_data(ns, root))
+            for c in reg["criteria"]
+            if c.get("cadence")
         }
         from_tree = sorted(i for i, f in needs.items() if f is None)
         by_role, skipped = modsel.units(
@@ -328,6 +347,18 @@ def _main(argv=None) -> int:
         "--checks-dir",
         default=modsel.CHECKS_DIR,
         help="where the role installs the checks on the host; the units run from it",
+    )
+    u.add_argument(
+        "--site",
+        type=pathlib.Path,
+        help="the site's module selection (lab/modules.yml): a host's end-of-life check then judges "
+        "its modules, not the whole tree",
+    )
+    u.add_argument(
+        "--freshness",
+        type=pathlib.Path,
+        help="the pin-freshness report for that check (default: build/pin-freshness.json of the "
+        "checkout, if there)",
     )
     u.add_argument("--state-dir", default="/var/lib/hnx-criteria/state")
     u.add_argument("--results-dir", default="/var/lib/hnx-criteria/results")

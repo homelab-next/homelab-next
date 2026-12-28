@@ -74,6 +74,7 @@ __all__ = ["SERVER_NAME", "Caller", "RepoReader", "Settings", "SettingsError", "
 
 SERVER_NAME = "hnx-repo"
 GIT = "/usr/bin/git"
+_GIT_FAILED = "the repository cannot be read (git failed)"
 READ_HARD_MAX = 64000
 BLOB_MAX = 8 * 1024 * 1024
 FIND_MAX_HITS = 100
@@ -371,6 +372,10 @@ def _headings(lines: Sequence[str]) -> list[tuple[int, int, str]]:
     return out
 
 
+class NoSuchFile(ToolError):
+    """git read the commit's tree, and it has no entry at the path."""
+
+
 class RepoReader:
     """The tools over one repository. ``lookup`` maps a connection to its owner's uid and
     ``user_of`` a uid to a user name: each is a seam for a test."""
@@ -432,10 +437,13 @@ class RepoReader:
         return self._object(commit, path)
 
     def _entry(self, commit: str, path: str) -> tuple[str, str, str] | None:
-        """``(mode, kind, object id)`` of git's tree entry for exactly ``path``, or None."""
+        """``(mode, kind, object id)`` of git's tree entry for exactly ``path``, or None when the
+        tree has none; :class:`ToolError` when git could not read it."""
         done = self._git("ls-tree", "-z", commit, "--", path)
+        if done.returncode != 0:
+            raise ToolError(_GIT_FAILED)
         entries = [e for e in done.stdout.split(b"\0") if e]
-        if done.returncode != 0 or len(entries) != 1:
+        if len(entries) != 1:
             return None
         meta, _, name = entries[0].partition(b"\t")
         fields = meta.decode("ascii", "replace").split(" ")
@@ -448,7 +456,7 @@ class RepoReader:
         gone = ToolError(f"no such file in this caller's scope: {path}")
         entry = self._entry(commit, path)
         if entry is None:
-            raise gone
+            raise NoSuchFile(str(gone))
         mode, kind, sha = entry
         if kind != "blob" or mode not in _REGULAR:
             raise ToolError(_NOT_REGULAR + path)
@@ -478,7 +486,9 @@ class RepoReader:
         commit = self.head()
         for query in sorted(queries):
             done = self._git("ls-tree", "-r", "-z", commit, "--", query)
-            for entry in done.stdout.split(b"\0") if done.returncode == 0 else []:
+            if done.returncode != 0:
+                raise ToolError(_GIT_FAILED)  # never an empty listing
+            for entry in done.stdout.split(b"\0"):
                 meta, _, name = entry.partition(b"\t")
                 mode, _, kind = meta.decode("ascii", "replace").partition(" ")
                 path = name.decode("utf-8", "replace")

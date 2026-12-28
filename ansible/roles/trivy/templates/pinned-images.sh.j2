@@ -1,0 +1,57 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# hnx-script:
+#   id: trivy-scan-pinned
+#   kind: job
+#   purpose: Read each pinned image that no scan of running containers sees straight from its registry with Trivy, one at a time within a total time limit, and name every one that could not be read.
+#   owner: platform
+#   trigger: [timer:trivy/pinned-images, role:trivy]
+#   inputs: the list of image references (one per line, by digest) and the role's rendered settings (baked into this file)
+#   outputs: one report per image, images/failed and last-run (exit status) under the role's state directory, pinned/
+#   installs_to: /usr/local/libexec/homelabnext/trivy-scan-pinned
+#   exit:
+#     "0": the run finished and last-run holds its status (the service fails the job when that is not 0)
+#     "1": the list cannot be read, or last-run could not be written
+# Managed by homelabnext (role trivy, control package-scan); local changes are overwritten.
+set -u
+STATE={{ trivy_pinned_state_dir | quote }}
+LIST={{ trivy_pinned_list | quote }}
+OPTS="--quiet --severity {{ trivy_severity_list | join(',') }}{{ ' --skip-db-update' if trivy_skip_db_update | bool else '' }}{{ (' --db-repository ' ~ (trivy_db_repository | quote)) if trivy_db_repository else '' }} --timeout {{ trivy_timeout | quote }}"
+rc=0
+mkdir -p "$STATE"
+# last week's reports and status go first: a run that stops half way must leave nothing the sender could read as this one's
+rm -rf "$STATE/images" "$STATE/last-run" "$STATE/again" && mkdir -p "$STATE/images"
+# no list is not an empty list
+[ -r "$LIST" ] || { echo "trivy-scan-pinned: the list $LIST cannot be read: nothing was scanned" >&2; exit 1; }
+deadline=$(($(date +%s) + {{ trivy_pinned_max_minutes | int * 60 }}))
+
+scan() {  # scan IMAGE: 0 when its report is there
+  left=$((deadline - $(date +%s)))
+  if [ "$left" -le 0 ]; then
+    echo "trivy-scan-pinned: the run's time is up, not scanned: $1" >&2
+    return 1
+  fi
+  out="$STATE/images/$(printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_').json"
+  # from the registry only, never an engine's copy; no layer cache on disk, so the nightly scan's is not locked
+  # shellcheck disable=SC2086
+  timeout "$left" {{ trivy_cli | quote }} image $OPTS --image-src remote --cache-backend memory --scanners vuln \
+    --format json --output "$out" "$1" < /dev/null || { rm -f "$out"; return 1; }
+}
+
+while IFS= read -r image; do
+  case "$image" in '' | '#'*) continue ;; esac
+  # the file may be another job's: only a reference by digest reaches the scanner's command line
+  printf '%s\n' "$image" | grep -Eqx '[A-Za-z0-9][A-Za-z0-9._:/-]*@sha256:[0-9a-f]{64}' \
+    || { echo "trivy-scan-pinned: not an image reference by digest: $image" >&2; rc=1; continue; }
+  scan "$image" || echo "$image" >> "$STATE/again"
+done < "$LIST"
+# a registry may drop one transfer: what failed is tried once more, after all the others
+if [ -e "$STATE/again" ]; then
+  while IFS= read -r image; do
+    scan "$image" || echo "$image" >> "$STATE/images/failed"
+  done < "$STATE/again"
+fi
+rm -f "$STATE/again"
+[ -e "$STATE/images/failed" ] && rc=1
+echo "$rc" > "$STATE/last-run.tmp" && mv "$STATE/last-run.tmp" "$STATE/last-run" || exit 1
+exit 0

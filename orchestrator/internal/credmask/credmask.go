@@ -11,10 +11,12 @@ package credmask
 
 import (
 	"bytes"
+	"cmp"
 	_ "embed"
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -30,6 +32,42 @@ type pattern struct {
 	id    string
 	re    *regexp.Regexp
 	group int // 0: the whole match
+	// of a block ("unclosed" in the data): behind the last match of end, short matches what re
+	// does; anchored is re held to the start of the text. All nil for any other pattern.
+	end, short, anchored *regexp.Regexp
+}
+
+// matches is re.FindAllStringSubmatchIndex(s, -1), in time that grows with the text's length for a
+// block too: with no end behind it, re would search the whole rest of the text from every opening.
+func (p pattern) matches(s string) [][]int {
+	if p.end == nil {
+		return p.re.FindAllStringSubmatchIndex(s, -1)
+	}
+	last := -1
+	if ends := p.end.FindAllStringIndex(s, -1); ends != nil {
+		last = ends[len(ends)-1][0]
+	}
+	var out [][]int
+	for pos := 0; pos < len(s); {
+		loc := p.short.FindStringSubmatchIndex(s[pos:])
+		if loc == nil {
+			break
+		}
+		base := pos
+		if at := pos + loc[0]; at < last {
+			if full := p.anchored.FindStringSubmatchIndex(s[at:]); full != nil {
+				loc, base = full, at
+			}
+		}
+		for i := range loc {
+			if loc[i] >= 0 {
+				loc[i] += base
+			}
+		}
+		out = append(out, loc)
+		pos = loc[1]
+	}
+	return out
 }
 
 // Masker applies the pattern list. It is safe for concurrent use.
@@ -52,6 +90,11 @@ type file struct {
 		ID    string `json:"id"`
 		Regex string `json:"regex"`
 		Group string `json:"group"`
+		// End and Regex of a block's shortcut, see pattern.matches
+		Unclosed *struct {
+			End   string `json:"end"`
+			Regex string `json:"regex"`
+		} `json:"unclosed"`
 	} `json:"patterns"`
 }
 
@@ -94,7 +137,23 @@ func New(data []byte) (*Masker, error) {
 				return nil, fmt.Errorf("credmask: pattern %s has no group %s", p.ID, p.Group)
 			}
 		}
-		m.patterns = append(m.patterns, pattern{id: p.ID, re: re, group: g})
+		c := pattern{id: p.ID, re: re, group: g}
+		if u := p.Unclosed; u != nil {
+			// a block has a fixed opening, so it needs no {key} and reads a part of a text alike
+			if c.end, err = regexp.Compile(u.End); err == nil {
+				c.short, err = regexp.Compile(u.Regex)
+			}
+			if err == nil {
+				c.anchored, err = regexp.Compile(`^(?:` + p.Regex + `)`)
+			}
+			if err != nil {
+				return nil, fmt.Errorf("credmask: pattern %s: %w", p.ID, err)
+			}
+			if !slices.Equal(c.short.SubexpNames(), re.SubexpNames()) {
+				return nil, fmt.Errorf("credmask: pattern %s: the unclosed form has other groups", p.ID)
+			}
+		}
+		m.patterns = append(m.patterns, c)
 	}
 	return m, nil
 }
@@ -138,32 +197,93 @@ func (m *Masker) keepMatch(matched string) bool {
 	return false
 }
 
-// Text masks s and returns the result and the number of values masked.
+// span is a place in a text, from lo up to hi.
+type span struct{ lo, hi int }
+
+// Text masks s and returns the result and the number of replacements made (one for credentials
+// that lie in one another).
 func (m *Masker) Text(s string) (string, int) {
-	n := 0
-	for _, p := range m.patterns {
-		locs := p.re.FindAllStringSubmatchIndex(s, -1)
-		if locs == nil {
+	spans := m.find(s)
+	if len(spans) == 0 {
+		return s, 0
+	}
+	slices.SortFunc(spans, func(a, b span) int { return cmp.Compare(a.lo, b.lo) })
+	var b strings.Builder
+	n, last := 0, 0
+	for i := 0; i < len(spans); n++ {
+		lo, hi := spans[i].lo, spans[i].hi
+		for i++; i < len(spans) && spans[i].lo < hi; i++ {
+			hi = max(hi, spans[i].hi)
+		}
+		b.WriteString(s[last:lo])
+		b.WriteString(m.replacement)
+		last = hi
+	}
+	b.WriteString(s[last:])
+	return b.String(), n
+}
+
+func (m *Masker) hits(p pattern, s string) []span {
+	var out []span
+	for _, loc := range p.matches(s) {
+		lo, hi := loc[2*p.group], loc[2*p.group+1]
+		if lo < 0 || m.leaveAlone(s[lo:hi]) || m.keepMatch(s[loc[0]:loc[1]]) {
 			continue
 		}
-		var b strings.Builder
-		last := 0
-		for _, loc := range locs {
-			lo, hi := loc[2*p.group], loc[2*p.group+1]
-			if lo < 0 || m.leaveAlone(s[lo:hi]) || m.keepMatch(s[loc[0]:loc[1]]) {
-				continue
-			}
-			b.WriteString(s[last:lo])
-			b.WriteString(m.replacement)
-			last = hi
-			n++
-		}
-		if last > 0 || b.Len() > 0 {
-			b.WriteString(s[last:])
-			s = b.String()
-		}
+		out = append(out, span{lo, hi})
 	}
-	return s, n
+	return out
+}
+
+// find returns the places of given to mask. Each pattern reads the text twice over: with the finds of
+// the patterns before it replaced, and as it was given. The second reading is what keeps a
+// credential that lies inside another one's value: the replaced text would end that value, or make
+// it look masked already.
+func (m *Masker) find(given string) []span {
+	var spans []span
+	s := given
+	var at []int // once something is replaced: each byte's place in given, -1 for a replacement's
+	for _, p := range m.patterns {
+		if at != nil {
+			spans = append(spans, m.hits(p, given)...)
+		}
+		hits := m.hits(p, s)
+		if len(hits) == 0 {
+			continue
+		}
+		if at == nil {
+			at = make([]int, len(s))
+			for i := range at {
+				at[i] = i
+			}
+		}
+		var b strings.Builder
+		moved := make([]int, 0, len(at))
+		last := 0
+		for _, h := range hits {
+			lo, hi := h.lo, h.hi
+			for lo < hi && at[lo] < 0 {
+				lo++
+			}
+			for hi > lo && at[hi-1] < 0 {
+				hi--
+			}
+			if lo < hi {
+				spans = append(spans, span{at[lo], at[hi-1] + 1})
+			}
+			b.WriteString(s[last:h.lo])
+			b.WriteString(m.replacement)
+			moved = append(moved, at[last:h.lo]...)
+			for range len(m.replacement) {
+				moved = append(moved, -1)
+			}
+			last = h.hi
+		}
+		b.WriteString(s[last:])
+		s = b.String()
+		at = append(moved, at[last:]...)
+	}
+	return spans
 }
 
 // Field masks one JSON value, raw, that is the value of the member named key ("" for none). A string

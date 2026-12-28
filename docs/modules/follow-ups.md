@@ -13,7 +13,7 @@ summary_of: outline:sha256:88e7a9c112c56143
 | Record | Change | State |
 |---|---|---|
 | `platform/capability` 1.1 | the slot registry fields above; derived `implementations` | **draft schema** `platform/slot` 1.0 holds the fields and rules; `examples/modules/slots.yml` is validated against it; capability stays 1.0 until the collector pilot has run |
-| `platform/swap_record` 1.2 | above | **draft schema** `platform/module_swap` 1.0 holds the additions and their rules; the record stays 1.1 until the collector pilot has run |
+| `platform/swap_record` 1.2 | above | **draft schema** `platform/module_swap` 1.1 holds the additions and their rules; the record stays 1.1 until the collector pilot has run |
 | `platform/module_selection` 1.0 | above | **draft schema** (the three example profiles are its examples) |
 | `platform/interface` 1.0 | the owned interface record (inline in the owner's manifest) | **draft schema**: the shape of a manifest `interfaces:` entry, generated from it and changing with it until the collector pilot has run; no standalone loader; `gate` on the definition and on the gate's consuming entry |
 | `platform/lake_table` 1.0 | owner, schema, retention, maintenance, freshness | **draft schema** |
@@ -74,7 +74,7 @@ exist in no form.
 
 1. **Capability descriptor 1.1**: the fields and rules exist as the draft `platform/slot` 1.0, and `slots.yml` is validated against it; folding them into the descriptor waits for the pilot.
 2. **Swap record 1.2**: `legs`, `selection_diff` and `dependants.report` are defined in the draft
-   `platform/module_swap` 1.0 and one swap is driven through its rules end to end in a test;
+   `platform/module_swap` 1.1 and one swap is driven through its rules end to end in a test;
    folding it into the swap record and the swap kit (`hnx swap`) waits for the pilot.
 3. **`platform/interface` 1.0**: the shape of a manifest `interfaces:` entry, published as a draft
    schema generated from the manifest's definition (it changes with it until the collector pilot has run,

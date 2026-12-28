@@ -20,6 +20,11 @@
       - (trivy_intake_url == '') == (trivy_intake_key_ref == '')
       - trivy_intake_effective_host is match('^[A-Za-z0-9][A-Za-z0-9._-]{0,251}\Z')
       - trivy_intake_config is match('^/[A-Za-z0-9._/-]+\Z') and '..' not in trivy_intake_config
+      - trivy_pinned_refs | select('match', '^[A-Za-z0-9][A-Za-z0-9._:/-]*@sha256:[0-9a-f]{64}\Z') | list | length == trivy_pinned_refs | length
+      - trivy_pinned_refs_file == '' or (trivy_pinned_refs | length == 0 and trivy_pinned_refs_file is match('^/[A-Za-z0-9._/-]+\Z') and '..' not in trivy_pinned_refs_file)
+      - trivy_pinned_host is match('^[A-Za-z0-9][A-Za-z0-9._-]{0,251}\Z') and trivy_pinned_host != trivy_intake_effective_host
+      - trivy_pinned_schedule is match('^[A-Za-z0-9*:,./~ -]+ UTC\Z')
+      - trivy_pinned_max_minutes | int > 0
       - trivy_skip_dirs | select('match', '^/[A-Za-z0-9._/-]*\Z') | list | length == trivy_skip_dirs | length
     fail_msg: >-
-      trivy: an OnCalendar schedule ending in UTC, a severity among UNKNOWN LOW MEDIUM HIGH CRITICAL, a pinned version x.y.z, a Go duration for the scan timeout (30m, 1h), its release's sha256 sums for x86_64 and aarch64 (trivy_checksums_release equal to trivy_version), an https release root, a database mirror reference, plain absolute skip directories, and a receiver address (https) together with its key's secret reference, or neither, and a host name of letters, digits, '.', '_' and '-'
+      trivy: an OnCalendar schedule ending in UTC, a severity among UNKNOWN LOW MEDIUM HIGH CRITICAL, a pinned version x.y.z, a Go duration for the scan timeout (30m, 1h), its release's sha256 sums for x86_64 and aarch64 (trivy_checksums_release equal to trivy_version), an https release root, a database mirror reference, plain absolute skip directories, and a receiver address (https) together with its key's secret reference, or neither, and a host name of letters, digits, '.', '_' and '-'. Pinned images: repository[:tag]@sha256:<digest> each, or a file of them (not both), sent under a host name other than this machine's

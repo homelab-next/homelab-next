@@ -274,6 +274,15 @@ def coverage_problems(table: RoleTable, suites: Sequence[Suite]) -> list[str]:
     ]  # fmt: skip
 
 
+def left_out_problem(table: RoleTable, roles: frozenset[str]) -> str:
+    """Why these roles' canaries may not be left out of a report ("" when they may)."""
+    if unknown := sorted(roles - set(table.roles)):
+        return f"no model role {', '.join(unknown)} in the table"
+    if roles and roles >= set(table.roles):
+        return "every role's canary would be left out: a report needs at least one"
+    return ""
+
+
 # ---------------------------------------------------------------- run
 def run_eval(
     table: RoleTable,
@@ -285,6 +294,7 @@ def run_eval(
     canary_factory: CanaryFactory = fake_canary_factory,
     decider_factory: DeciderFactory = fake_decider_factory,
     decision_canary_factory: DecisionCanaryFactory = fake_decision_canary_factory,
+    without_canary: frozenset[str] = frozenset(),
 ) -> dict:
     """Golden suites, the K-12 replay and the egress canary of every binding -> one report (no
     clock: latencies are not stored).
@@ -293,6 +303,9 @@ def run_eval(
     ``canary_factory`` gives each binding's canary completer and whether it is live.  A decision
     role goes through ``decider_factory`` (its suites) and ``decision_canary_factory`` (its
     bindings' canary) instead; only the suites that :func:`applies` to the table run.
+    ``without_canary`` names roles whose canary is left out of the report (``pins check`` then
+    refuses it); everything else, ``inputs`` included, is that of the whole table.  A name the
+    table does not have, or every role of it, is a ``ValueError``.
     """
     from homelabnext.decide.evalset import demo_cascade, generate_gold_set
     from homelabnext.decide.replay import gate, replay
@@ -314,9 +327,14 @@ def run_eval(
     from .canary import load_suite as load_canary
     from .canary import run_canary, run_decision_canary
 
+    if why := left_out_problem(table, without_canary):
+        raise ValueError(why)
+
     canary_suite = load_canary()
     canary: dict[str, dict] = {}
     for role, r in sorted(table.roles.items()):
+        if role in without_canary:
+            continue
         entries = []
         kind = eval_kind(r.kind)
         budget = canary_budget(r, canary_suite) if kind == "chat" else None
@@ -388,10 +406,17 @@ def _stale(want: dict, have: Any) -> list[str]:
 
 
 def check_report(
-    report: Any, table: RoleTable, suite_paths: Sequence[Path], *, require_live: bool = False
+    report: Any,
+    table: RoleTable,
+    suite_paths: Sequence[Path],
+    *,
+    require_live: bool = False,
+    accepted: frozenset[str] = frozenset(),
 ) -> list[str]:
     """Problems with the pinned table and its stored evaluation report (empty = pass).
-    ``require_live``: a canary entry that ran against the fake is a problem too."""
+    ``require_live``: a canary entry that ran against the fake is a problem too.  ``accepted``
+    names roles whose egress-canary problems (:func:`role_canary_problems`) a swap's owner
+    acceptance takes away, and nothing else; ``hnx golden pins check`` never passes it."""
     suites = [load_suite(p) for p in suite_paths]
     p = table.unpinned() + coverage_problems(table, suites)
     if not isinstance(report, Mapping) or report.get("format") != REPORT_FORMAT:
@@ -403,7 +428,7 @@ def check_report(
             + ", ".join(stale)
             + "; rerun the evaluation (make models-report, and make models-eval live) and commit it"
         )
-    p += canary_problems(report, table, require_live=require_live)
+    p += canary_problems(report, table, require_live=require_live, accepted=accepted)
     p += golden_problems(report, table, suites)
     s = report.get("summary", {})
     if not s.get("ok"):
@@ -464,27 +489,42 @@ def golden_problems(
 
 
 def canary_problems(
-    report: Mapping[str, Any], table: RoleTable, *, require_live: bool = False
+    report: Mapping[str, Any],
+    table: RoleTable,
+    *,
+    require_live: bool = False,
+    accepted: frozenset[str] = frozenset(),
 ) -> list[str]:
     """The rebind gate: every binding of every role has an egress canary entry that validates
     against the current suite, code and binding, and passed (recomputed, never read from the
-    entry); with ``require_live``, every entry ran live."""
-    from . import canary as cn
-
-    suite = cn.load_suite(cn.DEFAULT_SUITE)
+    entry); with ``require_live``, every entry ran live.  The roles in ``accepted`` are not
+    judged."""
     canary = report.get("canary") if isinstance(report.get("canary"), Mapping) else {}
-    pins = table.pins()
     out: list[str] = [
         f"mdl:{role}: a canary entry for a role the table does not have; the report is not this "
         "table's"
         for role in sorted(set(map(str, canary)) - set(table.roles))
     ]
-    for role, r in sorted(table.roles.items()):
-        c = canary.get(role)
-        entries = c.get("bindings") if isinstance(c, Mapping) else None
-        if not isinstance(entries, list):
-            out.append(f"mdl:{role}: no egress canary in the report; every binding must pass it")
-            continue
+    for role in sorted(set(table.roles) - accepted):
+        out += role_canary_problems(report, table, role, require_live=require_live)
+    return out
+
+
+def role_canary_problems(
+    report: Mapping[str, Any], table: RoleTable, role: str, *, require_live: bool = False
+) -> list[str]:
+    """One role's egress-canary problems (empty = every binding of it passed)."""
+    from . import canary as cn
+
+    suite = cn.load_suite(cn.DEFAULT_SUITE)
+    canary = report.get("canary") if isinstance(report.get("canary"), Mapping) else {}
+    r, pins = table.roles[role], table.pins()
+    out: list[str] = []
+    c = canary.get(role)
+    entries = c.get("bindings") if isinstance(c, Mapping) else None
+    if not isinstance(entries, list):
+        out.append(f"mdl:{role}: no egress canary in the report; every binding must pass it")
+    else:
         if len(entries) != len(pins[role]):
             out.append(
                 f"mdl:{role}: {len(entries)} canary entries for {len(pins[role])} binding(s); "

@@ -123,10 +123,11 @@ HOSTILE = {
 
 
 def _seconds(pattern, text):
-    t = time.perf_counter()
+    # processor time: on a busy machine the wall clock also counts the waiting
+    t = time.thread_time()
     for _ in pattern.matches(text):
         pass
-    return time.perf_counter() - t
+    return time.thread_time() - t
 
 
 def test_every_pattern_has_a_hostile_text():
@@ -160,3 +161,20 @@ def test_a_key_block_is_matched_as_by_its_whole_pattern():
         assert [m.span() for m in pattern.matches(text)] == [
             m.span() for m in pattern.regex.finditer(text)
         ], case
+
+
+def test_reading_a_text_as_go_does_only_adds_to_what_is_masked():
+    # behind "\u00e9" only Go sees a key id; masking it alone would leave the rest of the value
+    key = "AKIA" + "ABCDEFGHIJKLMNOP"
+    name = "pass" + "word="
+    assert cm.mask_text(f'{name}"\u00e9{key} rest-of-it"') == (
+        f'{name}"{cm.default().replacement}"',
+        1,
+    )
+
+
+def test_a_non_ascii_text_keeps_two_masks_side_by_side():
+    value = "fake-value-"
+    text = "\u00e9 pass" + f"word={value}1,tok" + f"en={value}2"
+    mask = cm.default().replacement
+    assert cm.mask_text(text) == ("\u00e9 pass" + f"word={mask},tok" + f"en={mask}", 2)
