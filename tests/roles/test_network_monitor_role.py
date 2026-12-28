@@ -8,15 +8,19 @@ and drops over the bound; readiness refuses an address on a capture NIC."""
 
 from __future__ import annotations
 
+import grp
 import json
 import os
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
 import yaml
-from rolerun import fake, first_run, run_role
+from rolerun import fake, first_run, host_writes_into_mounts, run_role
 
 from tests.modules.network_monitor_module import MID, ROLE_DIR, P
+from tests.suite_policy import require_tool
 
 ROLE = str(ROLE_DIR)
 CAPTURES = [
@@ -67,6 +71,9 @@ def sv(tmp: Path, **kw) -> dict:
         "log_root": str(tmp / "logs"),
         "unit_dir": str(tmp / "units"),
         "logrotate_dir": str(tmp / "logrotate"),
+        "criteria_config_dir": str(tmp / "modcfg"),
+        "criteria_manage_account": False,  # an account needs root; its group stands for it
+        "criteria_user": grp.getgrgid(os.getgid()).gr_name,
         "docker_cli": str(tmp / "bin" / "engine"),
         "systemctl_cli": str(tmp / "bin" / "systemctl"),
         "siem_agent_conf": str(tmp / "ossec.conf"),  # not the one of the machine the tests run on
@@ -184,6 +191,11 @@ def test_a_capture_restarts_only_when_a_unit_the_script_or_the_image_changed():
         {"stats_interval": 5},
         {"stats_max_age_seconds": 30, "stats_interval": 60},
         {"max_drop_ratio": 0},
+        {"criteria_stopped_minutes": 4},
+        {"criteria_drop_minutes": 5, "stats_interval": 200, "stats_max_age_seconds": 600},
+        {"criteria_min_packets": -1},
+        {"criteria_user": "Bad User"},
+        {"criteria_config_dir": "relative"},
         {"container_memory": "lots"},
         {"log_root": "relative"},
     ],
@@ -425,3 +437,107 @@ def test_nothing_is_retired_before_the_module_owns_the_captures():
     siem = yaml.safe_load((ROLE_DIR / "tasks" / "siem.yml").read_text())
     drop = next(t for t in siem if t.get("name", "").startswith("Remove the predecessor"))
     assert f"{P}service_manage" in str(drop["when"])
+
+
+def test_check_mode_goes_through_on_an_install_without_the_criteria_group(tmp_path):
+    """An installed 0.1.0 has the logs and not the group: --check only reports what would be made."""
+    prepare(tmp_path)
+    first = run_role(tmp_path, ROLE, "main", sv(tmp_path), env=setup_fakes(tmp_path))
+    assert first.returncode == 0, first.stdout + first.stderr
+    (tmp_path / "logs" / CAPTURES[0]["slug"] / "stats.log").write_text("{}\n")
+    wanted = sv(tmp_path, criteria_manage_account=True, criteria_user="hnx-no-such-group")
+    shutil.rmtree(wanted[P + "criteria_config_dir"])  # nor the settings folder
+    r = run_role(tmp_path, ROLE, "main", wanted, env=setup_fakes(tmp_path), check=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_no_unit_has_the_host_write_where_its_container_can_plant_a_link(tmp_path):
+    r = run_role(tmp_path, ROLE, "main", case(tmp_path)["extra_vars"], env=setup_fakes(tmp_path))
+    assert r.returncode == 0, r.stdout + r.stderr
+    units = sorted((tmp_path / "units").glob("*.service"))
+    assert len(units) == len(CAPTURES)
+    for unit in units:
+        mounted, offending = host_writes_into_mounts(
+            unit.read_text(), str(tmp_path / "bin" / "engine")
+        )
+        assert mounted and offending == []
+    # the helper does see one
+    mounted, _ = host_writes_into_mounts(units[0].read_text(), str(tmp_path / "bin" / "engine"))
+    planted = units[0].read_text().replace("cd %S/", f"cd {mounted[0]} && cd %S/")
+    assert host_writes_into_mounts(planted, str(tmp_path / "bin" / "engine"))[1]
+
+
+def test_the_old_heartbeats_are_given_to_the_criteria_without_following_a_link(tmp_path):
+    """Root's find and chgrp run in folders a running container writes."""
+    tasks = yaml.safe_load((ROLE_DIR / "tasks" / "main.yml").read_text())
+    (find,) = [t for t in tasks if "ansible.builtin.find" in t]
+    assert not find["ansible.builtin.find"].get("recurse")
+    assert not find["ansible.builtin.find"].get("follow")
+    (give,) = [t for t in tasks if f"{P}old_heartbeats" in str(t.get("loop", ""))]
+    assert give["ansible.builtin.file"]["follow"] is False
+    others = [g for g in os.getgroups() if g != os.getgid()]
+    if not others:
+        pytest.skip("needs a second group to see a change of group")
+    prepare(tmp_path)
+    slug_dir = tmp_path / "logs" / CAPTURES[0]["slug"]
+    outside = tmp_path / "outside"
+    slug_dir.mkdir(parents=True)
+    outside.mkdir()
+    for f in (outside / "stats.log", outside / "secret"):
+        f.write_text("x")
+        os.chown(f, -1, others[0])
+    (slug_dir / "stats.log").symlink_to(outside / "secret")
+    (slug_dir / "sub").symlink_to(outside)
+    (slug_dir / "deeper").mkdir()
+    (slug_dir / "deeper" / "stats.log").write_text("x")
+    os.chown(slug_dir / "deeper" / "stats.log", -1, others[0])
+    r = run_role(tmp_path, ROLE, "main", sv(tmp_path), env=setup_fakes(tmp_path))
+    assert r.returncode == 0, r.stdout + r.stderr
+    for f in (outside / "stats.log", outside / "secret", slug_dir / "deeper" / "stats.log"):
+        assert f.stat().st_gid == others[0], f
+
+
+def test_the_rotation_rule_does_not_follow_a_link_a_capture_planted(tmp_path):
+    logrotate = require_tool("logrotate", search_path="/usr/sbin:/usr/bin")
+    r = run_role(tmp_path, ROLE, "main", case(tmp_path)["extra_vars"], env=setup_fakes(tmp_path))
+    assert r.returncode == 0, r.stdout + r.stderr
+    logs = tmp_path / "logs" / CAPTURES[0]["slug"]
+    victims = [tmp_path / "victim-live", tmp_path / "victim-rotated"]
+    for v in victims:
+        v.write_text("keep\n")
+    (logs / "evil.log").symlink_to(victims[0])
+    (logs / "conn.log.1").symlink_to(victims[1])
+    (logs / "conn.log").write_text("row\n")
+    command = [logrotate, "-f", "-s", str(tmp_path / "state")]
+    for _ in range(2):  # the second run compresses what the first one rotated
+        subprocess.run([*command, str(tmp_path / "logrotate" / f"hnx-{MID}")], capture_output=True)
+        (logs / "conn.log").write_text("row\n")
+    assert [v.read_text() for v in victims] == ["keep\n", "keep\n"]
+    assert list(logs.glob("conn.log.*")), "the rule did rotate"
+
+
+def test_every_start_of_a_capture_is_kept_for_the_criteria_and_the_file_stays_bounded(tmp_path):
+    """The unit's own line, as the shell gets it from systemd; the bound holds a whole window of starts."""
+    wanted = sv(tmp_path, criteria_stopped_minutes=120)
+    prepare(tmp_path)
+    r = run_role(tmp_path, ROLE, "main", wanted, env=setup_fakes(tmp_path))
+    assert r.returncode == 0, r.stdout + r.stderr
+    slug = CAPTURES[0]["slug"]
+    unit = (tmp_path / "units" / f"hnx-{MID}-{slug}.service").read_text()
+    (line,) = [x for x in unit.splitlines() if "starts" in x and x.startswith("ExecStartPre")]
+    state = tmp_path / "var" / f"hnx-{MID}"  # what StateDirectory= makes
+    state.mkdir(parents=True)
+    assert f"StateDirectory=hnx-{MID}\n" in unit
+    shell = (
+        line.split("/bin/sh -c '", 1)[1]
+        .rstrip("'")
+        .replace("%%", "%")
+        .replace("%S", str(tmp_path / "var"))
+    )
+    starts = state / f"{slug}.starts"
+    for _ in range(2):
+        subprocess.run(["/bin/sh", "-c", shell], check=True)
+    assert len(starts.read_text().split()) == 2
+    starts.write_text("1\n" * 900)
+    subprocess.run(["/bin/sh", "-c", shell], check=True)
+    assert len(starts.read_text().split()) == 120 * 6 + 10

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# `tasks_from: install`: one sudoers drop-in put in place or taken away (library/hnx_sudoers.py);
+# the caller gives scoped_sudo_install_dest, _state and _content.
+- name: Check the drop-in alone and with the whole set, then swap it in
+  hnx_sudoers:
+    dest: "{{ scoped_sudo_install_dest }}"
+    state: "{{ scoped_sudo_install_state }}"
+    content: "{{ scoped_sudo_install_content }}"
+    sudoers: "{{ scoped_sudo_sudoers_file }}"
+    visudo: "{{ scoped_sudo_visudo_cli }}"
+    uid: "{{ scoped_sudo_owner_uid }}"
+    gid: "{{ scoped_sudo_owner_gid }}"

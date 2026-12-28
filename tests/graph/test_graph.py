@@ -166,7 +166,7 @@ def test_every_source_contributes_and_counts(graph):
     # one service node per row of the example registry the graph is built from
     registry = yaml.safe_load((ROOT / "examples/services.yml").read_text(encoding="utf-8"))
     assert kinds["svc"] == len(registry["services"])
-    assert kinds["lesson"] == 5 and kinds["runbook"] == 3
+    assert kinds["lesson"] == 5 and kinds["runbook"] == 4
     # one script node per catalogued script (the catalog is the source of truth for the count)
     catalog = json.loads((ROOT / "docs/scripts/catalog.json").read_text(encoding="utf-8"))
     assert len(graph.of_kind("script")) == len(catalog["scripts"])
@@ -520,7 +520,11 @@ def test_register_entries_is_the_one_seam():
     assert all(e["_key"] == e["uid"] for e in lessons)
     assert [e["_label"] for e in lessons] == [f"LL {n}" for n in range(1, 6)]
     runbooks = sources._register_entries(ROOT / RUNBOOKS)
-    assert [e["uid"] for e in runbooks] == [U["RB-001"], U["RB-002"], U["RB-003"]]
+    # the fourth was written without a legacy id
+    assert [e["uid"] for e in runbooks] == [
+        *(U[f"RB-00{n}"] for n in range(1, 4)),
+        "01a2b819-06bd-777c-a9d1-5ef14130733c",
+    ]
     assert sources._register_entries(ROOT / "examples/registers/invariants.yml")[0]["id"] == "F-05"
 
 

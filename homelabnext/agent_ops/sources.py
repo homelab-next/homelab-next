@@ -39,7 +39,8 @@ LONGEST_RUN = timedelta(days=7)
 MAX_REPLY = 16 << 20
 _JOB = (
     "run_id", "trace_id", "state", "created_at", "finished_at", "api_calls",
-    "cloud_fallback_used", "profile_file_revision", "agent_key",
+    "cloud_fallback_used", "profile_file_revision", "agent_key", "tool_calls",
+    "tool_calls_refused",
 )  # fmt: skip
 
 
@@ -161,6 +162,27 @@ class Sources:
             query["before_seq"] = doc["next_before_seq"]
         raise NotMeasured("more jobs than can be read in one pass")
 
+    def tool_calls(self, run_id: str) -> list[Any]:
+        """The entries the controller kept of one run's tool calls; only a controller whose job
+        list counts them has this route."""
+        doc = self._controller(f"/jobs/{urllib.parse.quote(run_id, safe='')}/tool-calls")
+        calls = doc.get("calls") if isinstance(doc, dict) else None
+        if not isinstance(calls, list):
+            raise NotMeasured("the controller's tool calls are not a list")
+        return calls
+
+    @staticmethod
+    def tooled(lake: Any, since: datetime) -> dict[str, int]:
+        """The traces that have a tool-call span from ``since`` on, each with how many."""
+        rows = raw_query(
+            lake,
+            _GRANT,
+            "SELECT trace_id, count(DISTINCT span_id) AS spans FROM spans "
+            "WHERE kind = 'tool-call' AND started_at >= :since GROUP BY trace_id",
+            {"since": since},
+        )
+        return {r["trace_id"]: r["spans"] for r in rows}
+
     def audit(self, since: datetime) -> list[dict[str, Any]]:
         unread: list[str] = []
         try:
@@ -211,6 +233,10 @@ class Sources:
             "AND kind IN ('run', 'model-call')",
             {"since": first - LONGEST_RUN},
         )
+        # of the tool calls the check asks only which runs have any: one row a run, not one a call
+        spans += [
+            {"trace_id": t, "kind": "tool-call"} for t in self.tooled(lake, first - LONGEST_RUN)
+        ]
         return Snapshot(
             now=now,
             runs=runs,

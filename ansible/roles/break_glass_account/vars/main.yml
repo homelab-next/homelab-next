@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# A password every time (timestamp_timeout 0). sshd logs each sign-in and sudo each command to
+# authpriv, which the log forwarding ships.
+break_glass_account_rule: |
+  # Managed by homelabnext (role break_glass_account); local changes are overwritten.
+  Defaults:{{ break_glass_account_name }} timestamp_timeout=0
+  {{ break_glass_account_name }} ALL=(ALL:ALL) PASSWD: ALL

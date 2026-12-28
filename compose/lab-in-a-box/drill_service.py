@@ -79,6 +79,13 @@ def command(argv: Sequence[str], timeout: float = 900, **kwargs: Any) -> str:
     return p.stdout.decode("utf-8", "replace")
 
 
+def image_gone(ref: str) -> bool:
+    """True when the registry says it no longer holds ``ref``; not when it could not be asked."""
+    p = subprocess.run(["docker", "pull", "--quiet", ref], capture_output=True, timeout=900)
+    said = p.stderr.decode("utf-8", "replace")
+    return p.returncode != 0 and bool(re.search(r"manifest unknown|: not found", said))
+
+
 class Stack:
     """The running lab: take the dump."""
 
@@ -139,7 +146,12 @@ class Instance:
         self.mount.chmod(0o755)  # the runner's container reads it as another user
         (digest,) = set(digests.values())
         self.env["LAB_DRILL_DB_IMAGE"] = f"{self.stack.repository}@{digest}"
-        self.dc("up", "-d", "--wait", "--wait-timeout", "420", "drill-db")
+        try:
+            self.dc("up", "-d", "--wait", "--wait-timeout", "420", "drill-db")
+        except RuntimeError:
+            if image_gone(self.env["LAB_DRILL_DB_IMAGE"]):
+                raise service_drill.ImageGone from None
+            raise
 
     def restore(self, entry: str, dumps: service_drill.DumpSet) -> None:
         # roles first: the databases' objects belong to them.  A role that is already there is
@@ -197,9 +209,10 @@ class Instance:
                     left.append(what)
             except Exception:
                 left.append(f"{what} (could not list)")
-        shutil.rmtree(self.work, ignore_errors=True)
-        if self.work.exists():
-            left.append("the folder with the dump")
+        # the dumps stay: the drill may start again; main() removes them with their folder
+        shutil.rmtree(self.mount, ignore_errors=True)
+        if self.mount.exists():
+            left.append("the mounted folder")
         for what in left:
             print(f"drill_service: teardown left: {what}", flush=True)
         return left
@@ -235,12 +248,19 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         # a drill that stopped before its instance has a dump here and no teardown
         shutil.rmtree(work, ignore_errors=True)
+    if work.exists():
+        print("drill_service: teardown left: the folder with the dump", flush=True)
+        record.pop("last_verified", None)
+        record["verified"] = False
+        record["last_failure"] = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        record["failure"] = f"teardown-failed: {service_drill.REASONS['teardown-failed']}"
     a.report_dir.mkdir(parents=True, exist_ok=True)
     service_drill.save(a.report_dir / "drills.json", ROW, record)
     if record["verified"]:
         print(f"drill_service: {ROW} restored and passed in {record['duration']} s")
         return 0
-    print(f"drill_service: {ROW} FAILED: {record['failure']}", file=sys.stderr)
+    why = record.get("failure") or record.get("not_proven")
+    print(f"drill_service: {ROW} FAILED: {why}", file=sys.stderr)
     return 1
 
 

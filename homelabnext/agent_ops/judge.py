@@ -64,7 +64,8 @@ class Snapshot:
     #: the controller's jobs: run_id, trace_id, profile, state, created_at, finished_at,
     #: api_calls, cloud_fallback_used, profile_file_revision
     runs: Sequence[Mapping[str, Any]]
-    #: rows of the spans table (kind, trace_id, run_id, started_at), run and model-call spans
+    #: rows of the spans table (kind, trace_id, run_id, started_at): run, model-call and
+    #: tool-call spans
     spans: Sequence[Mapping[str, Any]]
     #: gateway usage records and broker audit records, as their readers give them
     usage: Sequence[Mapping[str, Any]]
@@ -91,6 +92,8 @@ class _Tally:
     red: list[str] = field(default_factory=list)
     blind: list[str] = field(default_factory=list)
     judged: int = 0
+    #: tool-call entries of the finished runs that the controller refused: said, never red
+    refused: int = 0
     #: why a finished run is left out, and how many
     left: dict[str, int] = field(default_factory=dict)
 
@@ -100,6 +103,8 @@ class _Tally:
     def verdict(self) -> Verdict:
         left = "".join(f"; {n} left out: {why}" for why, n in sorted(self.left.items()))
         head = f"{self.judged} judged{left}"
+        if self.refused:
+            head += f"; {self.refused} tool-call entries refused (no finding)"
         lines, status = [], PASS
         if self.red:
             lines, status = self.red, FAIL
@@ -154,10 +159,18 @@ def _newest(snap: Snapshot) -> str:
 def _runs_whole(snap: Snapshot, limits: Limits, tally: _Tally) -> None:
     spanned = {s.get("run_id") for s in snap.spans if s.get("kind") == "run"}
     called = Counter(s.get("trace_id") for s in snap.spans if s.get("kind") == "model-call")
+    tooled = {s.get("trace_id") for s in snap.spans if s.get("kind") == "tool-call"}
     missing = False
     for run, at in _finished(snap, limits):
         rid, trace = run.get("run_id"), run.get("trace_id")
+        tally.refused += run.get("tool_calls_refused") or 0
         calls = run.get("api_calls") or 0
+        # only a runtime that reports entries gives a run this count
+        # the runtime's own report, less the entries the controller refused
+        tools = (run.get("tool_calls") or 0) - (run.get("tool_calls_refused") or 0)
+        if tools and trace and at >= limits.measure_from and trace not in tooled:
+            missing = True
+            tally.red.append(f"run {rid}: {tools} reported tool calls, no tool-call span")
         if at < limits.measure_from:
             tally.blind.append(f"run {rid}: finished before the module measured")
         elif not trace:

@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# It runs as the dependency of the access roles: only its module_utils is wanted.
+- name: Nothing to do
+  ansible.builtin.debug:
+    msg: "Nothing to do; the role is the code two access roles share"
+    verbosity: 1

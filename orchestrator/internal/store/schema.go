@@ -77,6 +77,10 @@ var addedColumns = []column{
 	{"trace_id", "TEXT"},
 	{"parent_trace_id", "TEXT"},
 	{"budget_exhausted", "TEXT"},
+	// ADR-0047 step 8: how many tool calls the runner reported, and the kept entries (JSON).
+	{"tool_calls", "INTEGER"},
+	{"tool_entries", "TEXT"},
+	{"tool_calls_refused", "INTEGER"},
 }
 
 // legacySessionColumn is the session id column's name before it took a runner-neutral one. A

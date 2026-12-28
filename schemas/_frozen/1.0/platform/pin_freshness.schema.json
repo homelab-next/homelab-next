@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/platform/pin_freshness/1.0",
+  "title": "Pin-freshness report",
+  "description": "What tools/pin_freshness.py report --json found: when it was made and one row for each version pin, with the newest upstream release past the cooldown. Read by the end-of-life check (homelabnext.recovery.eol; ADR-0042 decision 10).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "made",
+    "pins"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "made": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "pins": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "path",
+          "line",
+          "pinned",
+          "status",
+          "newest_on_line",
+          "newest"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 512,
+            "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+          },
+          "path": {
+            "type": "string",
+            "maxLength": 512,
+            "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pinned": {
+            "type": "string",
+            "maxLength": 512,
+            "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+          },
+          "status": {
+            "enum": [
+              "behind (major)",
+              "behind (0.x minor)",
+              "behind (minor)",
+              "behind (patch)",
+              "unpinned",
+              "loose constraint",
+              "unreadable pin",
+              "not checked",
+              "no source",
+              "current",
+              "not compared"
+            ]
+          },
+          "newest_on_line": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 128,
+            "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+          },
+          "newest": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 128,
+            "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1224,6 +1224,8 @@ def _recovery_steps():
         ("ansible/roles/store/tasks/main.yml", "true"),
         ("tests/roles/test_secret_store_recovery.py", "true"),
         ("tests/roles/test_secret_store_restore.py", "true"),
+        ("tests/roles/test_secret_store_drill.py", "true"),
+        ("homelabnext/secretseed/drill.py", "true"),
         ("tests/roles/secret_store_support.py", "true"),
         ("docs/recovery.md", "true"),
         ("tests/suite_policy.py", "true"),

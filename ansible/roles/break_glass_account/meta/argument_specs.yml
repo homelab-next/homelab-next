@@ -1,0 +1,409 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: One break-glass account with the offline key and password-gated sudo; off until
+      the key and hash reference are set.
+    options:
+      break_glass_account_name:
+        type: str
+        description: The break-glass account (never root, the deploy account or an agent).
+        default: hnx-breakglass
+      break_glass_account_public_key:
+        type: str
+        required: true
+        description: 'The break-glass key, public half only: one line "<type> <base64> [comment]". Empty
+          with the reference empty: the role does nothing.'
+      break_glass_account_password_ref:
+        type: str
+        description: secret:<name> of the yescrypt or sha512crypt HASH of the password sudo asks for.
+        default: ''
+        no_log: false
+      break_glass_account_deploy_user:
+        type: str
+        description: The account the deploy signs in as; the break-glass account and key are never its.
+        default: '{{ ssh_hardening_keep_user | default(ansible_user | default(''ansible'')) }}'
+      break_glass_account_refused_keys:
+        type: list
+        description: Public keys the break-glass key must differ from (the static deploy key, agents'
+          keys).
+        default: []
+        elements: str
+      break_glass_account_key_also_on:
+        type: list
+        description: Accounts that may hold the same key for now, such as a new guest's cloud-init account;
+          never an agent.
+        default: []
+        elements: str
+      break_glass_account_ssh_group:
+        type: str
+        description: The group sshd admits; the account is in this one and its own.
+        default: '{{ (ssh_hardening_allow_groups | default([''hnx-ssh''])) | first }}'
+      break_glass_account_shell:
+        type: str
+        description: The account's login shell.
+        default: /bin/bash
+      break_glass_account_home_dir:
+        type: str
+        description: The directory the account's home (root-owned) is made in.
+        default: /home
+      break_glass_account_deploy_keys_gone:
+        type: bool
+        description: 'For the probe: true once the deploy account should hold no authorized key.'
+        default: '{{ ssh_hardening_keep_user_cert_only | default(false) }}'
+      break_glass_account_from_addresses:
+        type: list
+        description: One address of each network people sign in from, so sshd's Match Address is seen.
+        default: []
+        elements: str
+      break_glass_account_state_dir:
+        type: str
+        description: Where the record of what the role made is kept.
+        default: /var/lib/homelabnext/break-glass
+      break_glass_account_accounts_file:
+        type: str
+        description: The account database read.
+        default: /etc/passwd
+      break_glass_account_group_file:
+        type: str
+        description: The group database read.
+        default: /etc/group
+      break_glass_account_sudoers_file:
+        type: str
+        description: The main sudoers file.
+        default: /etc/sudoers
+      break_glass_account_sudoers_dropin:
+        type: str
+        description: The role's sudoers drop-in.
+        default: /etc/sudoers.d/hnx-break-glass
+      break_glass_account_visudo_cli:
+        type: str
+        description: visudo.
+        default: visudo
+      break_glass_account_sudo_cli:
+        type: str
+        description: sudo, for the probe.
+        default: sudo
+      break_glass_account_sshd_cli:
+        type: str
+        description: sshd, for the effective settings.
+        default: sshd
+      break_glass_account_sshd_config:
+        type: str
+        description: 'sshd''s configuration file; empty: sshd''s own.'
+        default: ''
+      break_glass_account_keygen_cli:
+        type: str
+        description: ssh-keygen.
+        default: ssh-keygen
+      break_glass_account_owner_uid:
+        type: int
+        description: Owner of the files written (root).
+        default: 0
+      break_glass_account_owner_gid:
+        type: int
+        description: Group of the files written (root).
+        default: 0
+      break_glass_account_shadow_file:
+        type: str
+        description: The shadow database read.
+        default: /etc/shadow
+  validate:
+    short_description: The inputs and every refusal; changes nothing.
+    options:
+      break_glass_account_name:
+        type: str
+        description: The break-glass account (never root, the deploy account or an agent).
+        default: hnx-breakglass
+      break_glass_account_public_key:
+        type: str
+        description: 'The break-glass key, public half only: one line "<type> <base64> [comment]". Empty
+          with the reference empty: the role does nothing.'
+        default: ''
+      break_glass_account_password_ref:
+        type: str
+        description: secret:<name> of the yescrypt or sha512crypt HASH of the password sudo asks for.
+        default: ''
+        no_log: false
+      break_glass_account_deploy_user:
+        type: str
+        description: The account the deploy signs in as; the break-glass account and key are never its.
+        default: '{{ ssh_hardening_keep_user | default(ansible_user | default(''ansible'')) }}'
+      break_glass_account_refused_keys:
+        type: list
+        description: Public keys the break-glass key must differ from (the static deploy key, agents'
+          keys).
+        default: []
+        elements: str
+      break_glass_account_key_also_on:
+        type: list
+        description: Accounts that may hold the same key for now, such as a new guest's cloud-init account;
+          never an agent.
+        default: []
+        elements: str
+      break_glass_account_ssh_group:
+        type: str
+        description: The group sshd admits; the account is in this one and its own.
+        default: '{{ (ssh_hardening_allow_groups | default([''hnx-ssh''])) | first }}'
+      break_glass_account_shell:
+        type: str
+        description: The account's login shell.
+        default: /bin/bash
+      break_glass_account_home_dir:
+        type: str
+        description: The directory the account's home (root-owned) is made in.
+        default: /home
+      break_glass_account_deploy_keys_gone:
+        type: bool
+        description: 'For the probe: true once the deploy account should hold no authorized key.'
+        default: '{{ ssh_hardening_keep_user_cert_only | default(false) }}'
+      break_glass_account_from_addresses:
+        type: list
+        description: One address of each network people sign in from, so sshd's Match Address is seen.
+        default: []
+        elements: str
+      break_glass_account_state_dir:
+        type: str
+        description: Where the record of what the role made is kept.
+        default: /var/lib/homelabnext/break-glass
+      break_glass_account_accounts_file:
+        type: str
+        description: The account database read.
+        default: /etc/passwd
+      break_glass_account_group_file:
+        type: str
+        description: The group database read.
+        default: /etc/group
+      break_glass_account_sudoers_file:
+        type: str
+        description: The main sudoers file.
+        default: /etc/sudoers
+      break_glass_account_sudoers_dropin:
+        type: str
+        description: The role's sudoers drop-in.
+        default: /etc/sudoers.d/hnx-break-glass
+      break_glass_account_visudo_cli:
+        type: str
+        description: visudo.
+        default: visudo
+      break_glass_account_sudo_cli:
+        type: str
+        description: sudo, for the probe.
+        default: sudo
+      break_glass_account_sshd_cli:
+        type: str
+        description: sshd, for the effective settings.
+        default: sshd
+      break_glass_account_sshd_config:
+        type: str
+        description: 'sshd''s configuration file; empty: sshd''s own.'
+        default: ''
+      break_glass_account_keygen_cli:
+        type: str
+        description: ssh-keygen.
+        default: ssh-keygen
+      break_glass_account_owner_uid:
+        type: int
+        description: Owner of the files written (root).
+        default: 0
+      break_glass_account_owner_gid:
+        type: int
+        description: Group of the files written (root).
+        default: 0
+      break_glass_account_shadow_file:
+        type: str
+        description: The shadow database read.
+        default: /etc/shadow
+  audit:
+    short_description: 'The F-04 server probe: who is root without a password and who has authorized keys;
+      changes nothing.'
+    options:
+      break_glass_account_name:
+        type: str
+        description: The break-glass account (never root, the deploy account or an agent).
+        default: hnx-breakglass
+      break_glass_account_public_key:
+        type: str
+        description: 'The break-glass key, public half only: one line "<type> <base64> [comment]". Empty
+          with the reference empty: the role does nothing.'
+        default: ''
+      break_glass_account_deploy_user:
+        type: str
+        description: The account the deploy signs in as; the break-glass account and key are never its.
+        default: '{{ ssh_hardening_keep_user | default(ansible_user | default(''ansible'')) }}'
+      break_glass_account_deploy_keys_gone:
+        type: bool
+        description: 'For the probe: true once the deploy account should hold no authorized key.'
+        default: '{{ ssh_hardening_keep_user_cert_only | default(false) }}'
+      break_glass_account_from_addresses:
+        type: list
+        description: One address of each network people sign in from, so sshd's Match Address is seen.
+        default: []
+        elements: str
+      break_glass_account_accounts_file:
+        type: str
+        description: The account database read.
+        default: /etc/passwd
+      break_glass_account_sudo_cli:
+        type: str
+        description: sudo, for the probe.
+        default: sudo
+      break_glass_account_sshd_cli:
+        type: str
+        description: sshd, for the effective settings.
+        default: sshd
+      break_glass_account_sshd_config:
+        type: str
+        description: 'sshd''s configuration file; empty: sshd''s own.'
+        default: ''
+  remove:
+    short_description: Take away the account, key and sudo rule the role made, and nothing else.
+    options:
+      break_glass_account_name:
+        type: str
+        description: The break-glass account (never root, the deploy account or an agent).
+        default: hnx-breakglass
+      break_glass_account_home_dir:
+        type: str
+        description: The directory the account's home (root-owned) is made in.
+        default: /home
+      break_glass_account_state_dir:
+        type: str
+        description: Where the record of what the role made is kept.
+        default: /var/lib/homelabnext/break-glass
+      break_glass_account_sudoers_file:
+        type: str
+        description: The main sudoers file.
+        default: /etc/sudoers
+      break_glass_account_sudoers_dropin:
+        type: str
+        description: The role's sudoers drop-in.
+        default: /etc/sudoers.d/hnx-break-glass
+      break_glass_account_visudo_cli:
+        type: str
+        description: visudo.
+        default: visudo
+      break_glass_account_owner_uid:
+        type: int
+        description: Owner of the files written (root).
+        default: 0
+      break_glass_account_owner_gid:
+        type: int
+        description: Group of the files written (root).
+        default: 0
+  health:
+    short_description: Fail unless the account can still be used.
+    options:
+      break_glass_account_name:
+        type: str
+        description: The break-glass account (never root, the deploy account or an agent).
+        default: hnx-breakglass
+      break_glass_account_public_key:
+        type: str
+        description: 'The break-glass key, public half only: one line "<type> <base64> [comment]". Empty
+          with the reference empty: the role does nothing.'
+        default: ''
+      break_glass_account_password_ref:
+        type: str
+        description: secret:<name> of the yescrypt or sha512crypt HASH of the password sudo asks for.
+        default: ''
+        no_log: false
+      break_glass_account_deploy_user:
+        type: str
+        description: The account the deploy signs in as; the break-glass account and key are never its.
+        default: '{{ ssh_hardening_keep_user | default(ansible_user | default(''ansible'')) }}'
+      break_glass_account_refused_keys:
+        type: list
+        description: Public keys the break-glass key must differ from (the static deploy key, agents'
+          keys).
+        default: []
+        elements: str
+      break_glass_account_key_also_on:
+        type: list
+        description: Accounts that may hold the same key for now, such as a new guest's cloud-init account;
+          never an agent.
+        default: []
+        elements: str
+      break_glass_account_ssh_group:
+        type: str
+        description: The group sshd admits; the account is in this one and its own.
+        default: '{{ (ssh_hardening_allow_groups | default([''hnx-ssh''])) | first }}'
+      break_glass_account_from_addresses:
+        type: list
+        description: One address of each network people sign in from, so sshd's Match Address is seen.
+        default: []
+        elements: str
+      break_glass_account_state_dir:
+        type: str
+        description: Where the record of what the role made is kept.
+        default: /var/lib/homelabnext/break-glass
+      break_glass_account_accounts_file:
+        type: str
+        description: The account database read.
+        default: /etc/passwd
+      break_glass_account_group_file:
+        type: str
+        description: The group database read.
+        default: /etc/group
+      break_glass_account_sudoers_file:
+        type: str
+        description: The main sudoers file.
+        default: /etc/sudoers
+      break_glass_account_sshd_cli:
+        type: str
+        description: sshd, for the effective settings.
+        default: sshd
+      break_glass_account_sshd_config:
+        type: str
+        description: 'sshd''s configuration file; empty: sshd''s own.'
+        default: ''
+      break_glass_account_shadow_file:
+        type: str
+        description: The shadow database read.
+        default: /etc/shadow
+      break_glass_account_shell:
+        type: str
+        description: The account's login shell.
+        default: /bin/bash
+      break_glass_account_home_dir:
+        type: str
+        description: The directory the account's home (root-owned) is made in.
+        default: /home
+      break_glass_account_sudoers_dropin:
+        type: str
+        description: The role's sudoers drop-in.
+        default: /etc/sudoers.d/hnx-break-glass
+      break_glass_account_sudo_cli:
+        type: str
+        description: sudo, for the probe.
+        default: sudo
+      break_glass_account_keygen_cli:
+        type: str
+        description: ssh-keygen.
+        default: ssh-keygen
+      break_glass_account_owner_uid:
+        type: int
+        description: Owner of the files written (root).
+        default: 0
+  readiness:
+    short_description: The sudoers set passes visudo.
+    options:
+      break_glass_account_visudo_cli:
+        type: str
+        description: visudo.
+        default: visudo
+      break_glass_account_sudoers_file:
+        type: str
+        description: The main sudoers file.
+        default: /etc/sudoers
+  backup:
+    short_description: Nothing to back up.
+    options: {}
+  restore:
+    short_description: Nothing to restore.
+    options: {}
+  upgrade:
+    short_description: Nothing to upgrade.
+    options: {}
+  export:
+    short_description: Nothing to export.
+    options: {}

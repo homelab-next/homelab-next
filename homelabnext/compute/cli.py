@@ -494,6 +494,17 @@ def _key_problems(fleet) -> list[str]:
     ]
 
 
+def _access_problems(args: argparse.Namespace, fleet) -> list[str]:
+    """What the site's ``access.ssh`` refuses (:mod:`.access`); its notes are printed."""
+    from .access import problems
+    from .validate import today
+
+    found, notes = problems(fleet, args.site_doc, args.site, today())
+    for note in notes:
+        print(f"hnx guests: note: {note}", file=sys.stderr)
+    return [str(p) for p in found]
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(list(argv) if argv is not None else None)
     if args.cmd in ("render", "plan") and (usage := _node_usage(args)):
@@ -507,6 +518,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             problems = placed + declared
         if args.cmd == "validate" and args.keys:
             problems += _key_problems(fleet)
+        if args.cmd == "validate":
+            problems += _access_problems(args, fleet)
         if args.cmd in ("render", "plan"):
             if args.target == ORDER_TARGET and args.selection is not None:
                 # over the whole set, before --node narrows it: a guest's order does not depend

@@ -76,6 +76,39 @@ criteria:
   remediation: >-
     Restrict the file to its owner (mode 0600 or 0640 with a service group), or move the secret to
     the secrets store; a secret any local account can read is one breach away from every account.
+- id: F-04
+  statement: Every service and agent has its own identity.
+  evidence: manual
+  deferred: true
+  why: >-
+    One value under two names is one credential shared by two consumers, and finding it means
+    reading every value of a running lab's store, which only the operator does, by hand.
+  observable: >-
+    the operator, at a terminal, runs `hnx secrets audit --values` and records the date and result
+    in the lab's evidence note: exit 0 and no name listed; 100 means a value could not be read and
+    is not a pass. Who can get in is read by the `break_glass_account` role's probe
+    (`tasks_from: audit`) on each host: `(ALL) NOPASSWD: ALL` for the deploy account only and no
+    authorized key but the break-glass account's; what it cannot read fails it
+  remediation: >-
+    Give each consumer its own name and rotate the shared value (`hnx secrets rotate`, then
+    `--finish`); a shared credential cannot be revoked for one holder.
+- id: F-06
+  statement: Credentials are short-lived and rotated.
+  evidence: server
+  deferred: true
+  why: >-
+    The ages are in the metadata of a running lab's secret store, so a checkout has nothing to
+    judge. The runner never runs a `server` criterion; a lab schedules the command below.
+  observable: >-
+    with a token that may only list and read metadata, `hnx secrets audit --metadata lab
+    homelab-next/ansible/roles homelab-next/modules --spec lab/secrets.yml --registry
+    lab/services.yml` exits 0 (with `--drills <record>` once the spec lists `drill:`); exit 1 names
+    what is past its rotate-by date, unfinished, stale, unowned, an expired exception, or a drill
+    whose last pass is older than 90 days or followed by a failure; exit 100 is could-not-measure
+    (a missing or unreadable record included) and is not a pass
+  remediation: >-
+    Rotate the named secret (`hnx secrets rotate NAME --run`, deploy, then `--finish --run`),
+    declare its owner, or change the exception in a reviewed change.
 - id: F-09
   statement: Backups follow 3-2-1 with an immutable copy.
   evidence: server

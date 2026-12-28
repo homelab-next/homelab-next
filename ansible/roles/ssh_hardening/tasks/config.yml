@@ -100,7 +100,10 @@
 - name: Write each listed account's principals
   ansible.builtin.copy:
     dest: "{{ ssh_hardening_principals_dir }}/{{ item.key }}"
-    content: "{{ item.value | join('\n') }}\n"
+    content: |
+      {% for principal in item.value %}
+      {% if item.key in ssh_hardening_forced_commands %}restrict,command="{{ ssh_hardening_forced_commands[item.key] }}" {% endif %}{{ principal }}
+      {% endfor %}
     mode: "0644"
   loop: "{{ ssh_hardening_authorized_principals | dict2items }}"
   loop_control:

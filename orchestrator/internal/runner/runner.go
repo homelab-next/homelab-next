@@ -107,6 +107,9 @@ type Server struct {
 	// confined run may reach it at (ADR-0051 decision 7): never empty for a network server.
 	URL       string       `json:",omitempty"`
 	Addresses []netip.Addr `json:",omitempty"`
+	// Tools are the names of the server's tools as the catalog lists them, to name a run's tool
+	// calls by (ADR-0047 step 8). No runner is given them.
+	Tools []string `json:"-"`
 }
 
 // Target is where the session runs.
@@ -327,3 +330,13 @@ func SplitToolsets(s string) []string {
 
 // JoinToolsets is SplitToolsets' exact inverse.
 func JoinToolsets(ts []string) string { return strings.Join(ts, ",") }
+
+// The usage report's tool-call entries (ADR-0047 decision 3): the keys, and the most a report
+// lists. Each entry is the runtime's own claim; the queue checks it again before it keeps it.
+const (
+	UsageToolEntries        = "tool_entries"
+	UsageToolEntriesLeftOut = "tool_entries_left_out"
+	// UsageToolEntriesLowerBound, true, says that more were left out than the count says.
+	UsageToolEntriesLowerBound = "tool_entries_lower_bound"
+	MaxToolEntries             = 200
+)

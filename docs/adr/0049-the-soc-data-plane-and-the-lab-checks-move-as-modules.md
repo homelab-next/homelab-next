@@ -2,7 +2,7 @@
 summary: The SIEM manager, log pipeline, lake writer, sensors and case and intel adapters become modules; native rules are tested; each lab check is an owned criterion.
 summary_of: outline:sha256:babcfdeff4190087
 build: partly
-build_done: 6
+build_done: 8
 build_total: 14
 ---
 # ADR-0049: The SOC data plane and the lab's checks move as modules
@@ -625,13 +625,13 @@ means present in homelab-next.
 | 1 ADR, index row, `Amended-by` on ADR-0006 | Built |
 | 2 `registers/invariant` 1.1 (cadence, runs_on, positive control, evidence TLP), `hnx scripts run`, `hnx invariants controls` | Built, with gaps (2026-12-27): the review tier classes an `evidence_tlp` set below `red` as human. The source-census and velociraptor criteria have fixture controls; `agent-facts/every-source-measured` has none, because its check exits 0 or 100 and takes no recorded input (`tools/positive_control.allow.yml`) |
 | 3 `hnx modules render` (one unit per module, cadence and host role) | Built, with gaps (2026-12-27): `hnx invariants assemble` and `hnx invariants units`, not `hnx modules render`, write the assembled register and the units (`homelabnext/invariants/modules.py`, role `criteria_runner`; `tests/invariants/test_inv_module_runner.py`). That is kept: the units need the site's notify channel, its ceiling, the modules in shadow and the host paths, which the render does not take. The loader refuses another module's id and an observable that is not `hnx scripts run` of an own check or an own plugin; a change of `cadence`, `runs_on` or `observable` is human-approve. The units run the named checks from a root-owned folder the role installs, so no source tree is needed on a host (`tests/roles/test_criteria_checks_installed.py`, run on a test machine, not yet on a lab host). Missing: a host run of `core-recovery/engines-supported`, which reads the source tree (the host's results say it was not run); five older in-tree criteria keep their own command (`tools/criterion_observable.allow.yml`); `modules/lab-checks/` still runs one site register hourly |
-| 4 Results transport (hub pull) | Partly built: the hub pulls each producer through a forced-command reader with a pinned host key (`ansible/roles/status_hub/files/hnx-hub-pull.py`, `ansible/roles/criteria_runner/`; `tests/roles/test_hub_pull.py`). Missing: the OpenBao-issued short-lived SSH certificate; the pull signs in with a standing key read by reference |
+| 4 Results transport (hub pull) | Built: the hub pulls each producer through a forced-command reader with a pinned host key (`ansible/roles/status_hub/files/hnx-hub-pull.py`, `ansible/roles/criteria_runner/`; `tests/roles/test_hub_pull.py`) and, for a pull entry with `principal`, an OpenBao-issued certificate of minutes bound to that command (`for: pull` in `hnx ssh-ca`; `tests/roles/test_hub_pull_certificates.py`). Off until a site sets it. Not switchable: the `lab-checks` reader, which keeps the standing key |
 | 5 Native rules, lint, baselines | Built (`homelabnext/detections/native.py`) |
 | 6 SIEM manager module | Built, with gaps: it contributes no criteria, and its agent role and backend are still in the core (step 6a not done) |
 | 7 Log pipeline and lake writer modules | Built |
 | 8 Source census and burst clusterer | Built |
 | 9 Alert intake and case adapter | Built |
-| 10 Sensor modules and the `network-sensor` slot | Built, with gaps: neither module contributes criteria; the enroll role is still in the core |
+| 10 Sensor modules and the `network-sensor` slot | Built (2026-12-27): `suricata` holds the enroll role and both modules contribute health criteria, each with a fixture control (`tests/modules/test_sensor_criteria.py`). Not yet run on a sensor; no criterion sees whether the logs reach the pipeline |
 | 11 Three intel contracts (slot, contract, fake, suite, adapter each) | Built, with gaps: nothing is switched on or measured on an instance. 11a (2026-12-27): `threat-intel` 1.0 with its fake, suite and the `misp` adapter, and the job to `threat_intel.indicators` (off by default), tested on hand-made replies, never on an instance. 11b (same day): `cti-graph` 1.0 with its fake, suite and the adapter of `synapse-cortex`, which keeps `graph-store` for writes under the one registry row; not measured on an instance. 11c (same day): `ioc-enrichment` 1.0 with its fake, suite and the adapter of `intelowl`, on the egress list, which keeps the provisional `enrichment` slot under the one registry row; the module's backup and restore were already built; not measured on an instance. `honour_item_labels` is a role setting, not yet a manifest field |
 | 12 Endpoint forensics module and slot | Built; the slot is not marked `privileged` as decision text says (a privileged slot needs a contract first) |
 | 13 Overlay content (lab detections, lab invariants, aliases, a ledger row per old timer) | Partly: lab detections exist; the old timers are one ledger row |

@@ -23,6 +23,11 @@ ssh_hardening_trusted_user_ca_file: /etc/ssh/hnx_trusted_user_ca_keys.pub
 # Local account -> the certificate principals it accepts. An account not listed accepts no certificate.
 ssh_hardening_authorized_principals: {}
 ssh_hardening_principals_dir: /etc/ssh/hnx_principals
+# Local account -> the one command a certificate runs there: its principals lines are written
+# restrict,command="..." (no terminal, no forwarding, no other command). Each account must also be in
+# ssh_hardening_authorized_principals; the kept account never is, and a principal listed here is
+# listed for no account without a command.
+ssh_hardening_forced_commands: {}
 # Let the kept account log in by certificate alone (no authorized key needed). Turn on only after a
 # deploy has succeeded with a certificate from this CA.
 ssh_hardening_keep_user_cert_only: false

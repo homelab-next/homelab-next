@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+# `tasks_from: audit`: the F-04 server probe (library/hnx_access_audit.py). Reads, changes nothing;
+# what it could not read fails it as surely as what it found.
+- name: Ask who is root without a password and who has keys
+  hnx_access_audit:
+    sudo: "{{ break_glass_account_sudo_cli }}"
+    passwd_file: "{{ break_glass_account_accounts_file }}"
+    sshd: "{{ break_glass_account_sshd_cli }}"
+    sshd_config: "{{ break_glass_account_sshd_config }}"
+    from_addresses: "{{ break_glass_account_from_addresses }}"
+    deploy_user: "{{ break_glass_account_deploy_user }}"
+    account: "{{ break_glass_account_name }}"
+    public_key: "{{ break_glass_account_public_key }}"
+    deploy_keys_gone: "{{ break_glass_account_deploy_keys_gone }}"
+  register: break_glass_account_audit
+  check_mode: false
+
+- name: Fail unless everything was read and nobody else gets in
+  ansible.builtin.assert:
+    that:
+      - break_glass_account_audit.unmeasured | length == 0
+      - break_glass_account_audit.findings | length == 0
+    fail_msg: >-
+      break_glass_account: could not measure {{ break_glass_account_audit.unmeasured | join(', ') or 'nothing' }};
+      found {{ break_glass_account_audit.findings | join('; ') or 'nothing' }}
+
+- name: Say what the probe does not look at
+  ansible.builtin.debug:
+    msg: "Not seen by this probe: {{ break_glass_account_audit.not_seen | join('; ') }}"

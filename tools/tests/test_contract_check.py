@@ -7,6 +7,7 @@ import json
 import subprocess
 import sys
 import types
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 from typing import Protocol, runtime_checkable
@@ -15,6 +16,7 @@ import pytest
 
 from homelabnext.conform import Mutant, Suite, runner, surface, versions
 from homelabnext.conform.core import run_checks
+from homelabnext.conform.registry import ConformError
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -61,6 +63,7 @@ class Tree:
 
     def __init__(self, root: Path, monkeypatch) -> None:
         self.root = root
+        self.write("conformance/suites/__init__.py", "")  # conformance itself has none
         self.write("conformance/suites/_util.py", "def uniq(x):\n    return x\n")
         for cap in ("fx", "fy"):
             self.write(f"conformance/suites/{cap}.py", "from ._util import uniq\n")
@@ -687,6 +690,446 @@ def test_the_privileged_suites_closures_are_operator_tier(cap):
     ]
     files.append(f"{surface.LOCK_DIR}/{cap}.json")
     assert [f for f in files if not allowlist_ratchet.human_tier(owners, f)] == []
+
+
+# ------------------------------------------------ a patch on each older major
+
+
+def _patches(tree: Tree, version: str) -> list[dict]:
+    return tree.lock()["versions"][version]["patches"]
+
+
+def test_a_code_change_during_an_overlap_is_a_patch_on_each_major(tree):
+    _overlap(tree)
+    tree.write("conformance/suites/fx.py", "from ._util import uniq\nFIX = 1\n")
+    tree.modules["fx"].SUITE = _major_suite(overlap=True, version="2.0.1")
+    surface.freeze("fx", tree.root, today="2027-01-02")
+    assert [p["patch"] for p in _patches(tree, "1.0")] == [0, 1]
+    assert _patches(tree, "1.0")[-1]["suite_digest"] == _patches(tree, "2.0")[-1]["suite_digest"]
+    assert _check(tree) == []
+    assert not surface.freeze("fx", tree.root, today="2027-01-03").changed
+    doc = tree.lock()
+    doc["versions"]["1.0"]["patches"].pop()  # recorded on the newest major only
+    tree.save_lock(doc)
+    _one(_check(tree), "since 1.0.0", "major 1 needs its patch record too")
+
+
+def test_a_security_fix_during_an_overlap_is_recorded_on_the_older_major(tree):
+    _overlap(tree)
+    tree.write("conformance/suites/fx.py", "from ._util import uniq\nFIX = 1\n")
+    suite = _major_suite(overlap=True, version="2.0.1")
+    suite.check("fix", "a security fix", retroactive="token scope")(_refuse)
+    tree.modules["fx"].SUITE = suite
+    surface.freeze("fx", tree.root, today="2027-01-02")
+    assert _patches(tree, "1.0")[-1]["retroactive"] == ["fix"]
+    assert [c["id"] for c in _patches(tree, "1.0")[-1]["retroactive_checks"]] == ["fix"]
+    assert _check(tree) == []
+
+
+# ------------------------------------------------ since for types, constants and fields
+
+
+def _data_contract(tree: Tree, *, grown: bool, required: bool = False) -> None:
+    @dataclass
+    class Info:
+        key: str
+
+    if grown:
+
+        @dataclass
+        class Info:
+            key: str
+            tier: str = ""
+
+        if required:
+
+            @dataclass
+            class Info:
+                key: str
+                tier: str
+
+        @dataclass
+        class Extra:
+            size: int = 0
+
+        Extra.__module__ = PROTO
+        tree.proto.Extra, tree.proto.LIMIT = Extra, 5
+        tree.proto.__all__ = ["Store", "Info", "Extra", "LIMIT"]
+    else:
+        tree.proto.__all__ = ["Store", "Info"]
+    Info.__module__ = PROTO
+    tree.proto.Info = Info
+
+
+def _freeze_data(tree: Tree) -> dict:
+    _data_contract(tree, grown=False)
+    for cap in ("fx", "fy"):
+        surface.lock_path(cap, tree.root).unlink()
+        surface.freeze(cap, tree.root, today="2026-12-20")
+    return tree.lock()["versions"]["1.0"]["surface"]
+
+
+_NEW = {"Extra": "1.1", "LIMIT": "1.1", "Info.tier": "1.1"}
+
+
+def test_an_untagged_type_constant_or_field_is_named_with_the_way_to_tag_it(tree):
+    _freeze_data(tree)
+    _data_contract(tree, grown=True)
+    problems = tree.check()
+    for what, name in (("type", "Extra"), ("constant", "LIMIT"), ("field", "Info.tier")):
+        _one(problems, f"{what} {name} is new", f'SINCE = {{"{name}": "X.Y"}}', "needs a MINOR")
+    assert not any("type Info changed" in p for p in problems), problems
+
+
+def test_a_tagged_type_constant_and_field_leave_the_frozen_version_as_it_was(tree):
+    frozen = _freeze_data(tree)
+    _data_contract(tree, grown=True)
+    tree.proto.SINCE = dict(_NEW)
+    for cap in ("fx", "fy"):
+        tree.modules[cap].SUITE = _suite(cap, "1.1.0")
+        surface.freeze(cap, tree.root, today="2026-12-21")
+    assert tree.check() == []
+    held = tree.lock()["versions"]
+    assert json.dumps(held["1.0"]["surface"]) == json.dumps(frozen)
+    new = held["1.1"]["surface"]
+    assert [c["name"] for c in new["constants"]] == ["LIMIT"]
+    types = {t["name"]: [f["name"] for f in t["fields"]] for t in new["types"]}
+    assert types == {"Extra": ["size"], "Info": ["key", "tier"]}
+
+
+def test_a_type_a_major_removes_is_not_in_it(tree):
+    _data_contract(tree, grown=True)
+    tree.proto.UNTIL = {"Extra": "2.0", "LIMIT": "2.0", "Info.tier": "2.0"}
+    tree.modules["fx"].SUITE = _suite("fx", "2.0.0", base={"since": "2.0"}, checks=())
+    new = surface.extract("fx", "2.0", tree.root)
+    assert [t["name"] for t in new["types"]] == ["Info"]
+    assert [f["name"] for f in new["types"][0]["fields"]] == ["key"]
+    assert new["constants"] == []
+
+
+@pytest.mark.parametrize(
+    ("since", "required", "words"),
+    [
+        ({**_NEW, "Extar": "1.1"}, False, "name no member, type, constant or field: ['Extar']"),
+        (_NEW, True, "a required field is a MAJOR"),
+    ],
+)
+def test_a_tag_that_cannot_be_right_is_refused(tree, since, required, words):
+    _freeze_data(tree)
+    _data_contract(tree, grown=True, required=required)
+    tree.proto.SINCE = dict(since)
+    _one(tree.check(), "fx: cannot be checked", words)
+
+
+# ------------------------------------------------ a mutant deleted by the same change
+
+
+def _base_mutants(tree: Tree, live: str = "base") -> str:
+    """A base whose ``fx`` has a mutant of the check ``live`` and one of a check ``old``."""
+    tree.write(
+        "conformance/suites/fx.py",
+        "from types import SimpleNamespace as M\n"
+        f'MUTANTS = {{"bad": M(fails="{live}"), "old-bad": M(fails="old")}}\n',
+    )
+    before = tree.commit()
+    tree.write("conformance/suites/fx.py", "from ._util import uniq\n")
+    return before
+
+
+def _mutant(check_id: str) -> Mutant:
+    return Mutant(lambda: "bad", check_id, "no control")
+
+
+@pytest.mark.parametrize(
+    ("now", "words"),
+    [
+        ({}, "was deleted"),
+        ({"renamed": _mutant("base")}, "a renamed mutant is a deleted one and a new one"),
+        ({"bad": _mutant("other")}, "now fails 'other' instead"),
+    ],
+)
+def test_a_mutant_gone_while_its_check_is_live_is_refused(tree, now, words):
+    before = _base_mutants(tree)
+    tree.modules["fx"].MUTANTS = now
+    problems = tree.check(before)
+    _one(problems, "mutant 'bad'", "check 'base' is still live", words)
+    assert not any("old-bad" in p for p in problems), problems
+    assert not any("mutant" in p for p in tree.check())  # only a base can show it
+
+
+def test_a_mutant_kept_or_gone_with_a_removed_major_passes(tree):
+    before = _base_mutants(tree)
+    tree.modules["fx"].MUTANTS = {"bad": _mutant("base")}
+    assert not any("mutant" in p for p in tree.check(before))
+    tree.modules["fx"].MUTANTS = {}
+    tree.modules["fx"].SUITE = _suite(
+        "fx", "2.0.0", checks=(), base={"until": "2.0"}, new={"since": "2.0"}
+    )
+    doc = tree.lock()
+    doc["versions"]["1.0"]["status"] = "removed"  # nothing held runs the check now
+    tree.save_lock(doc)
+    assert not any("mutant" in p for p in tree.check(before))
+
+
+# ------------------------------------------------ a check an older major still runs
+
+
+def _old_mutant(tree: Tree) -> None:
+    _overlap(tree)
+    tree.modules["fx"].MUTANTS = {"bad": _mutant("old-only")}
+
+
+def test_a_check_gutted_for_the_older_major_is_caught_by_its_mutant(tree):
+    _old_mutant(tree)
+    assert _check(tree) == []
+    suite = tree.modules["fx"].SUITE
+    suite._specs.pop("old-only")
+    suite.check("old-only", "the old_only check", until="2.0")(lambda subject: None)
+    _one(_check(tree), "mutant 'bad' survives check 'old-only' at 1.0")
+
+
+def test_a_mutant_of_an_older_majors_check_may_not_be_deleted(tree):
+    _overlap(tree)
+    before = _base_mutants(tree, "old-only")
+    tree.modules["fx"].MUTANTS = {}
+    _one(_check(tree, before), "mutant 'bad' was deleted", "'old-only' is still live")
+
+
+def test_a_mutant_of_an_older_majors_check_is_not_run_where_the_check_is_not(tree, monkeypatch):
+    _old_mutant(tree)
+    monkeypatch.setattr(runner, "load_module", lambda cap, root=None: tree.modules[cap])
+    (run,) = runner.mutation_runs("fx", tree.root)
+    assert run.detected, run.reason
+
+
+# ------------------------------------------------ what would break a caller of the older minor
+
+
+def _export(tree: Tree, **since: type | str) -> None:
+    """The protocol module exports ``Store`` and these classes."""
+    for name, cls in since.items():
+        cls.__module__ = PROTO
+        cls.__name__ = cls.__qualname__ = name
+        setattr(tree.proto, name, cls)
+    tree.proto.__all__ = ["Store", *since]
+
+
+def _refused(tree: Tree, words: str) -> None:
+    with pytest.raises(ConformError, match=words):
+        surface.extract("fx", "1.0", tree.root)
+
+
+def test_a_new_field_stands_last_or_is_keyword_only(tree):
+    @dataclass
+    class Before:
+        tier: str = ""
+        key: str = ""
+
+    @dataclass
+    class Last:
+        key: str = ""
+        tier: str = ""
+
+    @dataclass
+    class Named:
+        tier: str = field(default="", kw_only=True)
+        key: str = ""
+
+    tree.proto.SINCE = {"Info.tier": "1.1"}
+    _export(tree, Info=Before)
+    _refused(tree, "put it last or make it kw_only")
+    for cls in (Last, Named):
+        _export(tree, Info=cls)
+        (entry,) = surface.extract("fx", "1.0", tree.root)["types"]
+        assert [f["name"] for f in entry["fields"]] == ["key"]
+        assert "kw_only" not in entry
+
+
+def test_a_new_exception_is_one_an_older_handler_catches(tree):
+    class Old(Exception):
+        pass
+
+    class Loose(Exception):
+        pass
+
+    class Caught(Old):
+        pass
+
+    tree.proto.SINCE = {"New": "1.1"}
+    _export(tree, Old=Old, New=Loose)
+    _refused(tree, r"derive it from one of \['Old'\]")
+    _export(tree, Old=Old, New=Caught)
+    assert [t["name"] for t in surface.extract("fx", "1.0", tree.root)["types"]] == ["Old"]
+
+
+def test_a_new_method_of_a_data_type_is_tagged_like_a_field(tree):
+    @dataclass
+    class Plain:
+        key: str = ""
+
+    @dataclass
+    class Grown:
+        key: str = ""
+
+        def render(self) -> str:
+            return self.key
+
+    _export(tree, Info=Plain)
+    frozen = surface.extract("fx", "1.0", tree.root)["types"]
+    old = tree.lock()["versions"]["1.0"]["surface"]
+    _export(tree, Info=Grown)
+    now = surface.extract("fx", "1.0", tree.root)
+    found = contract_check.changes({**old, "types": frozen}, {**old, "types": now["types"]}, "1.0")
+    assert [b for b, _ in found] == ["MINOR"] and 'SINCE = {"Info.render": "X.Y"}' in found[0][1]
+    tree.proto.SINCE = {"Info.render": "1.1"}
+    assert surface.extract("fx", "1.0", tree.root)["types"] == frozen
+
+
+def _type_change(tree: Tree, before: type, after: type) -> list[str]:
+    old = tree.lock()["versions"]["1.0"]["surface"]
+    types = []
+    for cls in (before, after):
+        _export(tree, Info=cls)
+        types.append(surface.extract("fx", "1.0", tree.root)["types"])
+    pair = [{**old, "types": x} for x in types]
+    return [f"{bump} {what}" for bump, what in contract_check.changes(*pair, "1.0")]
+
+
+def test_a_dataclass_that_becomes_keyword_only_is_a_major(tree):
+    @dataclass
+    class Plain:
+        key: str = ""
+
+    @dataclass(kw_only=True)
+    class Named:
+        key: str = ""
+
+    _one(_type_change(tree, Plain, Named), "MAJOR type Info changed")
+
+
+def test_an_exception_that_loses_or_gains_a_second_base_is_a_major(tree, monkeypatch):
+    class One(ValueError):
+        pass
+
+    class Two(ValueError, KeyError):
+        pass
+
+    _one(_type_change(tree, One, Two), "MAJOR type Info changed")
+    # one of the older locks, which hold the first base only
+    monkeypatch.setitem(surface._UNRECORDED_BASES, f"{PROTO}.Info", ("KeyError",))
+    _export(tree, Info=Two)
+    assert "bases" not in surface.extract("fx", "1.0", tree.root)["types"][0]
+    _export(tree, Info=One)
+    assert surface.extract("fx", "1.0", tree.root)["types"][0]["bases"] == ["ValueError"]
+
+
+def _port(tree: Tree, *inherited: str) -> None:
+    """The module exports ``Port``, which inherits the attributes ``inherited``."""
+    base = runtime_checkable(
+        type(Protocol)("Base", (Protocol,), {"__annotations__": dict.fromkeys(inherited, "str")})
+    )
+    base.__module__ = PROTO
+
+    @runtime_checkable
+    class Port(base, Protocol):
+        def export(self) -> None: ...
+
+    _export(tree, Port=Port)
+
+
+def _port_names(tree: Tree, version: str) -> list[str]:
+    members = surface.extract("fx", version, tree.root)["members"]
+    return [m["name"] for m in members if m["name"].startswith("Port.")]
+
+
+@pytest.mark.parametrize("since", [{"Port.slot": "1.2"}, {}], ids=["retagged", "untagged"])
+def test_an_unrecorded_inherited_attribute_keeps_the_version_it_counts_from(
+    tree, monkeypatch, since
+):
+    monkeypatch.setitem(surface._UNRECORDED_ATTRIBUTES, f"{PROTO}.Port.slot", ("1.1", "str"))
+    _port(tree, "slot")
+    tree.proto.SINCE = {"Port.slot": "1.1"}
+    assert _port_names(tree, "1.0") == ["Port.export"]  # as the older locks hold it
+    tree.proto.SINCE = {**since, "Port.export": "1.2"}
+    _refused(tree, "counts from 1.1")
+
+
+def test_a_new_inherited_attribute_is_a_member_like_any_other(tree, monkeypatch):
+    _port(tree)
+    assert _port_names(tree, "1.0") == ["Port.export"]
+    _port(tree, "label")
+    assert _port_names(tree, "1.0") == ["Port.export", "Port.label"]  # the gate: a new member
+    tree.proto.SINCE = {"Port.label": "1.1"}
+    assert _port_names(tree, "1.0") == ["Port.export"]
+    monkeypatch.setitem(surface._UNRECORDED_ATTRIBUTES, f"{PROTO}.Port.gone", ("1.0", "str"))
+    _refused(tree, "Port.gone is gone")
+
+
+# ------------------------------------------------ a base whose suites do not behave
+
+
+@pytest.mark.parametrize(
+    ("body", "words"),
+    [
+        ("import os\nos._exit(3)\n", "exit 3"),
+        ("raise SystemExit(0)\n", "exit 0"),
+        ("import time\ntime.sleep(60)\n", "not done after 2 s"),
+    ],
+)
+def test_a_base_whose_suites_exit_or_hang_cannot_be_used(tree, monkeypatch, body, words):
+    monkeypatch.setattr(contract_check, "MUTANTS_TIMEOUT", 2)
+    tree.write("conformance/suites/fx.py", body)
+    before = tree.commit()
+    tree.write("conformance/suites/fx.py", "from ._util import uniq\n")
+    with pytest.raises(contract_check.BaseError, match=words):
+        tree.check(before)
+
+
+def test_what_a_base_suite_prints_does_not_spoil_its_mutants(tree):
+    tree.write(
+        "conformance/suites/fx.py",
+        "import atexit\nfrom types import SimpleNamespace as M\n"
+        'atexit.register(print, "bye")\nprint("{")\nMUTANTS = {"bad": M(fails="base")}\n',
+    )
+    before = tree.commit()
+    tree.write("conformance/suites/fx.py", "from ._util import uniq\n")
+    _one(tree.check(before), "mutant 'bad' was deleted")
+
+
+# ------------------------------------------------ a bump larger than needed
+
+
+def test_a_minor_with_the_surface_of_the_one_before_is_reported_not_refused(tree):
+    suite = Suite("fx", "a fixture", f"{PROTO}:Store", version="1.1.0")
+    suite.check("base", "the base check", severity_since={"must": "1.1"})(lambda subject: None)
+    tree.modules["fx"].SUITE = suite
+    surface.lock_path("fx", tree.root).unlink()
+    surface.freeze("fx", tree.root, today="2026-12-20")
+    notes: list[str] = []
+    found = contract_check.check(tree.root, capabilities=["fx", "fy"], today=TODAY, notes=notes)
+    assert found == []
+    assert len(notes) == 1 and "1.1 is a larger bump" in notes[0], notes
+    assert "a patch would do" in notes[0]
+
+
+@pytest.mark.parametrize(
+    ("grow", "words"), [(False, "a patch would do"), (True, "a minor would do")]
+)
+def test_a_major_that_only_grew_is_reported(tree, grow, words):
+    doc = tree.lock()
+    doc["versions"]["2.0"] = json.loads(json.dumps(doc["versions"]["1.0"]))
+    if grow:
+        checks = doc["versions"]["2.0"]["surface"]["checks"]
+        checks.append({**checks[0], "id": "more", "since": "2.0"})
+    tree.save_lock(doc)
+    notes = contract_check.oversize_notes("fx", tree.root, {"1.0"})
+    assert len(notes) == 1 and words in notes[0], notes
+    assert contract_check.oversize_notes("fx", tree.root, {"1.0", "2.0"}) == []
+
+
+def test_a_bump_the_change_needs_is_not_reported(tree):
+    _two_minors(tree, _refuse)
+    assert contract_check.oversize_notes("fx", tree.root, None) == []
 
 
 def _target(tree, binding: str) -> list[str]:

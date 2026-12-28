@@ -38,5 +38,16 @@ criteria_runner_reader_home: /var/lib/hnx-status-reader
 criteria_runner_reader_ssh_group: hnx-ssh
 criteria_runner_reader_script: /usr/local/libexec/hnx-status/hnx-status-reader
 criteria_runner_marker: Managed by homelabnext (role criteria_runner)
+# The certificate principal of the hub's pull (ADR-0049 decision 7). Set: the reader's authorized_keys
+# holds no key, and the role refuses unless this host's sshd trusts an authority and the reader's principals
+# file (role ssh_hardening) is exactly this principal bound to criteria_runner_reader_command.
+# Order: the hub first (its pull entry's principal), proven by one good pull, then this. While there is a key
+# to remove, the role refuses until this host's journal shows an accepted certificate sign-in of the account.
+# "": the standing keys above, as before.
+criteria_runner_reader_principal: ""
+criteria_runner_reader_principals_dir: "{{ ssh_hardening_principals_dir | default('/etc/ssh/hnx_principals') }}"
+criteria_runner_sshd_cli: sshd
+criteria_runner_journalctl_cli: journalctl
+criteria_runner_reader_command: "{{ criteria_runner_reader_script }} --dir {{ criteria_runner_results_dir }}"
 criteria_runner_reader_options: >-
-  {{ ('from="' ~ (criteria_runner_reader_from | join(',')) ~ '",') if criteria_runner_reader_from | length > 0 else '' }}restrict,command="{{ criteria_runner_reader_script }} --dir {{ criteria_runner_results_dir }}"
+  {{ ('from="' ~ (criteria_runner_reader_from | join(',')) ~ '",') if criteria_runner_reader_from | length > 0 else '' }}restrict,command="{{ criteria_runner_reader_command }}"

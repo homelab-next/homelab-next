@@ -22,6 +22,7 @@ from homelabnext.secretseed import (
     Rule,
     SeedError,
     Spec,
+    ValueStore,
     Vaultwarden,
     load_spec,
     scan,
@@ -31,6 +32,9 @@ from homelabnext.secretseed.cli import main
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlay"))
 from fake_openbao import FakeOpenBao
+
+#: the fake of the secret store, for the tests that are not about one product
+FakeStore = FakeOpenBao
 
 ROOT = Path(__file__).resolve().parents[2]
 TEMPLATE = ROOT / "examples" / "private-overlay" / "lab" / "secrets.yml"
@@ -104,7 +108,7 @@ def test_the_template_classifies_the_repository_s_names():
     assert spec.rule("llm-gateway/master-key").kind == "unclassified"
     assert not spec.rule("llm-gateway/key-chat-ui").takes_no_supplied_value
     assert "ansible/vault-password" in spec.also
-    assert not spec.to_vaultwarden("status/ingest/agent-fleet-token")
+    assert not spec.copied("status/ingest/agent-fleet-token")
 
 
 @pytest.mark.static
@@ -167,13 +171,13 @@ def test_a_redirect_is_refused():
         FakeOpenBao(redirect_to="http://localhost", tokens=(TOKEN,)) as bao,
         pytest.raises(SeedError, match="307"),
     ):
-        OpenBaoKV(bao.url, TOKEN).exists("siem/enrollment-password")
+        ValueStore(bao.url, TOKEN).exists("siem/enrollment-password")
 
 
 def test_a_kv_version_1_mount_is_refused_before_any_write():
     """Version 1 ignores check-and-set: a write there would overwrite. Nothing is written."""
     with FakeOpenBao(tokens=(TOKEN,), kv_version="1") as bao:
-        out = seed(["a/b"], load_spec(TEMPLATE), OpenBaoKV(bao.url, TOKEN), given={"a/b": "v"})
+        out = seed(["a/b"], load_spec(TEMPLATE), ValueStore(bao.url, TOKEN), given={"a/b": "v"})
         assert out[0].openbao == "error" and "not a KV version 2" in out[0].detail
         assert bao.values == {} and not [c for c in bao.calls if c[0] == "POST"]
 
@@ -182,7 +186,7 @@ def test_seed_creates_the_missing_keeps_the_present_and_lists_the_external(tmp_p
     names = scan([lab(tmp_path)])
     keep = {"value": "an-existing-value-nobody-may-overwrite"}
     with FakeOpenBao({"secret/siem/enrollment-password": dict(keep)}, tokens=(TOKEN,)) as bao:
-        kv = OpenBaoKV(bao.url, TOKEN)
+        kv = ValueStore(bao.url, TOKEN)
         out = seed(names, load_spec(TEMPLATE), kv)
         assert {o.name: o.openbao for o in out} == {
             "llm-gateway/key-chat-ui": "created",
@@ -200,7 +204,7 @@ def test_seed_creates_the_missing_keeps_the_present_and_lists_the_external(tmp_p
 
 def test_a_name_no_rule_classifies_is_never_made_up():
     with FakeOpenBao(tokens=(TOKEN,)) as bao:
-        out = seed(["vendor/api-key"], Spec(), OpenBaoKV(bao.url, TOKEN))
+        out = seed(["vendor/api-key"], Spec(), ValueStore(bao.url, TOKEN))
         assert out[0].openbao == "unclassified" and bao.values == {}
 
 
@@ -231,7 +235,7 @@ def test_external_values_are_asked_for_or_read_from_files(tmp_path):
         out = seed(
             ["tailscale/deploy-key", "mcp/ssh-key"],
             load_spec(TEMPLATE),
-            OpenBaoKV(bao.url, TOKEN),
+            ValueStore(bao.url, TOKEN),
             ask=lambda name, rule: "tskey-auth-fake" if name.startswith("tail") else "",
             given={"mcp/ssh-key": "-----BEGIN FAKE KEY-----\nAAAA\n-----END FAKE KEY-----\n"},
         )
@@ -243,16 +247,16 @@ def test_external_values_are_asked_for_or_read_from_files(tmp_path):
 def test_a_dry_run_writes_nothing():
     with FakeOpenBao(tokens=(TOKEN,)) as bao:
         out = seed(
-            ["siem/x-password"], load_spec(TEMPLATE), OpenBaoKV(bao.url, TOKEN), dry_run=True
+            ["siem/x-password"], load_spec(TEMPLATE), ValueStore(bao.url, TOKEN), dry_run=True
         )
         assert bao.values == {} and all(method == "GET" for method, _, _ in bao.calls)
         assert out[0].openbao == "unclassified"
-        out = seed(["idp/admin"], load_spec(TEMPLATE), OpenBaoKV(bao.url, TOKEN), dry_run=True)
+        out = seed(["idp/admin"], load_spec(TEMPLATE), ValueStore(bao.url, TOKEN), dry_run=True)
         assert out[0].openbao == "would-create" and bao.values == {}
 
 
 def test_a_race_lost_on_check_and_set_keeps_the_winner():
-    class Late(OpenBaoKV):
+    class Late(ValueStore):
         def state(self, name):  # another run writes between our check and our write
             self.check_mount()
             return "missing"
@@ -298,7 +302,17 @@ elif args[:2] == ["create", "item"]:
     if os.path.exists(os.path.join(here, "bw-fail")):
         sys.exit("refused: " + data)  # a bw that echoes its input on error
     doc = json.loads(base64.b64decode(data))
+    doc["id"] = f"item-{len(state['items'])}"
     state["items"].append(doc); save(); print(json.dumps(doc))
+elif args[:2] == ["get", "item"]:
+    print(json.dumps(next(i for i in state["items"] if i["id"] == args[2])))
+elif args[:2] == ["edit", "item"]:
+    data = sys.stdin.read()
+    if os.path.exists(os.path.join(here, "bw-fail")):
+        sys.exit("refused: " + data)
+    doc = json.loads(base64.b64decode(data))
+    state["items"] = [doc if i["id"] == args[2] else i for i in state["items"]]
+    save(); print(json.dumps(doc))
 else:
     sys.exit(f"unexpected {args}")
 """
@@ -324,7 +338,7 @@ def test_vaultwarden_gets_a_copy_of_every_value_and_no_value_or_token_reaches_bw
     with FakeOpenBao(
         {"secret/siem/enrollment-password": {"value": "pre-existing"}}, tokens=(TOKEN,)
     ) as bao:
-        out = seed(names, load_spec(TEMPLATE), OpenBaoKV(bao.url, TOKEN), Vaultwarden("homelab"))
+        out = seed(names, load_spec(TEMPLATE), ValueStore(bao.url, TOKEN), Vaultwarden("homelab"))
         values = {k.removeprefix("secret/"): v["value"] for k, v in bao.values.items()}
     assert {o.name: o.vaultwarden for o in out} == {
         "llm-gateway/key-chat-ui": "created",
@@ -345,7 +359,7 @@ def test_vaultwarden_gets_a_copy_of_every_value_and_no_value_or_token_reaches_bw
 
 def test_vaultwarden_keeps_what_it_has_and_honours_the_exclusions(bw):
     with FakeOpenBao(tokens=(TOKEN,)) as bao:
-        kv = OpenBaoKV(bao.url, TOKEN)
+        kv = ValueStore(bao.url, TOKEN)
         seed(["idp/a"], load_spec(TEMPLATE), kv, Vaultwarden("homelab"))
         out = seed(
             ["idp/a", "status/ingest/x-token"], load_spec(TEMPLATE), kv, Vaultwarden("homelab")
@@ -360,7 +374,7 @@ def test_a_dry_run_creates_nothing_in_the_password_manager(bw):
     state, log, _ = bw
     with FakeOpenBao(tokens=(TOKEN,)) as bao:
         out = seed(
-            ["idp/a"], load_spec(TEMPLATE), OpenBaoKV(bao.url, TOKEN),
+            ["idp/a"], load_spec(TEMPLATE), ValueStore(bao.url, TOKEN),
             Vaultwarden("homelab", dry_run=True), dry_run=True,
         )  # fmt: skip
     assert out[0].vaultwarden == "would-create" and not state.exists()
@@ -372,7 +386,7 @@ def test_a_bw_failure_never_echoes_what_it_was_given(bw):
     (bindir / "bw-fail").touch()
     with FakeOpenBao(tokens=(TOKEN,)) as bao:
         out = seed(
-            ["idp/a"], load_spec(TEMPLATE), OpenBaoKV(bao.url, TOKEN), Vaultwarden("homelab")
+            ["idp/a"], load_spec(TEMPLATE), ValueStore(bao.url, TOKEN), Vaultwarden("homelab")
         )
         value = bao.values["secret/idp/a"]["value"]
     assert out[0].vaultwarden == "error" and "exit 1" in out[0].detail

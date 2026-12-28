@@ -35,6 +35,17 @@ inputs:
 | a small gateway spec (YAML) | where each `svc:` backend is (`local`, or `cloud` with a provider), the secret for the admin key (`admin_key`; `master_key` is refused, modules/gateway/README.md, "Moving from master_key"), any extra non-agent keys, and optionally each backend's `context_tokens` (the window it serves: the own gateway sends a request that may not fit it to another deployment first); a local backend's `thinking_budget: true` (its engine reads `thinking_budget_tokens`, as llama-server does) and a `keys:` entry's `thinking_budget_tokens`; a local chat backend's `check_reply_model: true` (a reply must name the role table's model id, as a llama-server's `--alias`, or the next deployment is tried) ([gateway.md](gateway.md)) |
 | optionally, a serving spec (`serving:`, [model-serving.md](model-serving.md)) | the store-served backends: each becomes `{locality: local, port}` from the serving plan, and every binding on it must resolve to a store entry its engine may serve; the plan's `exposure` must be `zone`, and a registry service for a backend must have the plan's port |
 
+**One key per caller** (ADR-0045 decision 6). A registry service whose `upstreams` include
+`llm-gateway` has a `keys:` entry of its own, `owner: <service>` and
+`key: secret:llm-gateway/key-svc-<service>`; a profile's slug may not start with `svc-`. A site
+checks this with `hnx gen gateway render SPEC OUT --check --registry lab/services.yml --secrets
+lab/secrets.yml`, which refuses a caller with no key, a second one, an owner that is neither a
+service nor a profile of the spec, a key two services hold and another
+service's `key-svc-` secret. A controller's backend-home key (`home-<backend>` of
+`controller.homes`, secret `llm-gateway/key-home-<backend>`) may have no owner while a transitional
+standing exception in `secrets.yml`, set at most 180 days before it expires (judged from git),
+covers its secret and has not expired. Without `--registry` nothing is judged, and `owner` changes no rendered file.
+
 ```bash
 hnx gen gateway render SPEC OUT_DIR            # writes gateway/ under OUT_DIR
 hnx gen gateway render SPEC OUT_DIR --check    # drift check and locality audit (make gateway-check)

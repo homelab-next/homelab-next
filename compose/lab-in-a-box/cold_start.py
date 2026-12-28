@@ -6,7 +6,7 @@
 #   purpose: Start the lab-in-a-box tier by tier, stop or kill it, start it again and read back data.
 #   owner: lab-in-a-box
 #   trigger: [script:lab-smoke]
-#   inputs: the compose command after --, docker-compose.yml, examples/services.yml, LAB_ settings
+#   inputs: the compose command after --, docker-compose.yml, examples/services.yml, LAB_ settings; --server-secrets
 #   outputs: cold-start.json in --report-dir
 #   exit:
 #     "0": both tiered starts healthy and the data written before the stop read back
@@ -20,6 +20,10 @@ cleanly (``--mode cold-start``) or kill every container (``--mode power-cut``), 
 tier again and read the row back.  A tier is healthy before the next starts: compose's health
 state, or exit 0 for a one-shot; a service with no health check is named in the report.  The
 stack is left up: the caller runs its checks and tears it down.
+
+``--server-secrets`` (the compose command names ``server-secrets.yml``): the secret store is a
+manual gate of the order.  After its tier it is unsealed (:mod:`server_secrets`), at the first
+start and again after the restart, before the next tier starts.
 """
 
 from __future__ import annotations
@@ -40,6 +44,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT))
 
+import server_secrets  # noqa: E402
 import yaml  # noqa: E402
 from smoke_checks import MARKER, read_marker, write_marker  # noqa: E402
 
@@ -83,6 +88,8 @@ class Stack:
     ) -> None:
         self.compose, self.services = list(compose), services
         self.wait_s, self.clock, self.sleep = wait_s, clock, sleep
+        #: run when the tier that holds the secret store is up, before the next tier
+        self.gate: Callable[[], None] | None = None
         self.unchecked: dict[str, str] = {}
         #: services something waits to finish
         self.one_shots = {
@@ -163,6 +170,11 @@ class Stack:
                 )
             if waiting:
                 self.sleep(POLL_S)
+        if self.gate and "secrets" in members:
+            try:
+                self.gate()
+            except server_secrets.GateError as exc:
+                raise Failed(f"unseal: {exc}", service="secrets") from None
 
 
 def start(st: Stack, tiers: list[list[str]], phase: str, report: dict[str, Any]) -> None:
@@ -201,6 +213,12 @@ def rehearse(st: Stack, a: argparse.Namespace, report: dict[str, Any]) -> None:
     if not a.no_build:
         st.must("build", timeout=None)
     st.must("stop", timeout=300)
+    gate = None
+    if a.server_secrets:
+        try:
+            st.gate = gate = server_secrets.from_environment()
+        except server_secrets.GateError as exc:
+            raise Failed(f"unseal: {exc}") from None
     start(st, tiers, "first start", report)
     token = secrets.token_hex(8)
     marker("writing the marker before the stop", lambda: write_marker(query_url(), token))
@@ -216,6 +234,10 @@ def rehearse(st: Stack, a: argparse.Namespace, report: dict[str, Any]) -> None:
         raise Failed(f"data did not survive: wrote {token}, read back {got}")
     report["data"] = f"a row written to {MARKER} before the {how} read back after the restart"
     print(f"cold_start: {a.mode}: the data written before the {how} read back", flush=True)
+    if gate:
+        if gate.unsealed != 2:
+            raise Failed(f"the secret store was unsealed {gate.unsealed} times, not twice")
+        report["secrets"] = f"server mode: came back sealed after the {how} and was unsealed"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -224,6 +246,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--report-dir", required=True, type=Path)
     ap.add_argument("--wait", type=float, default=420, help="seconds a tier may take")
     ap.add_argument("--no-build", action="store_true")
+    ap.add_argument("--server-secrets", action="store_true", help="unseal the secret store")
     ap.add_argument("--compose-file", type=Path, default=HERE / "docker-compose.yml")
     ap.add_argument("--registry", type=Path, default=ROOT / "examples" / "services.yml")
     ap.add_argument("compose", nargs="+", help="the docker compose command, after --")

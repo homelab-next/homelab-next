@@ -1,13 +1,26 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.example.internal/homelabnext/platform/site/1.6",
+  "$id": "https://schemas.example.internal/homelabnext/platform/site/1.7",
   "title": "HomelabNext site / network model (site.yml)",
-  "description": "Vendor-neutral description of one site: zones (VLANs and subnets), the router and switches, the zone-to-zone and service-level firewall intent, DNS policy and the adapters that realise it. Zones and services are referenced by id (zone:<id>, svc:<id>); no endpoint literal and no secret value appears here. Schema version 1; evolve additively. 1.1 adds power (the site's UPSes and a default) and the edge chain, and a power declaration on the router, the switches and the edge devices. 1.2 adds tailnet.deploy (the CI deploy tag's tailnet access: SSH to listed zones, other ports only as exceptions with a reason). 1.3 adds the mirror port kind (a SPAN destination for a sensor) and mirror_from, the ports it copies. 1.4 adds a zone's optional subnet6, its IPv6 prefix (a /48 to a /64), which a guest's IPv6 extra address is held against. 1.5 adds delegated_prefixes6, the global-unicast IPv6 prefixes the site declares its own (an ISP delegation), inside which a zone's global subnet6 is the lab's. 1.6 adds router.wan6, the router's own IPv6 on its WAN: a static address and default gateway, or router advertisements accepted on the WAN only.",
+  "description": "Vendor-neutral description of one site: zones (VLANs and subnets), the router and switches, the zone-to-zone and service-level firewall intent, DNS policy and the adapters that realise it. Zones and services are referenced by id (zone:<id>, svc:<id>); no endpoint literal and no secret value appears here. Schema version 1; evolve additively. 1.1 adds power (the site's UPSes and a default) and the edge chain, and a power declaration on the router, the switches and the edge devices. 1.2 adds tailnet.deploy (the CI deploy tag's tailnet access: SSH to listed zones, other ports only as exceptions with a reason). 1.3 adds the mirror port kind (a SPAN destination for a sensor) and mirror_from, the ports it copies. 1.4 adds a zone's optional subnet6, its IPv6 prefix (a /48 to a /64), which a guest's IPv6 extra address is held against. 1.5 adds delegated_prefixes6, the global-unicast IPv6 prefixes the site declares its own (an ISP delegation), inside which a zone's global subnet6 is the lab's. 1.6 adds router.wan6, the router's own IPv6 on its WAN: a static address and default gateway, or router advertisements accepted on the WAN only. 1.7 adds access.ssh, how people and the deploy sign in: with short-lived certificates or with static keys (ADR-0045 decision 8). Absent: nothing changes.",
   "type": "object",
   "additionalProperties": false,
   "required": ["site_version", "site", "zones", "router", "firewall"],
   "properties": {
     "site_version": {"const": 1},
+    "access": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ssh"],
+      "description": "1.7: how sign-in to the site's machines works. certificates: hnx guests validate lets a guest name no SSH key but break_glass_key and gives passwordless sudo to deploy_account only. static: keys as before; with lab/ssh-ca.yml beside the site file the static deploy key needs its standing exception.",
+      "properties": {
+        "ssh": {"enum": ["certificates", "static"]},
+        "break_glass_key": {"type": "string", "pattern": "^[a-z][a-z0-9_-]*$", "description": "The NAME of the site's one break-glass key in the keys file, never key material."},
+        "deploy_account": {"type": "string", "pattern": "^[a-z_][a-z0-9_-]{0,31}$", "not": {"const": "root"}, "description": "The local account the deploy signs in as with its certificate."}
+      },
+      "if": {"properties": {"ssh": {"const": "certificates"}}},
+      "then": {"required": ["break_glass_key", "deploy_account"]}
+    },
     "site": {
       "type": "object",
       "additionalProperties": false,

@@ -247,8 +247,53 @@ which that program compares with its own list and never runs or opens. The answe
 it is written to `<status_hub_root_dir>/<dest>` (mode 0640, the hub's group) by rename, so a failed pull
 leaves the previous file, which then reads stale at the source's `stale_after_s`. The `dest` is the
 hub's own configuration for the host it dialled, never a name the stream supplies. The producer never
-reaches the hub: only the hub's address needs SSH to the producer. Short-lived certificates instead of a
-static key (ADR-0049) can replace the key without changing the producer's forced command.
+reaches the hub: only the hub's address needs SSH to the producer.
+
+**A certificate instead of the key (off until set).** A pull entry with `principal` uses no standing key.
+For each run of it the helper makes a key pair in a private temporary folder, signs in to the secret store
+with the hub's AppRole, has the public half signed for that one principal (a `for: pull` role of
+`lab/ssh-ca.yml`, [private overlay](private-overlay.md#ssh-certificates-one-login-through-the-identity-provider)),
+checks the certificate and dials with it. The private half is deleted with the folder. The host key stays
+pinned. The AppRole's token may sign with that role, nothing else, once. What stays on the hub is the
+AppRole's `secret_id` (root only): it can only get such a certificate, which the role binds to the hub's
+source address. Set `status_hub_pull_store_address` (with `status_hub_pull_store_ca_src` for a CA of your
+own), `status_hub_pull_role_id`, `status_hub_pull_secret_id_ref` and `status_hub_pull_sign_role`.
+
+A pull with a certificate that fails is **could not measure** on the hub: the sources that read its file do
+not show the old copy (a pull report that is too large or unreadable does the same for every file
+source), and the report says why in one sentence (the store sealed or down; the sign-in or the
+signing right refused; a certificate for another principal; one that is expired by the hub's clock; the
+producer refused it). `sshd` gives a client no reason for a refusal, so that last sentence names the causes
+together: expired by the producer's clock, a principal the account does not list, or an authority the host
+does not trust. The producer's `sshd` log says which. Pages that open a delivered file themselves (not
+through a source) still show the last copy with its own date.
+
+To switch one producer, in this order, so it is never without a way in:
+
+1. Write the store's side (`hnx ssh-ca render`) and issue the AppRole's `secret_id`.
+2. On the producer, run `ssh_hardening` with the authority, the principal for the reader account and the
+   command it is bound to; the standing key keeps working:
+
+   ```yaml
+   ssh_hardening_authorized_principals: {ansible: [hnx-deploy], hnx-status-reader: [hnx-pull-criteria]}
+   ssh_hardening_forced_commands:
+     hnx-status-reader: /usr/local/libexec/hnx-status/hnx-status-reader --dir /var/lib/hnx-criteria/results
+   ```
+
+3. Give the hub's pull entry `principal: hnx-pull-criteria`, run `status_hub` and check the pull succeeded.
+   Once every entry has one, the role removes the standing key's file from the hub.
+4. Set `criteria_runner_reader_principal: hnx-pull-criteria` and run `criteria_runner`: it empties the
+   reader's `authorized_keys`. It refuses, changing nothing, unless `sshd` there trusts an authority, the
+   principals file is that principal bound to the reader command, and the journal holds an accepted certificate
+   sign-in of the reader account (so step 3 comes first).
+
+`criteria_runner_reader_from` applies to keys only; a certificate is bound to the hub's address by the pull
+role's `source_addresses`. A pull principal is named `hnx-pull-...`, and `ssh_hardening` refuses that name on
+any account without a forced command, the kept account included. The AppRole's `secret_id` is bound to no
+address: the spec has no field for it.
+
+Setting the variables back restores the key. The `lab-checks` reader has no such switch yet: leave its
+pulls on the key.
 
 **A producer that is not ready yet.** The helper also writes `<status_hub_root_dir>/.pulls.json`: per
 pull whether this run succeeded and whether any run ever did (a document already on disk counts). The
@@ -290,9 +335,7 @@ channel ceiling nor shadow status is not rendered (the command says so and exits
 installs one host role's rendered units, the check scripts they name (root-owned, `<role>.checks/` of the
 render; docs/modules/contributes.md), the results and state directories (setgid, group-writable) and the
 reader account whose only key line is `restrict,command="hnx-status-reader --dir <results dir>"`.
-Not built: the OpenBao-issued SSH certificate for the hub's pull account (the pull uses the static key,
-`status_hub_pull_key_ref`), and the criteria of the two network-capture modules, lake-writer and alert-intake
-(only source-census and velociraptor contribute criteria today).
+Not built: the criteria of lake-writer and alert-intake.
 
 ## 3. Views (`examples/status/views.yml`)
 

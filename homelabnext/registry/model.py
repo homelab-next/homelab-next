@@ -119,6 +119,8 @@ class Service:
     start_without: tuple[dict, ...] = ()
     #: 2.22: the directory of the row's fleet-stop file (ADR-0047), "" when its stop is off, or None
     fleet_stop_dir: str | None = None
+    #: 2.23: the secret references the row ``holds`` and ``verifies`` (ADR-0045), or None
+    credentials: dict | None = None
 
     @property
     def is_primary(self) -> bool:
@@ -157,6 +159,13 @@ class Service:
 EGRESS_CAPABILITIES = frozenset({"notify", "events", "backup", "webhook"})
 #: 2.22: the capabilities a row with a fleet stop may have (ADR-0047 decision 11)
 FLEET_STOP_CAPABILITIES = frozenset({"orchestration", "llm-gateway", "inference", "broker"})
+#: every name a gateway's admin key is kept under (a gateway not yet moved to ``admin_key``,
+#: ADR-0045 decision 5, still runs on a ``master-key`` value); no service holds one
+GATEWAY_ADMIN_REFS = tuple(
+    f"secret:{ns}/{last}"
+    for ns in ("llm-gateway", "gateway")
+    for last in ("admin-key", "master-key")
+)
 
 
 #: 2.9: a row's standing (ADR-0039 decision 1); absent ``standing`` means ``primary``
@@ -445,7 +454,10 @@ def semantic_problems(doc: dict) -> list[str]:
         envs[var] = sname
     problems += _name_claim_problems(services, caps)
     problems += status_source_problems(services)
-    problems += secret_ref_problems(service_secret_refs(services))
+    problems += secret_ref_problems(
+        [*service_secret_refs(services), *declared_secret_refs(services)]
+    )
+    problems += credential_problems(services)
     problems += listener_clashes(doc)
     return problems
 
@@ -789,6 +801,107 @@ def service_secret_refs(services: Mapping[str, Any]) -> list[tuple[str, str]]:
     return out
 
 
+def declared_secret_refs(services: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """``(where, reference)`` of every reference under a row's ``credentials`` (2.23)."""
+    return [
+        (f"service {sname}: credentials.{key}", ref)
+        for sname, s in services.items()
+        for key in ("holds", "verifies")
+        for ref in (s.get("credentials") or {}).get(key, ())
+    ]
+
+
+def held_secrets(services: Mapping[str, Any]) -> dict[str, dict[str, list[str]]]:
+    """``{reference: {row: [field, ...]}}`` of what each row of the document holds (ADR-0045
+    decision 2): its ``credentials.holds``, and by implication its ``front_door.secret`` and each
+    of its status sources' ``auth.secret``.  An explicit declaration wins over the implication:
+    the row that lists the reference under ``verifies`` only checks it, and a row that lists it
+    under ``holds`` is its holder instead."""
+    listed = {
+        (ref, sname)
+        for sname, s in services.items()
+        for ref in (s.get("credentials") or {}).get("holds", ())
+    }
+    claimed = {ref for ref, _ in listed}
+    out: dict[str, dict[str, list[str]]] = {}
+    for sname, s in services.items():
+        c = s.get("credentials") or {}
+        refs = [(ref, "credentials.holds") for ref in c.get("holds", ())]
+        implied = []
+        if ref := (s.get("front_door") or {}).get("secret"):
+            implied.append((ref, "front_door.secret"))
+        for src in s.get("status_sources") or ():
+            if ref := (src.get("auth") or {}).get("secret"):
+                implied.append((ref, f"status source {src.get('id')}: auth.secret"))
+        for ref, where in implied:
+            overruled = ref in claimed or ref in c.get("verifies", ())
+            if (ref, sname) in listed or not overruled:
+                refs.append((ref, where))
+        for ref, where in refs:
+            out.setdefault(ref, {}).setdefault(sname, []).append(where)
+    return out
+
+
+def client_secret_problems(services: Mapping[str, Any], clients: Mapping[str, str]) -> list[str]:
+    """``clients`` is ``{row: reference}`` of the IdP client secrets the realm generator reads:
+    that row holds it, so no other row may where some row lists it under ``credentials``."""
+    held = held_secrets(services)
+    listed = {ref for _, ref in declared_secret_refs(services)}
+    out = []
+    for row, ref in sorted(clients.items()):
+        others = sorted(set(held.get(ref, ())) - {row})
+        if ref in listed and others:
+            out.append(
+                f"credentials: {ref} is service {row}'s IdP client secret, and also held by "
+                f"{' and '.join(others)}: a credential has one holder"
+            )
+        if ref in (services.get(row, {}).get("credentials") or {}).get("verifies", ()):
+            out.append(
+                f"credentials: service {row} both holds (its IdP client) and verifies {ref}: "
+                "checking a credential is not holding it"
+            )
+    return out
+
+
+def credential_problems(services: Mapping[str, Any]) -> list[str]:
+    """Who holds and who verifies each reference some row lists under ``credentials`` (ADR-0045
+    decisions 1, 2 and 5).  A reference no row lists there is not judged, so a registry without
+    the field reads as it did before 2.23 (``hnx secrets plan --strict`` reports those)."""
+    held = held_secrets(services)
+    verified: dict[str, list[str]] = {}
+    declared: set[str] = set()
+    for sname, s in services.items():
+        c = s.get("credentials") or {}
+        declared.update(c.get("holds", ()), c.get("verifies", ()))
+        for ref in c.get("verifies", ()):
+            verified.setdefault(ref, []).append(sname)
+    admin = {secret_env_name(r) for r in GATEWAY_ADMIN_REFS}
+    problems: list[str] = []
+    for ref in sorted(declared):
+        holders, checkers = sorted(held.get(ref, ())), sorted(verified.get(ref, ()))
+        if len(holders) > 1:
+            problems.append(
+                f"credentials: {ref} is held by services {' and '.join(holders)}: "
+                "a credential has one holder"
+            )
+        for sname in sorted(set(holders) & set(checkers)):
+            problems.append(
+                f"credentials: service {sname} both holds ({', '.join(held[ref][sname])}) and "
+                f"verifies {ref}: checking a credential is not holding it"
+            )
+        if len(checkers) > 1:
+            problems.append(
+                f"credentials: {ref} is verified by services {' and '.join(checkers)}: "
+                "a credential has one verifier"
+            )
+        if holders and secret_env_name(ref) in admin:
+            problems.append(
+                f"credentials: {ref} is the gateway's admin key, held by service "
+                f"{' and '.join(holders)}: no service holds it (ADR-0045 decision 5)"
+            )
+    return problems
+
+
 def secret_ref_problems(refs: Iterable[tuple[str, str]]) -> list[str]:
     """Two different secret references delivered in one environment variable: refused, since
     :func:`secret_env_name` maps every non-alphanumeric to ``_`` (``a/b-c`` and ``a/b_c``
@@ -1051,9 +1164,10 @@ def build_registry(doc: dict) -> Registry:
             oidc_why=(s.get("oidc") or {}).get("why", ""),
             recovery=s.get("recovery"),
             fleet_stop_dir=s.get("fleet_stop_dir"),
+            credentials=s.get("credentials"),
             start_without=tuple(s.get("start_without", ())),
         )
-    return Registry(
+    registry = Registry(
         lab_name=lab["name"],
         domain=lab["domain"],
         svc_label=lab.get("svc_label", "svc"),
@@ -1064,6 +1178,11 @@ def build_registry(doc: dict) -> Registry:
         digest=canonical_digest(doc),
         non_primary={k: v for k, v in services.items() if not v.is_primary},
     )
+    from homelabnext.generators.builtin import realm_client_refs  # local, as above
+
+    if problems := client_secret_problems(doc["services"], realm_client_refs(registry)):
+        raise RegistryError("invalid registry", problems)
+    return registry
 
 
 #: the largest registry text read: far above any lab (a few hundred KB), and a bound on what one

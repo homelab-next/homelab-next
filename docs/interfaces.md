@@ -175,7 +175,7 @@ imports its package lazily). Current names, in that order: `registry`, `new`, `g
 `registers`, `invariants`, `lab`, `strategy`, `projects`, `records`, `parley`, `orchestration`, `reviews`, `ids`, `decide`, `models`,
 `golden`,
 `evals`, `site`, `guests`, `schema-check`, `secrets`, `swap`, `conform`, `fleet`, `honeytokens`, `decommission`, `cutover`, `docs`, `agent`, `workflows`,
-`recovery`, `scripts`, `events`, `status`, `publishing`, `graph`, `mcp`, `broker`, `codemode`, `modules`, `custom`,
+`pins`, `recovery`, `scripts`, `events`, `status`, `publishing`, `graph`, `mcp`, `broker`, `codemode`, `modules`, `custom`,
 `ssh-ca`, `lake`, `brief`, `agent-ops`, `agent-watch`, `risk`, `metrics`, `clients`, `dns`, `vault`, `tasking`, `cases`, `backups`, `repo`, `facts`, `ghidra`, `logbursts`, `novelty`, `grounding`, `prompt-check`, `hunt`, `retro`, `github-usage`, `drift`, `range`, `exercise`, `governance`.
 `parity` is a library only (the swap runner calls it; no sub-command).
 Exit codes everywhere: `0` ok, `1` a check failed, `2` misconfiguration or bad input, `>=100` the
@@ -592,10 +592,11 @@ change until its ADR is accepted):
 | `platform/module_swap` | 1.0 | `schemas/platform/module_swap.schema.json` | draft |
 | `platform/novelty_spec` | 1.0 | `schemas/platform/novelty_spec.schema.json` | draft |
 | `platform/orchestrator_profile` | 1.0 | `schemas/platform/orchestrator_profile.schema.json` | draft |
+| `platform/pin_freshness` | 1.0 | `schemas/platform/pin_freshness.schema.json` | stable |
 | `platform/role_interface` | 1.0 | `schemas/platform/role_interface.schema.json` | stable |
 | `platform/script_header` | 1.3 | `schemas/platform/script_header.schema.json` | stable |
-| `platform/service` | 2.22 | `schemas/platform/service.json` | stable |
-| `platform/site` | 1.6 | `schemas/platform/site.schema.json` | stable |
+| `platform/service` | 2.23 | `schemas/platform/service.json` | stable |
+| `platform/site` | 1.7 | `schemas/platform/site.schema.json` | stable |
 | `platform/slot` | 1.0 | `schemas/platform/slot.schema.json` | draft |
 | `platform/swap_record` | 1.2 | `schemas/platform/swap_record.schema.json` | stable |
 | `records/cti-research-match` | 1.0 | `schemas/records/cti_research_match.schema.json` | stable |

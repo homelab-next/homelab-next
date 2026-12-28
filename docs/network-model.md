@@ -42,6 +42,7 @@ authentication is a `secret:<name>` reference to an entry in the secret store.
 | `edge[]` (1.1) | the uplink chain, outermost first: `{id, kind: internet \| modem \| ont \| router \| firewall \| switch \| other, model, power}`; an entry whose `id` is the router's or a switch's is that device |
 | `power` (1.1) | `ups[]` (`id`, the logical id everything names; `model`, `monitored_by: nut \| snmp \| usb \| none`, `nut_name` (what the power monitor queries), `serial`, `mac` only for a UPS with a network card) and `default` (the power of a device that declares none) |
 | `tailnet` (1.2) | `deploy`: the CI deploy tag's tailnet access, `{tag, owners, zones, exceptions}` (see [Deploy access](#deploy-access-12)) |
+| `access` (1.7) | `ssh: certificates \| static`, with `break_glass_key` (a name in the keys file) and `deploy_account`: what `hnx guests validate` holds the guest files to ([who can get in](who-can-get-in.md)). Absent: nothing changes |
 | `dhcp_reservations[]` | pin a registry host to a hardware address |
 | `firewall` | `default_action` (always `deny`), `zone_to_zone[]`, `service_exceptions[]` |
 | `dns` | `resolvers[]`, `records.static[]`, `policy` (`split_horizon`, `ttl_default`) |

@@ -1369,6 +1369,23 @@ def _realm_services(reg: Registry, edge_hosts) -> list[Service]:
     return selected
 
 
+def _realm_proxy(reg: Registry, gated: list[Service]) -> Service | None:
+    """The primary auth proxy's row when it is not one of the ``gated`` rows: the realm renders
+    a client of its own for it."""
+    proxy = reg.by_capability(AUTH_PROXY_CAPABILITY)
+    return proxy if proxy is not None and proxy.name not in {s.name for s in gated} else None
+
+
+def realm_client_refs(reg: Registry) -> dict[str, str]:
+    """``{row name: secret reference}`` of every client secret :func:`idp_realm` reads for this
+    registry (``hnx secrets plan --registry``); empty when it renders no realm."""
+    if realm_idp(reg) is None:
+        return {}
+    gated = _realm_services(reg, None)
+    proxy = _realm_proxy(reg, gated)
+    return {s.name: client_secret_ref(s.name) for s in [*gated, *([proxy] if proxy else [])]}
+
+
 def _module_rows(reg: Registry, module_rows) -> dict[str, str]:
     """``module_rows`` checked: a mapping of existing row names to module ids."""
     if module_rows is None:
@@ -1460,8 +1477,8 @@ def idp_realm(
             roles[s.name] = [
                 {"clientRole": True, "description": f"{s.name} {r}", "name": r} for r in s.roles
             ]
-    proxy = reg.by_capability(AUTH_PROXY_CAPABILITY)
-    if proxy is not None and proxy.name not in {s.name for s in gated}:
+    proxy = _realm_proxy(reg, gated)
+    if proxy is not None:
         callbacks = sorted(
             f"https://{s.public_hostname}{AUTH_PROXY_CALLBACK}"
             for s in gated

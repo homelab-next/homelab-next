@@ -7,7 +7,7 @@ criteria:
   - id: agent-ops/trace-complete
     cadence: "*-*-* *:25:00 UTC"
     runs_on: collector
-    statement: Every finished run has a run span, a run with model calls has a model-call span, every agent's gateway call and broker request names a trace a run has, and from run_binding_required_from on none lacks a trace.
+    statement: Every finished run has a run span, a run with model calls has a model-call span, a run whose runtime reported tool calls has a tool-call span, every agent's gateway call and broker request names a trace a run has, and from run_binding_required_from on none lacks a trace.
     evidence: auto
     observable: /opt/hnx/bin/hnx agent-ops check --config /etc/hnx-modules/agent-ops/agent-ops.yml --criterion trace-complete
     positive_control: {fixture: modules/agent-ops/fixtures/no-run-span.json}
@@ -16,7 +16,7 @@ criteria:
     remediation: >-
       The evidence names the run or the call. A run with no run span: its finished record did not reach the collector (the
       controller's event forwarder, the bus durable, the collector's unit). A run with api calls and no model-call span: its
-      sessions reached a model past the gateway, or the collector could not read the usage log. A call with a trace no run
+      sessions reached a model past the gateway, or the collector could not read the usage log. A run with tool calls and no tool-call span: the collector's read of them failed, or the controller refused every entry (GET /jobs/{id}/tool-calls says how many). A call with a trace no run
       has, or with none: an agent's key or client is used outside a run; find who holds it.
   - id: agent-ops/within-budget
     cadence: "*-*-* *:25:00 UTC"

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+galaxy_info:
+  author: HomelabNext contributors
+  description: Sudo rules for the broker handler accounts, checked by visudo before they replace the live file.
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+# the code the modules import; it changes nothing
+dependencies:
+  - role: access_reads
+    vars:
+      access_reads_for: scoped_sudo

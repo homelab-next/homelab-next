@@ -37,7 +37,13 @@ jobs:
       - name: compare the pins with upstream
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 tools/pin_freshness.py report --out "$RUNNER_TEMP/pins.md"
+        run: python3 tools/pin_freshness.py report --out "$RUNNER_TEMP/pins.md" --json "$RUNNER_TEMP/pin-freshness.json"
+      # the same report as data: the end-of-life workflow reads the newest one
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: pin-freshness
+          path: ${{ runner.temp }}/pin-freshness.json
+          if-no-files-found: error
       # the issue is found by the marker the report starts with, among the issues this workflow
       # opened, so a person's issue is never overwritten
       - name: update the tracking issue

@@ -2,8 +2,9 @@
 """Contract versions of a suite and its protocol (ADR-0041 decisions 1 and 3).
 
 A *contract version* is ``MAJOR.MINOR``.  A check says which minor it arrived in (``since``) and
-which major removes it (``until``); a protocol module says the same of its members with two maps,
-``SINCE`` and ``UNTIL``, of qualified name (``"ClassName.member"``) to version.  This module reads
+which major removes it (``until``); a protocol module says the same of its members, data types,
+constants and fields with two maps, ``SINCE`` and ``UNTIL``, of name (``"ClassName.member"``,
+``"TypeName"``, ``"TypeName.field"``, ``"CONSTANT"``) to version.  This module reads
 those tags; it keeps no state, so a lock (a later step) can replace :func:`minors` without
 touching the callers.
 """
@@ -30,6 +31,7 @@ __all__ = [
 ]
 
 _CONTRACT = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)$")
+_TAGGED = re.compile(r"^[A-Za-z_]\w*(\.[A-Za-z_]\w*)?$")
 _FULL = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\.(0|[1-9]\d*))?$")
 
 
@@ -72,8 +74,8 @@ def _maps(module: ModuleType) -> tuple[dict[str, str], dict[str, str]]:
     for table in (since, until):
         for name, v in table.items():
             parse(v, contract=True)
-            if not isinstance(name, str) or "." not in name:
-                raise ValueError(f"{module.__name__}: {name!r} is not a Class.member name")
+            if not isinstance(name, str) or not _TAGGED.match(name):
+                raise ValueError(f"{module.__name__}: {name!r} is not a Name or Class.member")
     return since, until
 
 
@@ -124,16 +126,20 @@ def protocol_members_at(
 ) -> frozenset[str]:
     """Qualified names (``"Class.member"``) of the Protocol members that exist at ``version``:
     ``SINCE`` at most it, ``UNTIL`` above it.  ``name`` limits the answer to one Protocol class
-    of the module.  A ``SINCE`` or ``UNTIL`` key that names no member is a ``ValueError``."""
+    of the module.  A ``SINCE`` or ``UNTIL`` key that names no member of one of the module's
+    Protocol classes is a ``ValueError``; the keys of types, constants and fields are checked
+    where the surface is extracted (``surface.extract``)."""
     v = parse(version, contract=True)
     since, until = _maps(protocol_module)
     out: set[str] = set()
     known: set[str] = set()
+    classes: set[str] = set()
     for cls_name, cls in vars(protocol_module).items():
         if not (isinstance(cls, type) and getattr(cls, "_is_protocol", False)):
             continue
         if cls.__module__ != protocol_module.__name__:
             continue
+        classes.add(cls_name)
         for member in _members(cls):
             qual = f"{cls_name}.{member}"
             known.add(qual)
@@ -141,7 +147,8 @@ def protocol_members_at(
                 continue
             if parse(since.get(qual, "1.0")) <= v and (qual not in until or v < parse(until[qual])):
                 out.add(qual)
-    stray = sorted((set(since) | set(until)) - known)
+    tagged = {n for n in {*since, *until} if "." in n and n.partition(".")[0] in classes}
+    stray = sorted(tagged - known)
     if stray:
         raise ValueError(f"{protocol_module.__name__}: SINCE/UNTIL name no member: {stray}")
     return frozenset(out)

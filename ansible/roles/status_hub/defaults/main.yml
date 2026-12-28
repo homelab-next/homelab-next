@@ -126,6 +126,17 @@ status_hub_logins_oncalendar: "*-*-* 00/4:15:00 UTC"
 status_hub_pulls: []
 status_hub_pull_key_ref: ""
 status_hub_pulls_oncalendar: "*-*-* *:00/5:30 UTC"
+# Certificates instead of the standing key (ADR-0049 decision 7; docs/status.md "Pulled status files").
+# Off until a pull entry has `principal`: that pull then signs in with a certificate of minutes that the
+# secret store signs for that principal, and never with the standing key. Once every entry has one, the
+# role removes the standing key's file from the hub.
+status_hub_pull_store_address: ""  # https://...
+status_hub_pull_store_ca_src: ""  # PEM on the controller; "": the hub's own trust store
+status_hub_pull_approle_mount: approle
+status_hub_pull_role_id: ""  # not a secret
+status_hub_pull_secret_id_ref: ""  # secret:<name>; written root-only on the hub
+status_hub_pull_ssh_mount: ssh
+status_hub_pull_sign_role: ""  # the `for: pull` role of lab/ssh-ca.yml
 # Each timer run's last-run record (role last_run, docs/role-interface.md section 8): the shared
 # per-host directory the status hub's job-last-run mapping reads, and the group that may read it.
 status_hub_last_run_dir: /var/lib/homelabnext/last-run

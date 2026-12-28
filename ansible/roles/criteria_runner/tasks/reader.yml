@@ -17,6 +17,11 @@
     group: root
     mode: "0755"
 
+# before anything changes: what a certificate could do on the reader account, and, before the standing
+# keys go, that a certificate can get in
+- name: Check the reader's certificate path
+  ansible.builtin.include_tasks: reader_certificates.yml
+
 # a login shell is needed for sshd to run the forced command; the password stays locked
 - name: The reader account (locked password; the forced command is all a key runs)
   ansible.builtin.user:
@@ -48,7 +53,7 @@
     dest: "{{ criteria_runner_reader_home }}/.ssh/authorized_keys"
     content: |
       # {{ criteria_runner_marker }}; local changes are overwritten.
-      {% for key in criteria_runner_readers %}
+      {% for key in (criteria_runner_readers if criteria_runner_reader_principal == '' else []) %}
       {{ criteria_runner_reader_options }} {{ key }}
       {% endfor %}
     owner: "{{ criteria_runner_reader_user }}"

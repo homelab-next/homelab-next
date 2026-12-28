@@ -40,6 +40,10 @@ allow:
     reason: "the alert forwarder's never-muted list: it matches the security monitoring by the product names that appear in alert labels (a stopped SIEM or sensor part must still ring), so the names are its data; the role, its variables and every other file of the module name slots only"
   - path: "modules/core-recovery/data/end-of-life.yml"
     reason: "the end-of-life table: one row per pinned data engine and every other pinned image under not_engines, so the image repositories, which carry product names, are its data; no code of the check names a product"
+  - path: "compose/lab-in-a-box/server-secrets.yml"
+    reason: "the server-mode override of the lab's secret store: the paths inside that product's image, as in docker-compose.yml"
+  - path: "compose/lab-in-a-box/config/secret-store/server.hcl"
+    reason: "the lab's secret store's server configuration: the data path is inside that product's image"
   - path: "homelabnext/autodecide/hardnever.py"
     reason: "the auto-decide evaluator's hard never-automatic list: it matches the sign-in, host-access and network products by the names that appear in proposal text (the operator's lock-out list), so the names are its data; the policy file, schema, docs and every other file of the package name slots only"
   - path: "tests/roles/test_no_secret_in_task_environment.py"
@@ -365,6 +369,9 @@ allow:
 
 # moved: a reviewed split whose new path may carry the counts its source had at the base commit
 moved:
+  - from: ansible/roles/suricata_enroll/meta/argument_specs.yml
+    to: ansible/ansible.cfg
+    reason: "the central sensor role moved into its provider module; the roles path of this repository's own plays names that folder"
   - {from: tests/conform/test_conform_litellm_turn_source.py, to: tests/conform/test_conform_turn_records.py, reason: "the tests of the turn-records checks and of the name rule are not about the spend-log adapter and outlive it, with the model identifiers they list"}
   - {from: conformance/fixtures/litellm_spend_logs_v2.json, to: tests/orchestration/orch_helpers.py, reason: "the orchestration tests' calls of the example jobs, the same model names, now written where the tests build them"}
   - from: tests/workflows/test_workflows_st2.py

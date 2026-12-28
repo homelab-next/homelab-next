@@ -200,6 +200,23 @@ gateway_key_alias: watcher   # the alias of the gateway key the profile's sessio
   read. `agent.job.finished` 1.3 carries `trace_id`, `parent_trace_id` and, when known, `budget`.
   `GET /jobs` rows carry `trace_id` and `api_calls` too, and `profile_file_revision` (the first
   12 hex of the sha256 of the profile's file) while the run's profile is the loaded one.
+- **A run's tool calls** (ADR-0047 decision 3). A runner's usage report may list them
+  (`tool_entries`: span id, server, tool, start, duration, outcome; the agent runner takes them
+  from the `tool_call` records of the run's stream). That stream is a file the agent can write, so
+  the controller checks each entry and keeps only checked names and numbers: a span id of 16 hex
+  digits, once; a start inside the run and a duration no longer than it; a known outcome. A server
+  the run was not given, or a tool that neither the server's `tools` in the catalog nor the
+  profile's `allowed_tools` (`tool` or `server.tool`) names, is stored as `unknown`; a name a
+  runtime reports with `.` or `-` as `_` is kept as listed. A call whose start plus duration is
+  past the run's end is refused. The reported span id is not kept (the stored one is derived from
+  it) and a start is cut to whole seconds; `start` and `duration_ms` are still numbers the
+  stream's writer chooses, bounded by the run's window. A requeued run's record holds its earlier
+  dispatches' calls too. At most 200 a run; the rest are counted, and `lower_bound`
+  says that more were left out than counted (a run with more session files than the sum reads).
+  `GET /jobs/{id}/tool-calls` gives `reported`, `calls`, `left_out`, `refused`, `unknown` and
+  `lower_bound`,
+  with `verified` always false, to whoever may read the run and to a `read` token. A `GET /jobs`
+  row of a run that reported some carries `tool_calls`, their number, and `tool_calls_refused`.
 
 **Run tokens** (`run_tokens` in the configuration):
 
@@ -631,6 +648,13 @@ lanes or neither), so a check that runs Python alone is not blind. `controller c
 FILE` (PR 2.7b, "The controller binary" below) runs the Go loader on a site's own render: it loads
 the configuration, the catalog and every profile, and renders every profile's two lanes
 (`Registry.CheckGrants`) without starting the controller.
+
+**Tool names.** A kind may list its server's `tools` (names only, at most 256). They grant
+nothing; they name a run's reported tool calls. The render writes them from each server record
+when its spec says `tool_names: true`, and `--check` names a server whose list differs from its
+record. A controller from before this key refuses a catalog that has it and does not start, so a
+site updates in this order: the controller first, then `tool_names: true` in its render spec, then
+the render. Going back, take the key out and render before the older controller starts.
 
 ### The controller binary
 
@@ -1422,8 +1446,8 @@ controller served, with the HTTP passthrough gone and these defaults made refusa
   every route but `/health`, `/healthz` and `/admin/backend-health`.
   Off loopback, bearer tokens travel over plain HTTP unless a TLS proxy terminates in front of the
   controller: put one there. Tokens and scopes are the private
-  controller's: `jobs` (one's own jobs), `read` (every caller's job summaries and the queue
-  summary), `status` (the queue summary only), `metrics`, `stop` (see "Fleet stop"), `admin`; `/health`, `/healthz` and `GET /admin/backend-health` are open, the latter's
+  controller's: `jobs` (one's own jobs), `read` (every caller's job summaries and tool calls, and the
+  queue summary), `status` (the queue summary only), `metrics`, `stop` (see "Fleet stop"), `admin`; `/health`, `/healthz` and `GET /admin/backend-health` are open, the latter's
   error text for an admin token only. The tokens file is opened without following a link and
   without blocking and checked on the open descriptor: a regular file of at most 1 MiB, decoded
   strictly (an unknown key is refused), that no one but the controller or root owns or can write,

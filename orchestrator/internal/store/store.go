@@ -512,6 +512,25 @@ func (s *Store) SetDeadline(runID string, at time.Time) error {
 	return err
 }
 
+// UpdateToolCalls records the tool calls a run's runner reported: how many, how many of them
+// were refused, and the entries kept, as JSON (ADR-0047 step 8).
+func (s *Store) UpdateToolCalls(runID string, reported, refused int, entries string) error {
+	_, err := s.db.Exec(`UPDATE jobs SET tool_calls = ?, tool_calls_refused = ?, tool_entries = ? WHERE run_id = ?`, reported, refused, entries, runID)
+	if err != nil {
+		return fmt.Errorf("update tool calls: %w", err)
+	}
+	return nil
+}
+
+// ToolEntries is what UpdateToolCalls stored for runID, "" when nothing was.
+func (s *Store) ToolEntries(runID string) (string, error) {
+	var v sql.NullString
+	if err := s.db.QueryRow(`SELECT tool_entries FROM jobs WHERE run_id = ?`, runID).Scan(&v); err != nil {
+		return "", fmt.Errorf("tool entries: %w", err)
+	}
+	return v.String, nil
+}
+
 // SetBudgetExhausted records which run budget was spent. Written before the failing transition,
 // whose finished event reads it.
 func (s *Store) SetBudgetExhausted(runID, budget string) error {
@@ -644,7 +663,7 @@ const jobColumns = `run_id, agent_key, profile_id, profile_revision, priority, s
 		completed, failed, turn_exit_reason, cost_usd, cache_read_tokens, aux_by_task,
 		injected_lessons, injected_runbooks, prompt_sha256, prompt_bytes, attempts, submitted_by,
 		failure_class, resubmits, parent_profile_revision, model, task_sha256, acceptance, injected_facts, facts_notice,
-		trace_id, parent_trace_id, budget_exhausted,
+		trace_id, parent_trace_id, budget_exhausted, tool_calls, tool_calls_refused,
 		(SELECT c.run_id FROM jobs c WHERE c.retry_of_run_id = jobs.run_id ORDER BY c.seq ASC LIMIT 1)`
 
 // MaxListLimit bounds one ListJobs page.
@@ -1237,6 +1256,7 @@ func scanJob(row scannable) (*Job, error) {
 	var submittedBy, failureClass, retriedBy, parentProfileRevision, model, taskSHA, acceptance sql.NullString
 	var resubmits sql.NullInt64
 	var traceID, parentTraceID, budgetExhausted sql.NullString
+	var toolCalls, toolRefused sql.NullInt64
 
 	if err := row.Scan(
 		&j.RunID, &j.AgentKey, &profileID, &profileRevision, &j.Priority, &j.Seq, &state,
@@ -1247,7 +1267,7 @@ func scanJob(row scannable) (*Job, error) {
 		&completed, &failed, &turnExitReason, &costUSD, &cacheReadTokens, &auxByTask,
 		&injLessons, &injRunbooks, &promptSHA, &promptBytes, &attempts, &submittedBy,
 		&failureClass, &resubmits, &parentProfileRevision, &model, &taskSHA, &acceptance, &injFacts, &factsNotice,
-		&traceID, &parentTraceID, &budgetExhausted, &retriedBy,
+		&traceID, &parentTraceID, &budgetExhausted, &toolCalls, &toolRefused, &retriedBy,
 	); err != nil {
 		return nil, err
 	}
@@ -1306,6 +1326,7 @@ func scanJob(row scannable) (*Job, error) {
 	j.FailureClass = failureClass.String
 	j.RetriedByRunID = retriedBy.String
 	j.TraceID, j.ParentTraceID, j.BudgetExhausted = traceID.String, parentTraceID.String, budgetExhausted.String
+	j.ToolCalls, j.ToolCallsRefused = int(toolCalls.Int64), int(toolRefused.Int64)
 	j.ParentProfileRevision = parentProfileRevision.String
 	j.Resubmits = int(resubmits.Int64)
 	if !resubmits.Valid && j.RetryOfRunID != "" {

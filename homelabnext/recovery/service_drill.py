@@ -4,8 +4,14 @@
 :func:`run` restores the newest dump of each ``recovery`` entry of a registry row into a fresh
 instance, with the image digest that wrote it, compares the restored data's fingerprint with the
 one the dump's manifest holds, waits for the service, runs the capability's suite against the
-rendered target, checks the time against the row's ``rto`` and tears the instance down.  What
-starts, restores and tears down is the caller's (:class:`Instance`): nothing here contacts a host.
+rendered target, checks the time against the row's ``rto`` and tears the instance down.  Where the
+current pin is given and differs from the writing digest, it then does the same with the current
+pin (ADR-0042 decision 10).  What starts, restores and tears down is the caller's
+(:class:`Instance`): nothing here contacts a host.
+
+Two outcomes are neither a plain pass nor a plain failure, and the record's ``outcome`` names
+them.  ``not-proven``: the manifest does not say which image wrote the dump, so nothing shows that
+the writing code restores it.  ``image-gone``: an image the restore needs can no longer be pulled.
 
 A record and a failure hold reason words from :data:`REASONS` and error class names only.  What
 a command printed or raised is never copied: it may quote the dumped data.
@@ -33,6 +39,8 @@ REASONS = {
     "no-dump": "no usable dump of every recovery entry of the row",
     "dump-corrupt": "a dump does not match the checksum recorded when it was taken",
     "no-digest": "the manifest does not say which image wrote the dump",
+    "image-gone": "the image that wrote the dump can no longer be pulled",
+    "current-image-gone": "the image of the current pin can no longer be pulled",
     "no-fingerprint": "no fingerprint was recorded at dump time, so the restore cannot be judged",
     "start-failed": "the drill instance did not start",
     "restore-failed": "the dump did not restore",
@@ -44,6 +52,10 @@ REASONS = {
 }
 #: files of an engine job that hold no rows, so no fingerprint
 NO_ROWS = frozenset({"globals.sql"})
+
+
+class ImageGone(Exception):
+    """:meth:`Instance.start` raises this when a registry no longer holds an image."""
 
 
 class Failed(Exception):
@@ -58,8 +70,8 @@ class Failed(Exception):
 class Dump:
     name: str
     path: Path
-    #: ``sha256:...`` of the image that wrote it
-    digest: str
+    #: ``sha256:...`` of the image that wrote it, None when the manifest does not say
+    digest: str | None
     fingerprint: Mapping[str, int] | None
 
 
@@ -72,15 +84,21 @@ class DumpSet:
     files: tuple[Dump, ...]
 
     @property
-    def digest(self) -> str:
-        return self.files[0].digest
+    def digest(self) -> str | None:
+        """The one image that wrote every file, None when that is not known."""
+        found = {f.digest for f in self.files}
+        return found.pop() if len(found) == 1 else None
 
 
 class Instance(Protocol):
-    """The throw-away instance; each method raises when its command fails."""
+    """The throw-away instance; each method raises when its command fails.
+
+    With a current pin the drill may start it a second time after :meth:`teardown`, so the
+    teardown removes what the instance made and leaves the dumps readable."""
 
     def start(self, digests: Mapping[str, str]) -> None:
-        """Start the empty data engines, each with ``{entry: image digest}``."""
+        """Start the empty data engines, each with ``{entry: image digest}``; raise
+        :class:`ImageGone` when an image cannot be pulled."""
 
     def restore(self, entry: str, dumps: DumpSet) -> None: ...
 
@@ -129,12 +147,10 @@ def read_dumps(folder: Path, app: str, job: str) -> DumpSet:
             facts = found.get("dumps", {}).get(name, {})
             digest = facts.get("image_digest")
             if not (isinstance(digest, str) and digest.startswith("sha256:")):
-                raise Failed("no-digest")
+                digest = None  # not proven, which run() says
             files.append(Dump(name, path, digest, facts.get("fingerprint")))
     except (OSError, ValueError):
         raise Failed("no-dump") from None
-    if len({f.digest for f in files}) != 1:
-        raise Failed("no-digest")
     if not any(f.fingerprint for f in files) or any(
         f.fingerprint is None and f.name not in NO_ROWS for f in files
     ):
@@ -163,31 +179,88 @@ def run(
     instance: Instance,
     clock: Callable[[], float],
     now: datetime.datetime,
+    current: Mapping[str, str] | None = None,
     say: Callable[[str], None] = lambda _line: None,
 ) -> dict[str, Any]:
     """Drill the row whose ``recovery`` block is ``entries`` and return its record.
 
     ``render`` gives the drill's target (:func:`homelabnext.recovery.drill_target.render`) and
     runs first; ``dumps_of(app, job)`` gives the newest dumps of an export job; ``clock`` counts
-    seconds; ``now`` is the time the record carries."""
+    seconds; ``now`` is the time the record carries; ``current`` is ``{entry: image digest}`` of
+    what is pinned today.  ``rto`` and ``duration`` are those of the restore with the writing
+    digest.  A dump with no recorded digest is restored with the current pin, when there is one,
+    and is not proven however well that goes; what fails in it is a failure."""
     failures: list[str] = []
     notes: list[str] = []
     snapshot = suite = None
     match: bool | None = None
     duration = None
-    started_at = None
+    unproven = False
+    current_pin: str | None = None
 
-    def step(reason: str, call: Callable[[], Any]) -> Any:
+    def step(reason: str, call: Callable[[], Any], gone: str = "image-gone") -> Any:
         try:
             return call()
         except Failed:
             raise
+        except ImageGone:
+            raise Failed(gone) from None
         except Refused as exc:
             notes.extend(exc.problems)  # names from the target, never data
             raise Failed("target-refused") from None
         except Exception as exc:  # the text may quote dumped data: the class name only
             say(f"{reason}: {type(exc).__name__}")
             raise Failed(reason) from None
+
+    def attempt(
+        digests: Mapping[str, str],
+        sets: Mapping[str, DumpSet],
+        target: Rendered,
+        rto: float | None,
+        gone: str,
+    ) -> tuple[list[str], int]:
+        """One instance from start to teardown: ``(failure reasons, seconds taken)``."""
+        nonlocal match
+        found: list[str] = []
+        took = None
+        began = clock()
+        try:
+            try:
+                step("start-failed", lambda: instance.start(digests), gone)
+                for name, dumpset in sets.items():
+                    step("restore-failed", lambda n=name, s=dumpset: instance.restore(n, s), gone)
+                for name, dumpset in sets.items():
+                    for dump in dumpset.files:
+                        if dump.fingerprint is None:
+                            continue
+                        got = step(
+                            "restore-failed",
+                            lambda n=name, d=dump: instance.fingerprint(n, d),
+                            gone,
+                        )
+                        if dict(got) != dict(dump.fingerprint):
+                            match = False
+                            raise Failed("fingerprint-mismatch")
+                match = match is not False
+                step("unhealthy", instance.serve, gone)
+                if step("suite-failed", lambda: instance.suite(target), gone) is not True:
+                    raise Failed("suite-failed")
+                took = round(clock() - began)
+                if rto is not None and clock() - began > rto:
+                    raise Failed("rto-exceeded")
+            finally:
+                if took is None:
+                    took = round(clock() - began)
+                try:
+                    left = instance.teardown()
+                except Exception as exc:
+                    say(f"teardown-failed: {type(exc).__name__}")
+                    left = ["unknown"]
+                if left:
+                    found.append("teardown-failed")
+        except Failed as exc:
+            found.insert(0, exc.reason)
+        return found, took
 
     try:
         target = step("target-refused", render)
@@ -200,36 +273,25 @@ def run(
         }
         snapshot = min(s.created for s in sets.values())
         rto = min(parse_duration(e["rto"]) for e in entries.values()).total_seconds()
-        started_at = clock()
-        try:
-            step("start-failed", lambda: instance.start({n: s.digest for n, s in sets.items()}))
-            for name, dumpset in sets.items():
-                step("restore-failed", lambda n=name, s=dumpset: instance.restore(n, s))
-            for name, dumpset in sets.items():
-                for dump in dumpset.files:
-                    if dump.fingerprint is None:
-                        continue
-                    got = step("restore-failed", lambda n=name, d=dump: instance.fingerprint(n, d))
-                    if dict(got) != dict(dump.fingerprint):
-                        match = False
-                        raise Failed("fingerprint-mismatch")
-            match = True
-            step("unhealthy", instance.serve)
-            if step("suite-failed", lambda: instance.suite(target)) is not True:
-                raise Failed("suite-failed")
-            duration = round(clock() - started_at)
-            if clock() - started_at > rto:
-                raise Failed("rto-exceeded")
-        finally:
-            if duration is None:
-                duration = round(clock() - started_at)
-            try:
-                left = instance.teardown()
-            except Exception as exc:
-                say(f"teardown-failed: {type(exc).__name__}")
-                left = ["unknown"]
-            if left:
-                failures.append("teardown-failed")
+        pins = dict(current or {})
+        written = {name: s.digest for name, s in sets.items()}
+        unproven = None in written.values()
+        first = {name: digest or pins.get(name) for name, digest in written.items()}
+        # what a second restore, with the current pin, would start
+        upgrade = {name: pins.get(name, digest) for name, digest in first.items()}
+        if pins:
+            current_pin = "not-tried"
+        if all(first.values()):
+            gone = "current-image-gone" if unproven else "image-gone"
+            found, duration = attempt(first, sets, target, rto, gone)
+            failures.extend(found)
+            if pins and not unproven and upgrade == first:
+                current_pin = "same"
+            # a writing image that is gone leaves the current pin as the only way back: try it
+            elif pins and upgrade != first and found in ([], ["image-gone"]):
+                again, _ = attempt(upgrade, sets, target, None, "current-image-gone")
+                failures.extend(r for r in again if r not in failures)
+                current_pin = "failed" if again else "restored"
     except Failed as exc:
         failures.insert(0, exc.reason)
 
@@ -237,16 +299,27 @@ def run(
     record: dict[str, Any] = {
         "kind": "service",
         "snapshot": snapshot,
-        "verified": not failures,
+        "verified": not failures and not unproven,
         "suite": suite,
         "fingerprint_match": match,
         "duration": duration,
     }
+    if current_pin:
+        record["current_pin"] = current_pin
     if failures:
         record["last_failure"] = at
-        record["failure"] = "; ".join(f"{r}: {REASONS[r]}" for r in failures)
+        sentences = [f"{r}: {REASONS[r]}" for r in failures]
+        if current_pin == "failed":
+            sentences.append("the restore with the current pin failed")
+        record["failure"] = "; ".join(sentences)
+        if any(r.endswith("image-gone") for r in failures):
+            record["outcome"] = "image-gone"
         for note in notes:
             say(f"target-refused: {note}")
+    elif unproven:
+        record["outcome"] = "not-proven"
+        record["last_not_proven"] = at
+        record["not_proven"] = f"no-digest: {REASONS['no-digest']}"
     else:
         record["last_verified"] = at
     return record
@@ -254,7 +327,8 @@ def run(
 
 def save(path: Path, row: str, record: Mapping[str, Any]) -> None:
     """Put ``record`` at ``services.<row>.service`` of the drill records file, keeping every other
-    mapping and the last verified time of a row that now fails.  An export record the image drill
+    mapping and the last verified time of a row that now fails.  A drill that proved nothing also
+    keeps the last failure, which it has not answered.  An export record the image drill
     keeps under the same name stays beside it.  A file that is not a records file is left alone."""
     path.parent.mkdir(parents=True, exist_ok=True)
     # held from the read to the replace: a writer beside this one would otherwise lose a record
@@ -274,7 +348,11 @@ def save(path: Path, row: str, record: Mapping[str, Any]) -> None:
             raise ValueError(f"{path}: the record of {row} is not a mapping")
         previous = entry.get("service")
         merged = dict(record)
-        if isinstance(previous, dict) and "last_verified" in previous:
-            merged.setdefault("last_verified", previous["last_verified"])
+        kept = ["last_verified"]
+        if record.get("outcome") == "not-proven":
+            kept += ["last_failure", "failure"]
+        for key in kept:
+            if isinstance(previous, dict) and key in previous:
+                merged.setdefault(key, previous[key])
         services[row] = {**entry, "service": merged}
         atomic_write_text(path, json.dumps(doc, indent=2, sort_keys=True) + "\n")

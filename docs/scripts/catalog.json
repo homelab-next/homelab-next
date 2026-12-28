@@ -3,6 +3,42 @@
   "scripts": [
     {
       "exit": {
+        "0": "the run finished (problems are a result, not a failure)",
+        "1": "the arguments are unusable"
+      },
+      "id": "access-audit",
+      "inputs": "sudo, the account file and sshd's effective settings",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "the accounts, their keys, what could not be read and the findings (JSON, as an Ansible module)",
+      "owner": "platform",
+      "path": "ansible/roles/break_glass_account/library/hnx_access_audit.py",
+      "purpose": "List who is root without a password and who has authorized keys on a host, read-only (the F-04 probe).",
+      "status": "active",
+      "trigger": [
+        "role:break_glass_account"
+      ]
+    },
+    {
+      "exit": {
+        "0": "imported; it runs nothing by itself",
+        "1": "import failed"
+      },
+      "id": "access-reads",
+      "inputs": "the sshd binary and configuration, account names and key files (imported by the roles' modules)",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "settings, key file paths, key blobs and refusal reasons to the importing module",
+      "owner": "platform",
+      "path": "ansible/roles/access_reads/module_utils/hnx_access.py",
+      "purpose": "Read sshd's effective settings and key files and name the programs no bounded sudo command may be.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
         "0": "done (for stage, rejected rows are reported in the summary, not an error)",
         "2": "usage error, an unreadable database, a mismatching checkpoint or a failed upload"
       },
@@ -325,6 +361,24 @@
       "status": "active",
       "trigger": [
         "make:brand"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the run finished (problems are a result, not a failure)",
+        "1": "the arguments are unusable"
+      },
+      "id": "break-glass-checks",
+      "inputs": "the account and deploy names, the public key, the password hash, the account files and sshd",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one sentence per problem (JSON, as an Ansible module); the role fails when there is any",
+      "owner": "platform",
+      "path": "ansible/roles/break_glass_account/library/hnx_break_glass.py",
+      "purpose": "Read everything that would refuse a break-glass account on a host, before anything changes (ADR-0045 decision 8).",
+      "status": "active",
+      "trigger": [
+        "role:break_glass_account"
       ]
     },
     {
@@ -1381,16 +1435,17 @@
       "exit": {
         "0": "every pinned engine is supported (a warning is named in the output)",
         "1": "an engine is past its end of support, or a pinned image is unclassified",
-        "100": "could not measure (a row nobody looked up or to look at again, no pin, or an unreadable table)"
+        "100": "could not measure (a row nobody looked up or to look at again, no pin, an unreadable table, or a pin-freshness report that is missing, unreadable or too old)"
       },
       "fixture_arg": "--fixture",
       "id": "end-of-life",
       "input_args": [
         "--pins",
         "--table",
-        "--today"
+        "--today",
+        "--freshness"
       ],
-      "inputs": "the image pins of the roles' defaults and vars, and the end-of-life table",
+      "inputs": "the image pins of the roles' defaults and vars, the end-of-life table and the pin-freshness report",
       "invariant": [
         "core-recovery/engines-supported"
       ],
@@ -1990,7 +2045,7 @@
         "2": "usage or configuration error"
       },
       "id": "hub-pull",
-      "inputs": "--config FILE: JSON {key_file, known_hosts, root, group, ssh?: PATH, entries: [{name, address, user, dest, ask?: NAME} or {name, address, user, bundle: {dir, modules}}]}",
+      "inputs": "--config FILE: JSON {key_file, known_hosts, root, group, ssh?: PATH, ssh_keygen?: PATH, certificates?: {address, ca_file, approle_mount, role_id, secret_id_file, ssh_mount, sign_role}, entries: [{name, address, user, principal?: NAME, dest, ask?: NAME} or {name, address, user, principal?: NAME, bundle: {dir, modules}}]}; key_file is needed by the entries without a principal, certificates by those with one",
       "installs_to": "/usr/local/libexec/hnx-hub/hnx-hub-pull",
       "kind": "tool",
       "language": "python",
@@ -2305,7 +2360,7 @@
         "2": "usage"
       },
       "id": "lab-cold-start",
-      "inputs": "the compose command after --, docker-compose.yml, examples/services.yml, LAB_ settings",
+      "inputs": "the compose command after --, docker-compose.yml, examples/services.yml, LAB_ settings; --server-secrets",
       "kind": "tool",
       "language": "python",
       "outputs": "cold-start.json in --report-dir",
@@ -2406,6 +2461,24 @@
       "status": "active",
       "trigger": [
         "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "unsealed, with KV v2 at secret/ and the lab's token",
+        "1": "it could not be unsealed or set up"
+      },
+      "id": "lab-server-secrets",
+      "inputs": "LAB_BIND, LAB_PORT_SECRETS and LAB_SECRETS_DEV_TOKEN; the running store (server-secrets.yml)",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one line; no share or token",
+      "owner": "lab-in-a-box",
+      "path": "compose/lab-in-a-box/server_secrets.py",
+      "purpose": "Initialise and unseal the lab's secret store in server mode with throw-away shares.",
+      "status": "active",
+      "trigger": [
+        "script:lab-smoke"
       ]
     },
     {
@@ -3412,14 +3485,15 @@
       "inputs": "the tree (role defaults, the public modules' role defaults, workflow env, the Terraform provider block, the Makefile); upstream release lists over HTTPS (report only)",
       "kind": "tool",
       "language": "python",
-      "outputs": "inventory - the pins found, as JSON; report - a Markdown report for the tracking issue",
+      "outputs": "inventory - the pins found, as JSON; report - a Markdown report for the tracking issue, and with --json the same as data",
       "owner": "maintainers",
       "path": "tools/pin_freshness.py",
       "purpose": "Report the version pins dependabot cannot parse against their upstream's newest release past the 14-day cooldown.",
       "status": "active",
       "trigger": [
         "ci:pin-freshness/report",
-        "manual"
+        "manual",
+        "script:end-of-life"
       ]
     },
     {
@@ -3912,6 +3986,24 @@
     },
     {
       "exit": {
+        "0": "the run finished (problems are a result, not a failure)",
+        "1": "the arguments are unusable"
+      },
+      "id": "scoped-sudo-plan",
+      "inputs": "the handlers' commands, the broker manifest's actions and the account files",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "the sudoers text, the accounts kept and removed and every problem (JSON, as an Ansible module)",
+      "owner": "platform",
+      "path": "ansible/roles/scoped_sudo/library/hnx_scoped_sudo.py",
+      "purpose": "Turn the commands a site lists per broker handler into sudoers text, or refuse them (ADR-0045 decision 8).",
+      "status": "active",
+      "trigger": [
+        "role:scoped_sudo"
+      ]
+    },
+    {
+      "exit": {
         "0": "every copy opened and is what its manifest says (or was put back)",
         "1": "a copy did not open, or is not what its manifest says",
         "2": "bad arguments, a missing program, or a folder that is there already"
@@ -4095,6 +4187,54 @@
       "status": "active",
       "trigger": [
         "role:stratus"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the drop-in is as asked",
+        "1": "a check refused, and the old file stands"
+      },
+      "id": "sudoers-dropin",
+      "inputs": "the destination, the text or absence, the main sudoers file and visudo",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "whether anything changed (JSON, as an Ansible module)",
+      "owner": "platform",
+      "path": "ansible/roles/scoped_sudo/library/hnx_sudoers.py",
+      "purpose": "Put one sudoers drop-in in place or take it away, checked by visudo alone and with the whole set.",
+      "status": "active",
+      "trigger": [
+        "role:scoped_sudo"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the criterion holds",
+        "1": "it does not",
+        "100": "could not measure (a file is missing or cannot be read, or too little has been written yet)"
+      },
+      "fixture_arg": "--fixture",
+      "id": "suricata-criteria",
+      "input_args": [
+        "--config",
+        "--now"
+      ],
+      "inputs": "criteria.json (written by role suricata), the eve log's stats records and the rules file's age",
+      "invariant": [
+        "suricata/capture-running",
+        "suricata/capture-drops",
+        "suricata/rules-current",
+        "suricata/rules-loaded"
+      ],
+      "kind": "check",
+      "language": "python",
+      "outputs": "one line saying what was counted",
+      "owner": "platform",
+      "path": "modules/suricata/checks/suricata-criteria.py",
+      "purpose": "Fail when the sensor's capture stopped, drops too much, runs old rules or could not load some of them.",
+      "status": "active",
+      "trigger": [
+        "manual"
       ]
     },
     {
@@ -4925,6 +5065,34 @@
       "status": "active",
       "trigger": [
         "make:gates"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the criterion holds",
+        "1": "it does not",
+        "100": "could not measure (a file is missing or cannot be read, or too little has been written yet)"
+      },
+      "fixture_arg": "--fixture",
+      "id": "zeek-criteria",
+      "input_args": [
+        "--config",
+        "--now"
+      ],
+      "inputs": "criteria.json (written by role zeek) and each capture's stats.log",
+      "invariant": [
+        "zeek/capture-running",
+        "zeek/capture-drops"
+      ],
+      "kind": "check",
+      "language": "python",
+      "outputs": "one line per capture",
+      "owner": "platform",
+      "path": "modules/zeek/checks/zeek-criteria.py",
+      "purpose": "Fail when a capture of the network monitor stopped or drops too much.",
+      "status": "active",
+      "trigger": [
+        "manual"
       ]
     }
   ]

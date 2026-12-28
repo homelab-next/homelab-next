@@ -695,7 +695,7 @@ lab-up:
 	$(LAB_COMPOSE) up -d --build --wait --wait-timeout 420
 
 lab-down:
-	$(LAB_COMPOSE) down --volumes --remove-orphans
+	$(LAB_COMPOSE) -f $(LAB_DIR)/server-secrets.yml down --volumes --remove-orphans
 
 lab-smoke:
 	$(LAB_DIR)/smoke.sh

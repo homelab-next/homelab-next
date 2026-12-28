@@ -66,7 +66,7 @@ from typing import Any
 from conformance.protocols.inference import TAG, TURN_ID, TurnSourceError
 from homelabnext._http import check_plaintext, credential_opener
 from homelabnext.registry import env_var_name
-from homelabnext.registry.model import secret_env_name
+from homelabnext.registry.model import GATEWAY_ADMIN_REFS, secret_env_name
 from homelabnext.status.model import iso
 
 from ._turn_source import cost as cost_or_none
@@ -91,13 +91,6 @@ USAGE_PATH = "/v1/usage"
 DEFAULT_KEY = "secret:llm-gateway/key-telemetry-reader"
 #: the gateway's admin key (the lab spec's ``admin_key``): never a reader's credential
 ADMIN_KEY = "secret:llm-gateway/admin-key"
-#: every name an admin key is kept under: a gateway not yet moved to ``admin_key`` (ADR-0045
-#: decision 5) still runs on a ``master-key`` value
-_ADMIN_NAMES = tuple(
-    f"secret:{ns}/{last}"
-    for ns in ("llm-gateway", "gateway")
-    for last in ("admin-key", "master-key")
-)
 CAPABILITY = "llm-gateway"
 #: the gateway's cap on one reply (contract R11)
 MAX_RECORDS = 10000
@@ -139,7 +132,7 @@ class UsageReader:
             raise UsageError("the gateway URL carries no credentials, query or fragment")
         if not (isinstance(key, str) and _SECRET_REF.fullmatch(key)):
             raise UsageError("the gateway key is a secret name (secret:<name>), never a value")
-        if secret_env_name(key) in map(secret_env_name, _ADMIN_NAMES):
+        if secret_env_name(key) in map(secret_env_name, GATEWAY_ADMIN_REFS):
             raise UsageError(
                 f"{key} is the gateway's admin key: give the reader the telemetry "
                 "reader's key (docs/orchestration-telemetry.md)"
@@ -167,7 +160,7 @@ class UsageReader:
         value = env.get(var, "")
         if not value:
             raise UsageError(f"the gateway key is not set: {var} ({self.key_ref})")
-        for admin in map(secret_env_name, _ADMIN_NAMES):
+        for admin in map(secret_env_name, GATEWAY_ADMIN_REFS):
             if env.get(admin) and value == env.get(admin):
                 raise UsageError(
                     f"{var} holds the same value as {admin}, the gateway's admin key: give the "
