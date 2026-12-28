@@ -154,7 +154,7 @@ def test_a_hold_that_ends_by_a_timer_is_caught_when_the_timer_thread_comes_late(
 
     class Late(threading.Timer):
         def run(self):
-            cancelled.wait(5)
+            cancelled.wait()  # for the cancel, however long a stalled machine takes to get there
             self.function()
 
     class Subject(TTLReleaseOrchestrator):
@@ -163,7 +163,10 @@ def test_a_hold_that_ends_by_a_timer_is_caught_when_the_timer_thread_comes_late(
             cancelled.set()
 
     monkeypatch.setattr(fakes.threading, "Timer", Late)
-    (res,) = run_checks(suite.SUITE, Subject, only=["cancel-running-run-frees-capacity"])
+    try:
+        (res,) = run_checks(suite.SUITE, Subject, only=["cancel-running-run-frees-capacity"])
+    finally:
+        cancelled.set()  # a check that never came to its cancel leaves no thread waiting
     assert res.status == "fail" and "lost its hold" in res.evidence, res
 
 
