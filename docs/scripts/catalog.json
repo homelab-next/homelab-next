@@ -985,7 +985,7 @@
       "exit": {
         "0": "the reindex succeeded",
         "1": "the reindex failed (the index is unchanged; the report says why)",
-        "2": "the service was busy, unreachable or refused the call"
+        "2": "the service was unreachable, refused the call, or was still busy with another run when the time was up"
       },
       "id": "context-reindex",
       "inputs": "the context container (its configuration and the admin token in its own environment)",

@@ -1115,6 +1115,11 @@ class _CpuCap:
         return False
 
 
+#: shapes for the raw rule alone: the parse pass hands them to ``tomllib``, whose reader of a
+#: dotted key is itself quadratic in Python 3.13.5 (a 32 000 part key: 0.9 s of the 1.0 s)
+RAW_RULE_ALONE = {"dotted paths that never assign"}
+
+
 @pytest.mark.parametrize("shape", sorted(LINEAR_SHAPES))
 def test_the_raw_rule_grows_linearly(shape):
     """VERIFY3 SF1: a ratio, not an absolute bound.  Time at n, 4n and 16n; each 4x step may
@@ -1126,6 +1131,7 @@ def test_the_raw_rule_grows_linearly(shape):
     import time
 
     rel, make = LINEAR_SHAPES[shape]
+    rule = plc._raw_findings if shape in RAW_RULE_ALONE else plc.scope_findings
 
     def timed(n: int, cap: float) -> float:
         text = make(n)
@@ -1136,7 +1142,7 @@ def test_the_raw_rule_grows_linearly(shape):
             for _ in range(5):
                 t0 = time.process_time()
                 with _CpuCap(cap, f"{shape} at n={n}"):
-                    plc.scope_findings(rel, text)
+                    rule(rel, text)
                 best = min(best, time.process_time() - t0)
         finally:
             gc.enable()
