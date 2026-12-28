@@ -796,10 +796,6 @@ allow:
     file: roles/stackstorm/tasks/pack.yml
     reason: the check cannot reduce this expression
   - module: stackstorm
-    mount: "{{ stackstorm_release_dir }}/{{ stackstorm_pack_ref }}/"
-    file: roles/stackstorm/tasks/pack.yml
-    reason: the check cannot reduce this expression
-  - module: stackstorm
     mount: "{{ stackstorm_python_stage.path }}/.installed-{{ stackstorm_python_version }}"
     file: roles/stackstorm/tasks/python.yml
     reason: the check cannot reduce this expression
