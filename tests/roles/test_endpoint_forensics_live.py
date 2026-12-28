@@ -9,6 +9,9 @@ unit-level tests stand in for, run by hand before a change to the role or an ima
   made, the server restarted once) and ``health`` passes, which runs the host script's probes in
   the real container: both ports verified against the server's own authority, the principal's
   effective policy equal to the allow-list, ``execve`` and ``artifact_set`` refused;
+* the cycle reads a real client's hunt, sources included (the unit-level stand-in answered ``source=``
+  with rows; the real server gives none): each source's rows are the count the server's flows state;
+  a hunt left without them is read again;
 * a container restart and a recreate keep the configuration's sha256 (the start guard, LL-087);
 * the image's own entrypoint, run the way the guard prevents, DOES rotate it (the control).
 """
@@ -23,9 +26,11 @@ import pwd
 import socket
 import subprocess
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+import yaml
 from rolerun import fake, run_role
 
 from tests.modules.endpoint_forensics_module import MID, SERVER, SP, env_for, ref, server_defaults
@@ -68,6 +73,88 @@ def wait_healthy(app: Path, seconds: int = 120) -> None:
             return
         time.sleep(3)
     raise AssertionError("the container did not become healthy: " + out[-500:])
+
+
+def wait_for(what, seconds: int = 180):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if got := what():
+            return got
+        time.sleep(3)
+    raise AssertionError("not seen in time")
+
+
+def read_a_real_hunt(tmp_path: Path, cycle: list[str], hunt: str) -> None:
+    """One client from the same image joins the cycle's hunt; the cycle reads it."""
+    app, config = tmp_path / "app", tmp_path / "etc" / "config.json"
+    server_vars = yaml.safe_load((SERVER / "vars" / "main.yml").read_text())
+    server = ("exec", "-T", MID, f"/bin/{MID}", "--config", f"/etc/{MID}/server.config.yaml")
+    doc = yaml.safe_load(compose(app, *server, "config", "client").stdout)
+    inside = server_vars[f"{SP}container_frontend_port"]
+    doc["Client"]["server_urls"] = [f"https://localhost:{inside}/"]
+    doc["Client"]["writeback_linux"] = "/tmp/live-client.writeback.yaml"
+    doc["Client"]["tempdir_linux"] = "/tmp"
+    (tmp_path / "data" / "etc" / "live-client.yaml").write_text(yaml.safe_dump(doc))
+    ran = compose(app, "exec", "-d", "-T", MID, f"/bin/{MID}", "--config",
+                  f"/etc/{MID}/live-client.yaml", "client")  # fmt: skip
+    assert ran.returncode == 0, ran.stderr
+
+    def flows() -> list[dict]:
+        out = compose(app, "exec", "-T", MID, f"/bin/{MID}", "--api_config",
+                      f"/etc/{MID}/hunt.api.config.yaml", "query",
+                      f"SELECT Flow FROM hunt_flows(hunt_id='{hunt}')", "--format", "jsonl")  # fmt: skip
+        return [json.loads(x)["Flow"] for x in out.stdout.splitlines() if x.startswith("{")]
+
+    (flow,) = wait_for(lambda: [f for f in flows() if f.get("state") == "FINISHED"])
+    listing = compose(app, "exec", "-T", MID, f"/bin/{MID}", "--api_config",
+                      f"/etc/{MID}/hunt.api.config.yaml", "query",
+                      f"SELECT create_time FROM hunts(hunt_id='{hunt}')", "--format", "jsonl")  # fmt: skip
+    made = json.loads(listing.stdout.splitlines()[0])["create_time"] / 1e6
+    started = datetime.fromtimestamp(made, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    said: dict[str, int] = {}
+    for q in flow["query_stats"]:
+        if len(q["names_with_response"]) == 1:
+            name = q["names_with_response"][0]
+            said[name] = said.get(name, 0) + q["result_rows"]
+    listed = {
+        f"{a['name']}/{s}" if s else a["name"]
+        for a in catalog_doc()["artifacts"]
+        for s in a.get("sources") or [""]
+    }
+    said = {k: v for k, v in said.items() if k in listed and v}
+    assert any("/" in k for k in said), flow["artifacts_with_results"]  # a source with rows
+    print("SERVER SAYS", said)
+
+    config.write_text(json.dumps({**json.loads(config.read_text()), "collect_after_minutes": 0}))
+    out = tmp_path / "data" / "results" / "hunts" / f"hunts-{hunt}.jsonl"
+    mark = tmp_path / "data" / "state" / "marks" / f"{hunt}.json"
+
+    def read() -> dict[str, int]:
+        done = subprocess.run(cycle, capture_output=True, text=True, check=False, timeout=300)
+        assert done.returncode == 0, done.stderr
+        status = json.loads((tmp_path / "data" / "status" / "fleet.json").read_text())
+        assert status["problems"] == [] and status["reading"] is None
+        assert status["repair"] == {"to_read": 0, "given_up": {}}
+        clients = status["hunt_clients"][hunt]
+        assert (clients["finished"], clients["error"], clients["unfinished"]) == (1, 0, 0)
+        assert json.loads(mark.read_text())["missing"] == []
+        got: dict[str, int] = {}
+        for r in map(json.loads, out.read_text().splitlines()):
+            assert r["hunt_started"] == started, r
+            name = f"{r['artifact']}/{r['source']}" if r["source"] else r["artifact"]
+            got[name] = got.get(name, 0) + 1
+        return got
+
+    assert read() == said
+    # as the earlier code left it: the sources' rows gone, no mark: read again, and only once
+    kept = [x for x in out.read_text().splitlines() if not json.loads(x)["source"]]
+    out.write_text("".join(x + "\n" for x in kept))
+    mark.unlink()
+    assert read() == said
+    assert out.read_text().splitlines()[: len(kept)] == kept
+    inode = out.stat().st_ino
+    mark.unlink()
+    assert read() == said and out.stat().st_ino == inode
 
 
 def test_the_role_converges_on_the_real_image_and_the_start_guard_keeps_the_authority(tmp_path):
@@ -144,6 +231,7 @@ def test_the_role_converges_on_the_real_image_and_the_start_guard_keeps_the_auth
         assert {
             k for k, x in json.loads(out.stdout.strip().splitlines()[-1]).items() if x is True
         } == want
+        read_a_real_hunt(tmp_path, cycle, hunt["hunt_id"])
         # restart and recreate: the guard keeps the configuration and its authority
         assert compose(tmp_path / "app", "restart", MID).returncode == 0
         assert compose(tmp_path / "app", "up", "-d", "--force-recreate").returncode == 0
