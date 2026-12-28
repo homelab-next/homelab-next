@@ -105,11 +105,17 @@ def lab(tmp_path, short_sock_dir, e2e, monkeypatch):
         else:
             pytest.fail("the hub did not come up")
 
+        # the edge in the lab may stat the lane files and may not look into the records tree
+        # (0700 of the broker); one uid cannot show that with modes, so its view has no tree
+        view = tmp_path / "view"
+        view.mkdir()
+        (view / "memory").symlink_to(tmp_path / "data" / "memory")
+
         def setup(secret: str = SECRET):
             return e2e.Setup(
                 socket=sock,
                 hub=base,
-                data_root=tmp_path / "data",
+                data_root=view,
                 uids=UIDS,
                 secret=secret,
                 env={**os.environ, "PYTHONPATH": str(ROOT)},
@@ -226,6 +232,9 @@ def test_the_scenario_passes_every_step(lab, e2e):
     )
     assert all(r["ok"] for r in rows), [r for r in rows if not r["ok"]]
     # what the steps claim, checked here against the broker's own state
+    records = s.data_root.parent / "data" / "records"
+    assert records.stat().st_mode & 0o777 == 0o700  # why no step looks into it
+    assert len(list((records / "decided" / "approved").glob("*.md"))) == 1
     vias = {r["via"] for r in svc.audit_documents()}
     assert vias == {f"uid:{u}" for u in UIDS.values()}
     [rid] = svc.state.request_ids()

@@ -16,3 +16,7 @@ group: Added
   `hnx records decide` needs `--break-glass` on a tree a broker serves.
 - `hnx records decide`: the sidecar is written before the note, a cut-off `complete` can be run
   again, and the broker's start settles what a killed move left behind.
+- The lab's broker end-to-end scenario and the walkthrough in `docs/broker.md` run the example
+  as it is, records lanes and all: a restart without an approved note is refused, an agent cannot
+  approve one, a person does through the relay. `docs/broker.md` says who can no longer read the
+  records tree.

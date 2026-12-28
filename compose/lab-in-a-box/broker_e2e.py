@@ -26,12 +26,17 @@ Subcommands:
     broker_e2e.py run [--json] [...]       the scenario (defaults: the lab's paths and uids)
     broker_e2e.py serve-hub --dir D ...    write the hub's registry/agents/views, run the hub
     broker_e2e.py ready                    exit 0 once the socket exists and the hub answers
+    broker_e2e.py records OP ISSUER SUBJECT JSON
+                                           one records call of an approval relay, as this user
     broker_e2e.py as UID:GID[:GROUP...] -- CMD ...   drop to that uid, then exec CMD
 
 The scenario, step by step (each is one line of the report): the agent's MCP tools are listed;
 ``memory_write`` lands in its own lane directory, owner-only; ``proposal_file`` files a records
-note named after the agent; an approval-gated action is submitted and refused before approval;
-an unmapped uid is refused (``unknown-caller``; root included, which is no operator
+note named after the agent, which the hub's user reads back from the broker (the records tree
+is closed to everyone but the broker, so no step looks into it); the approval-gated action is
+refused without an approved record; the agent cannot approve the note
+(``not-an-approval-relay``), the person does through the relay; the request naming that record is
+submitted and refused before its own approval; an unmapped uid is refused (``unknown-caller``; root included, which is no operator
 unless the manifest lists it in ``operators``, manifest 1.8); the agent cannot approve its own request
 (``not-an-approval-relay``); the hub refuses a request without the front-door secret; the
 approver reads the page (token and digest from the form) and approves through
@@ -344,6 +349,34 @@ def _refusal(proc: subprocess.CompletedProcess[str], reason: str) -> str:
     return f"refused ({reason})"
 
 
+def relay_records(
+    setup: Setup, role: str, op: str, **fields: Any
+) -> subprocess.CompletedProcess[str]:
+    """One records call of an approval relay, made as ``role`` for the approver (there is no
+    ``hnx broker`` command for it)."""
+    argv = [*setup.launch(role), sys.executable, os.path.abspath(__file__), "records",
+            "--socket", str(setup.socket), op, "sso", setup.approver,
+            json.dumps(fields)]  # fmt: skip
+    return subprocess.run(
+        argv, env=setup.role_env(role), capture_output=True, text=True, timeout=TIMEOUT
+    )
+
+
+def _records(args: argparse.Namespace) -> int:
+    from conformance.protocols.broker import BrokerError
+    from homelabnext.broker.client import BrokerClient
+
+    client = BrokerClient(args.socket)
+    calls = {"records-pending": client.records_pending, "records-decide": client.records_decide}
+    try:
+        got = calls[args.op](args.issuer, args.subject, **json.loads(args.fields))
+    except BrokerError as exc:
+        print(f"refused ({getattr(exc, 'reason', None)}): {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(got))
+    return 0
+
+
 def _tool_text(result: Any) -> tuple[bool, str]:
     err = bool(getattr(result, "is_error", getattr(result, "isError", False)))
     return err, result.content[0].text if result.content else ""
@@ -445,22 +478,56 @@ def run_scenario(setup: Setup) -> list[dict[str, Any]]:
         return f"{out['path']} mode {mode:o}, owned by the broker"
 
     async def proposal(s: Any) -> str:
-        note = {"title": "Lab e2e proposal", "risk": "low", "rollback": "delete it"}
-        args = {"note": note, "body": "From the lab.", "slug": f"lab-e2e-{tag}"}
+        title, text = "Lab e2e proposal", "From the lab."
+        note = {"title": title, "risk": "low", "rollback": "delete it"}
+        args = {"note": note, "body": text, "slug": f"lab-e2e-{tag}"}
         out = await _tool(s, "proposal_file", args)
         if not out["path"].startswith("records/inbox/") or f"-{slug()}-" not in out["path"]:
             raise StepFailed(f"filed as {out['path']}")
-        if not (setup.data_root / out["path"]).is_file():
-            raise StepFailed(f"{out['path']} is not in the data root")
-        return f"{out['path']} (the requesting agent is the peer's profile)"
+        # the tree is the broker's alone: what was filed is read back through the relay
+        name = out["path"].rsplit("/", 1)[1]
+        proc = await anyio.to_thread.run_sync(
+            lambda: relay_records(setup, "relay", "records-pending", ceiling="red", name=name)
+        )
+        if proc.returncode != 0:
+            raise StepFailed(f"records-pending as the relay: {proc.stderr[:200]}")
+        [shown] = json.loads(proc.stdout)
+        got = (shown.get("name"), shown.get("type"), shown.get("title"), shown.get("requester"))
+        if (
+            got != (name, "proposal", title, ctx["profile"])
+            or shown.get("body", "").strip() != text
+        ):
+            raise StepFailed(f"the inbox shows {got}, not what was filed")
+        ctx["note"], ctx["sha256"] = name, shown["sha256"]
+        return f"{out['path']} (the relay reads it; the requesting agent is the peer's profile)"
+
+    restart = {"action": "service.restart", "params": {"grace_s": 0}, "target": target}
+
+    async def submit_unlinked(s: Any) -> str:
+        return await _tool_refused(s, "broker_submit", restart, "record-unlinked")
+
+    def decide(role: str) -> subprocess.CompletedProcess[str]:
+        return relay_records(setup, role, "records-decide", name=ctx["note"], decision="approve",
+                             sha256=ctx["sha256"], ceiling="red")  # fmt: skip
+
+    def self_approve_record() -> str:
+        return _refusal(decide("agent"), "not-an-approval-relay")
+
+    def approve_record() -> str:
+        proc = decide("relay")
+        if proc.returncode != 0:
+            raise StepFailed(f"records-decide as the relay: {proc.stderr[:200]}")
+        moved = json.loads(proc.stdout)["moved"]
+        if moved != [f"decided/approved/{ctx['note']}"]:
+            raise StepFailed(f"the approved note went to {moved}")
+        return f"{ctx['note']} approved as sso:{setup.approver}"
 
     async def submit(s: Any) -> str:
-        args = {"action": "service.restart", "params": {"grace_s": 0}, "target": target}
-        out = await _tool(s, "broker_submit", args)
+        out = await _tool(s, "broker_submit", {**restart, "related": ctx["note"]})
         if out.get("awaiting_approval") is not True:
             raise StepFailed(f"not awaiting approval: {out}")
         ctx["rid"] = out["request_id"]
-        return f"{ctx['rid']} awaiting approval"
+        return f"{ctx['rid']} awaiting approval, carries out {ctx['note']}"
 
     async def run_early(s: Any) -> str:
         return await _tool_refused(s, "broker_run", {"request_id": ctx["rid"]}, "approval-required")
@@ -515,6 +582,9 @@ def run_scenario(setup: Setup) -> list[dict[str, Any]]:
         ("mcp-tools", tools, False),
         ("memory-write", memory, False),
         ("proposal-file", proposal, False),
+        ("submit-without-record", submit_unlinked, False),
+        ("agent-cannot-approve-record", self_approve_record, True),
+        ("record-approve", approve_record, True),
         ("submit", submit, False),
         ("run-before-approval", run_early, False),
         ("unknown-caller", stranger, True),
@@ -561,7 +631,8 @@ def run_scenario(setup: Setup) -> list[dict[str, Any]]:
     return rows
 
 
-STEPS = ("mcp-tools", "memory-write", "proposal-file", "submit", "run-before-approval",
+STEPS = ("mcp-tools", "memory-write", "proposal-file", "submit-without-record",
+         "agent-cannot-approve-record", "record-approve", "submit", "run-before-approval",
          "unknown-caller", "agent-cannot-approve", "hub-front-door", "hub-approve", "run-once",
          "second-run-refused", "audit")  # fmt: skip
 
@@ -881,6 +952,9 @@ def check_audit(setup: Setup, rid: str, profile: str) -> str:
     want = [
         ("call", "memory.write", "ok", None, "agent", None),
         ("call", "proposal.file", "ok", None, "agent", None),
+        ("submit", "service.restart", "denied", "record-unlinked", "agent", None),
+        ("records-decide", None, "denied", "not-an-approval-relay", "agent", None),
+        ("records-decide", None, "ok", None, "relay", None),
         ("submit", "service.restart", "ok", None, "agent", rid),
         ("run", "service.restart", "denied", "approval-required", "agent", rid),
         ("connect", None, "denied", "unknown-caller", "stranger", None),
@@ -1093,6 +1167,12 @@ def main(argv: list[str] | None = None) -> int:
     rd = sub.add_parser("ready", help="exit 0 once the socket exists and the hub answers")
     rd.add_argument("--socket", default=LAB_SOCKET)
     rd.add_argument("--hub", default=LAB_HUB)
+    rc = sub.add_parser("records", help="one records call of an approval relay, as this user")
+    rc.add_argument("--socket", default=LAB_SOCKET)
+    rc.add_argument("op", choices=("records-pending", "records-decide"))
+    rc.add_argument("issuer")
+    rc.add_argument("subject")
+    rc.add_argument("fields", help="the call's other fields, a JSON object")
     a = sub.add_parser("as", help="drop to UID:GID[:GROUP...] and exec the command after --")
     a.add_argument("spec")
     a.add_argument("command", nargs=argparse.REMAINDER)
@@ -1104,6 +1184,8 @@ def main(argv: list[str] | None = None) -> int:
         return _as(args.spec, cmd)
     if args.cmd == "ready":
         return _ready(args)
+    if args.cmd == "records":
+        return _records(args)
     if args.cmd == "serve-hub":
         if not args.edge_address:
             ap.error("serve-hub: --edge-address (or LAB_BROKER_EDGE_ADDRESS) is required")

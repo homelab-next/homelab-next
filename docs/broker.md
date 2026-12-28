@@ -139,6 +139,18 @@ on a note there. No lane writes `decided/` or raises a recall, and the writer's 
 the broker's to set. Events count in the lane's bytes and in their writer's share, at most 200 per
 writer and record. A closing event (`close`, `released`) is never refused for a number.
 
+**Before you switch one on: who can still read the tree.** `records/` and every directory in it
+become the broker's alone (`0700`); no other user can list `inbox/` or `decided/`, the broker's
+group included. A person reads and decides through the approval relay (`records-pending`,
+`records-decide`). Anything that reads the files must run as the broker's user or be left out:
+
+* `hnx records decide` (with `--break-glass` while a broker serves the tree), `hnx registers
+  decide`, `hnx strategy decide`, `hnx strategy measure --records` and `hnx strategy rfis`;
+* the status hub's `records-lanes` source. As another user it fails `Permission denied`, or, on
+  Python 3.14 and later, reports nothing waiting;
+* the `proposal-validate` pack: the job it queues gets the note's path in the inbox, which it
+  cannot open.
+
 **Closing on a full lane.** A closing event that does not fit its writer's share or the lane counts
 in the lane's **close reserve** (`max_total_bytes` / 8), which no other write's room comes from. It
 carries at most 500 bytes of text (`lane-quota-exceeded`). Once the reserve is used up a close is
@@ -1698,6 +1710,8 @@ hnx-broker-relay`), the hub's public name, approver and groups (`--hub-host`, `-
 `--approver-group`, `--viewer-group`), the bus users (`--bus-admin`, `--bus-not-broker`) and the
 relay's `--events-target`, `--stream` and `--subject-prefix`; stop `hnx-broker-relay.service`
 for the run (one relay per state directory; the scenario's own `--once` passes take its place).
+The scenario needs the records lanes of the example manifest, and leaves one approved proposal in
+the tree.
 **Use scratch names on a real bus**: a stream and prefix of the run's own (granted to the bus users
 for the run only) and `--bus-not-broker-durable` a durable no real consumer uses, so the real
 bridge never inherits the run's ack floor and the standing stream holds none of its events. The
@@ -2376,14 +2390,15 @@ first run then changes no account and rewrites only the file's comment header.
 
 ## Walkthrough
 
-From a checkout, with the example manifest (`examples/broker/`: one agent profile `triage`, three
-lanes, a read-only `service.status`, an approval-gated `service.restart` and the read-only
-`dns.lookup`, `dhcp.leases` and `hypervisor.guests` stand-ins, all about a `--target`). It sets
-`dev_identity: true`, so the CLI's asserted `--as` drives it directly:
+From a checkout, with the example manifest (`examples/broker/`: one agent profile `triage`, the
+memory, findings, proposals and records lanes, a read-only `service.status`, an approval-gated
+`service.restart` and the read-only `dns.lookup`, `dhcp.leases` and `hypervisor.guests` stand-ins).
+The records lanes mean the restart names an approved note. It sets `dev_identity: true`, so the
+CLI's asserted `--as` drives it directly; start with an empty `runs/broker-demo`:
 
 ```sh
 export HNX_BROKER_MANIFEST=examples/broker/manifest.yml
-export HNX_BROKER_STATE=runs/broker-demo/state HNX_BROKER_DATA_ROOT=runs/broker-demo/data
+export HNX_BROKER_STATE=$PWD/runs/broker-demo/state HNX_BROKER_DATA_ROOT=$PWD/runs/broker-demo/data   # full paths
 hnx broker validate "$HNX_BROKER_MANIFEST"
 
 # a lane write: the agent's own memory
@@ -2396,18 +2411,25 @@ hnx broker submit memory.write --as profile:triage --params '{"name":"../../x.md
 S=$(hnx broker submit service.status --as profile:reader --target svc:queue)
 hnx broker run "$S" --as profile:reader
 
-# an approval-gated action
-P=$(hnx broker submit service.restart --as profile:triage --target svc:queue --params '{"grace_s":30}' | cut -d' ' -f1)
+# an action that changes a live system names the approved note it carries out
+hnx broker submit service.restart --as profile:triage --target svc:queue --params '{"grace_s":30}'
+                                                  # refused (record-unlinked)
+
+# so file a proposal into the records inbox, and a person approves it
+N=$(hnx broker submit proposal.file --as profile:triage --params \
+  '{"note":{"title":"Raise the queue drain timeout","risk":"low","rollback":"set it back"},"body":"Seen twice."}' | cut -d' ' -f1)
+hnx broker run "$N" --as profile:triage
+NOTE=$(ls runs/broker-demo/data/records/inbox)     # the note just filed
+hnx records decide approve "$NOTE" --root runs/broker-demo/data/records --by sso:operator-one
+
+# the approval-gated action, carrying it out
+P=$(hnx broker submit service.restart --as profile:triage --target svc:queue --params '{"grace_s":30}' \
+  --related "$NOTE" | cut -d' ' -f1)
 hnx broker run "$P" --as profile:triage          # refused (approval-required)
 hnx broker pending
 hnx broker approve "$P" --as sso:triage          # refused (approval-self-approved)
 hnx broker approve "$P" --as sso:operator-one
 HNX_BROKER_SECRET_DEMO_API_TOKEN=fake-demo-token hnx broker run "$P" --as profile:triage
-
-# a proposal into the records inbox
-N=$(hnx broker submit proposal.file --as profile:triage --params \
-  '{"note":{"title":"Raise the queue drain timeout","risk":"low","rollback":"set it back"},"body":"Seen twice."}')
-hnx broker run "$N" --as profile:triage
 
 hnx broker audit --tail 20                        # every outcome above, refusals included
 ```
@@ -2492,25 +2514,29 @@ The scenario's steps, each a line of the report (`broker_e2e.py run --json`, and
    peer's uid maps to;
 2. `memory-write`: `memory_write` lands in `<data-root>/memory/<profile>/`, mode `600`, owned by
    the broker, not the agent;
-3. `proposal-file`: `proposal_file` files `records/inbox/<date>-<agent>-<slug>-<tag>.md`, named after the
-   peer's profile;
-4. `submit`, `run-before-approval`: an approval-gated `service.restart` is pending and
-   `broker_run` is refused (`approval-required`);
-5. `unknown-caller`: `hnx broker actions` from an unmapped uid is refused before its request is
+3. `proposal-file`: `proposal_file` files `records/inbox/<date>-<agent>-<slug>-<tag>.md`; the
+   hub's user reads it back through the relay (`records-pending`: its name, type, title, text and
+   the peer's profile as requester). No step looks into the records tree, which is closed;
+4. `submit-without-record`, `agent-cannot-approve-record`, `record-approve`: the restart without
+   `related` is refused (`record-unlinked`), the agent's `records-decide` is refused
+   (`not-an-approval-relay`), and the hub's user approves the note for the approver;
+5. `submit`, `run-before-approval`: the restart naming the note is pending and `broker_run` is
+   refused (`approval-required`);
+6. `unknown-caller`: `hnx broker actions` from an unmapped uid is refused before its request is
    read;
-6. `agent-cannot-approve`: `hnx broker approve` from the agent's uid is refused
+7. `agent-cannot-approve`: `hnx broker approve` from the agent's uid is refused
    (`not-an-approval-relay`);
-7. `hub-front-door`: `/approvals` without the front-door secret is `403`;
-8. `hub-approve`: the edge (the hub's one trusted proxy) reads `/approvals?request=ID` with the
+8. `hub-front-door`: `/approvals` without the front-door secret is `403`;
+9. `hub-approve`: the edge (the hub's one trusted proxy) reads `/approvals?request=ID` with the
    front-door secret and the approver's identity and groups, takes the form's digest and CSRF
    token, and posts `decision=approve` to `/approvals/decide` with a same-origin `Origin`; `200`;
-9. `run-once`, `second-run-refused`: the agent runs it once; a second run is refused
+10. `run-once`, `second-run-refused`: the agent runs it once; a second run is refused
    (`not-pending`);
-10. `bus-relay` (with a bus: the lab, and the local test over the JetStream wire fake):
+11. `bus-relay` (with a bus: the lab, and the local test over the JetStream wire fake):
     `hnx broker relay --once` as the relay's uid (`hnx-broker-relay`) publishes the request's `decision.requested` and
     `decision.returned`, in that order, with source `svc:broker` and the event id as
     `Nats-Msg-Id`, and a second pass publishes nothing;
-11. `bus-acl` (with a bus): a client without a user is refused; the StackStorm bridge's NATS user
+12. `bus-acl` (with a bus): a client without a user is refused; the StackStorm bridge's NATS user
     (`hnx-st2-bridge`) tries to publish a forged `decision.returned` for the request with source
     `svc:broker`, `verdict: accept`, `tier_used: human` and is refused by the server (a permission
     violation), as are its `STREAM.PURGE`, a push consumer create in every form (the filtered
@@ -2521,7 +2547,7 @@ The scenario's steps, each a line of the report (`broker_e2e.py run --json`, and
     `CONSUMER.DELETE.<stream>.<durable>`, `STREAM.PURGE.<stream>` and two stream subjects, leave
     the stream, its flags, its last sequence and the durable as they were (on a wire that can set
     a reply subject, nats-py's; `run --bus-api-prefix` names the client accounts' import prefix);
-12. `audit`: the relay's `hnx broker audit` holds a record of every step, each with the peer's
+13. `audit`: the relay's `hnx broker audit` holds a record of every step, each with the peer's
     `via: uid:<n>` (agent, unmapped uid and relay).
 
 ## Embedding
