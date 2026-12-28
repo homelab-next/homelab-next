@@ -1,0 +1,242 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/agent/run_report_outcome/1.0",
+  "x-draft": "ADR-0068 step 4: no controller sends or reads it yet; frozen once one does",
+  "title": "run_report_outcome",
+  "description": "What became of a run's report (ADR-0068 decision 8): states, classes, names and numbers, never a word of the report.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "run_id",
+    "finished_at",
+    "state"
+  ],
+  "properties": {
+    "run_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "finished_at": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$"
+    },
+    "trace_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "pack_id": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "state": {
+      "enum": [
+        "applied",
+        "none",
+        "refused",
+        "not-applied"
+      ]
+    },
+    "class": {
+      "enum": [
+        "expect-rev",
+        "per-key",
+        "retire-cap",
+        "record-cap",
+        "byte-cap",
+        "deny",
+        "source",
+        "label",
+        "schema",
+        "budget",
+        "pending-full",
+        "ambiguous",
+        "unreadable",
+        "secret",
+        "profile",
+        "mismatch",
+        "duplicate",
+        "run-state",
+        "no-pack"
+      ]
+    },
+    "updates": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "unsourced": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "const": "applied"
+          }
+        },
+        "required": [
+          "state"
+        ]
+      },
+      "then": {
+        "not": {
+          "required": [
+            "class"
+          ]
+        },
+        "required": [
+          "pack_id",
+          "trace_id",
+          "updates",
+          "unsourced"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "const": "none"
+          }
+        },
+        "required": [
+          "state"
+        ]
+      },
+      "then": {
+        "allOf": [
+          {
+            "not": {
+              "required": [
+                "class"
+              ]
+            }
+          },
+          {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "updates"
+                  ]
+                },
+                {
+                  "required": [
+                    "unsourced"
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "const": "refused"
+          }
+        },
+        "required": [
+          "state"
+        ]
+      },
+      "then": {
+        "allOf": [
+          {
+            "required": [
+              "class"
+            ],
+            "properties": {
+              "class": {
+                "enum": [
+                  "expect-rev",
+                  "per-key",
+                  "retire-cap",
+                  "record-cap",
+                  "byte-cap",
+                  "deny",
+                  "source",
+                  "label",
+                  "schema",
+                  "budget",
+                  "pending-full",
+                  "ambiguous",
+                  "unreadable",
+                  "secret",
+                  "profile",
+                  "mismatch",
+                  "duplicate"
+                ]
+              }
+            }
+          },
+          {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "updates"
+                  ]
+                },
+                {
+                  "required": [
+                    "unsourced"
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "const": "not-applied"
+          }
+        },
+        "required": [
+          "state"
+        ]
+      },
+      "then": {
+        "allOf": [
+          {
+            "required": [
+              "class"
+            ],
+            "properties": {
+              "class": {
+                "enum": [
+                  "run-state",
+                  "no-pack"
+                ]
+              }
+            }
+          },
+          {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "updates"
+                  ]
+                },
+                {
+                  "required": [
+                    "unsourced"
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

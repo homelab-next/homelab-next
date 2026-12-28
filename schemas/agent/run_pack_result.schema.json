@@ -114,6 +114,7 @@
               "own-pass",
               "report-mismatch",
               "session-not-bound",
+              "no-outcome",
               "denied",
               "over-ceiling",
               "too-many-sources"

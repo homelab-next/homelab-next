@@ -1,6 +1,6 @@
 ---
 summary: Agent profiles under a policy ceiling, schemas, context packs, session access, keyring, memory, broker contracts and the tool-result envelope.
-summary_of: outline:sha256:f5e0bd8a0e4c48da
+summary_of: outline:sha256:fd7dad21ebc75c28
 ---
 # Agent profiles, context packs and the broker contracts
 
@@ -508,6 +508,56 @@ and a stamp that does not fit. A new call for a run first removes its old
 `result.json`; a second call for the same run at the same time fails at once. The deny file must be one the caller cannot write
 (see "Agent memory"), so run the command as the user that reads memory, not as the one who owns
 the deny file. The records hold `red` text: keep them on the host.
+
+## The report of a run
+
+[ADR-0068](adr/README.md) step 4. When a run has ended, its report is checked and applied against
+the pack stored for it:
+
+```sh
+hnx agent run report RUN_ID --request report-request.json --answer answer [--report-file report.json] \
+    --profile COMPILED.json ... --policy P --lock L --state memory.json --deny memory-deny.json \
+    --index-dir DIR --records RUNS [--keep-days 30]
+```
+
+The request (`run_report_request`) says the run's final state and finish time and, for a run that
+had a pack, the job row's `pack_id` and `prompt_sha256`. Only a `done` run writes memory. The
+report is `--report-file` when that file is there; otherwise the answer's one block between
+`<<<report MARK>>>` and `<<<end report MARK>>>`, with the mark of that run's pack. It holds one
+JSON object of at most 256 KiB. `pack_id`, `profile` and the empty lists are added when absent;
+nothing else is repaired. The stored pack must have the request's digests and run id, and the
+profile must still verify with the digest the pack names. Then the store's own checks run, and it
+refuses a second batch from one run's pack (`duplicate`). A call that finds the store's record of
+an applied batch answers `applied`, even when the profile was recompiled since, and writes the
+missing `report.json` when the report handed in is the one applied. A report with a number that is
+not finite or a key twice is `unreadable`; a gone or changed `pack.json` is `mismatch`.
+
+`outcome.json` (`run_report_outcome`) is written once: `applied`, `none`, `refused` with a class,
+or `not-applied` (`run-state`, `no-pack`), with counts only; `report.json` is stored for an applied
+report alone. Memory is written first and the outcome last, so a call that was killed can be made
+again. Exit 0: the run has an outcome. Exit 2: not a request. Exit 1: nothing was decided (a named
+input missing, a deny file or lock that could not be had, a clock behind the log); call again.
+
+Run folders whose newest file is older than `--keep-days` (30) are removed, oldest first, at
+most 20 a call, whatever their state: no record is kept longer. `run pack` and `run report` do it
+after their own work, and it has a command of its own, to be started daily:
+
+```sh
+hnx agent run retire --records RUNS [--keep-days 30]
+```
+
+It prints how many it removed, how many of them had no outcome and how many are left over. A folder
+that cannot be removed is named, does not count towards the 20 and is tried again (`retire` then
+exits 1). Age is read from the clock, so a clock that jumps forward can remove a running run's
+folder.
+
+`hnx agent memory purge ... --records RUNS` also removes the owner's run folders that hold the value
+or show one of its revisions. It exits 3 when there are folders it could not look into, and names
+each by full path. **They may hold the withdrawn value: remove them by hand.** A second purge does
+not find it there, even after their permissions are repaired. `hnx agent memory consolidate
+--dry-run` waits at a finished run without an outcome for at most one hour, then counts it
+(`no-outcome`). Starting the calls a stopped controller missed (`--pending`) needs the job rows:
+that is the controller's part, not built yet.
 
 ## Linked knowledge: `include:` rules
 
@@ -1268,11 +1318,13 @@ records dropped, the memory entries shown. It writes no data and calls no model.
 - The runs are the finished job rows of the agent key that is the profile's name, after the cursor,
   oldest first, at most `max_runs` of them. A run left out does not count; it is passed over for
   good once a later run's report applies.
-- A run without its pack, report or records that ended less than 24 hours ago is waited for, and
-  every run after it with it (`waiting_for` in the counts).
-- A run needs `RUNS/<run_id>/pack.json` and `report.json`, the pack assembled for this profile and
-  the report naming its hash. Nothing delivers a real run's pack and report yet, so a dry run in a
-  live site leaves out every run (`no-pack`) and says so on stderr.
+- A run without its pack or records that ended less than 24 hours ago is waited for, and every run
+  after it with it (`waiting_for` in the counts). A run with a pack and no `outcome.json` yet is
+  waited for the same way, for one hour (`no-outcome`). With an outcome and no `report.json` it is
+  left out at once (`no-report`): no report will come.
+- A run needs `RUNS/<run_id>/pack.json`, `outcome.json` and `report.json`, the pack assembled for
+  this profile and the report naming its hash. No controller writes them for a real run yet, so a
+  dry run in a live site leaves out every run (`no-pack`) and says so on stderr.
 - Its activity records are read only from a session whose first stored record came from
   `spool:SPOOL`; a record from another source is dropped and counted. The `approval` payload is
   never read into the pack, nor is a record older than the store keeps.

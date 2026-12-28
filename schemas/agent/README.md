@@ -10,6 +10,8 @@ Contracts for the agent layer (library: `homelabnext.agent`, guide: `docs/agent.
 | `report_result` | what an agent hands back: `pack_id`, cites, unknowns, memory updates; `output` (1.1: the structured result an actor may act on); a memory update's `sources` and the `verify` op (1.2, ADR-0037 decisions 7 and 15); the consolidation fields of a memory update (1.3, ADR-0050) |
 | `run_pack_request` | a draft: what `hnx agent run pack` is asked for, one dispatch of one run (ADR-0068) |
 | `run_pack_result` | a draft: a run record's `result.json`, a stored pack's digests and grants or the class of why there is none (ADR-0068) |
+| `run_report_request` | a draft: what `hnx agent run report` is told of a finished run (ADR-0068) |
+| `run_report_outcome` | a draft: a run record's `outcome.json`, what became of its report, names and numbers only (ADR-0068) |
 | `ledger_value` | a draft: one value of the coordinator's fleet ledger (ADR-0035), an open item, a closed one, an exception line or a rollup of counts; closed objects with no free text |
 | `handoff` | a reader -> actor handoff: the reader, the actor, the schema the reader's `output` must satisfy, and the broker actions the actor may take with params bound to constrained output fields (G-04) |
 | `golden_task` | the `homelabnext.golden` suite file format (the loader and this schema reject the same negatives); 1.1 adds the tool-using suites of the Code Mode golden harness: `modes`, `grant`, `max_turns`, a task's `fixtures`, `inject` and `checks` (`docs/codemode.md`, CM-6); 1.2 adds decision suites for a decision role: `kind: decision`, a task's `question` (the noul question about its `prompt`) and the `probability` scorer (a `min`/`max` band) |

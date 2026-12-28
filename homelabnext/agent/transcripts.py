@@ -61,6 +61,7 @@ REASONS = (
     "no-session",
     "session-shared",
     "no-pack",
+    "no-outcome",
     "no-report",
     "other-profile",
     "own-pass",
@@ -71,9 +72,11 @@ REASONS = (
     "too-many-sources",
 )
 #: the reasons that may pass: the run's files or records have not arrived
-UNREADY = ("no-pack", "no-report", "session-not-bound")
+UNREADY = ("no-pack", "no-outcome", "session-not-bound")
 #: how long a run is waited for, and every run after it with it
 READY_WAIT = timedelta(hours=24)
+#: the same for a run whose report has no outcome yet (ADR-0068 decision 9, ``report_wait``)
+REPORT_WAIT = timedelta(hours=1)
 _STAMP_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
 _RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 _STAMP = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)")
@@ -256,12 +259,15 @@ def read_runs(
     the others in ``dropped``.  ``since`` is the retention cutoff (epoch seconds): no record past
     it is read, whether or not the store has purged it.  The read ends at a run waited for
     (``dropped.waiting``)."""
-    young = (now - READY_WAIT).astimezone(UTC).strftime(_STAMP_FORMAT)
+    young, unreported = (
+        (now - wait).astimezone(UTC).strftime(_STAMP_FORMAT) for wait in (READY_WAIT, REPORT_WAIT)
+    )
     try:
         with transaction(activity, query_only=True) as con:
             for run in runs:
                 got = _one(run, owner, runs_dir, con, via, since, ceiling, deny, dropped)
-                if got in UNREADY and run.finished_at > young:
+                since_when = unreported if got == "no-outcome" else young
+                if got in UNREADY and run.finished_at > since_when:
                     dropped.waiting = got
                     return
                 if isinstance(got, str):
@@ -292,6 +298,8 @@ def _one(
     pack = _document(runs_dir, run.run_id, "pack")
     if pack is None:
         return "no-pack"
+    if _document(runs_dir, run.run_id, "outcome") is None:  # its report may still be applied
+        return "no-outcome"
     report = _document(runs_dir, run.run_id, "report")
     if report is None:
         return "no-report"

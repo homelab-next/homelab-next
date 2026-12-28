@@ -34,7 +34,9 @@ Every ``--apply`` (``retract``, ``review``, ``lift``, ``purge``, ``restamp``) ne
 ``--index-dir DIR`` (the memory index files to bring up to date) or ``--no-index``.
 ``purge OWNER TARGET --reason R [--apply]``      blank a value: TARGET is a ``sha256:`` value
                                                 digest (OWNER ``*`` for every owner holding it) or
-                                                ``<scope>/<key>@<rev>``.
+                                                ``<scope>/<key>@<rev>``.  With ``--records DIR``
+                                                (the run records, ADR-0068) the owner's run
+                                                folders that hold it are removed too.
 ``restamp OWNER --reason R [--apply --expect-now T]``
                                                 re-stamp records stamped in the future (the dry
                                                 run lists from -> to); ``--expect-now`` is the
@@ -48,7 +50,9 @@ no link and be owned only by root or that owner, and a corrupt state file is ref
 quarantined by an operator run); the deny file must be owned by root or the operator, writable by
 no one else.  Run as root, every state-file operation runs as the state file's owner.  Output is JSON on stdout.  Exit codes: 0 done (or a dry run),
 1 refused (who ran it, the operators file's ownership or content, a stale ``--confirm``, a bad
-argument), 2 a usage error or a file that cannot be read.
+argument), 2 a usage error or a file that cannot be read, 3 a ``purge --records`` that could not
+look into some run folders: they may hold the value, are named by full path on stderr and in
+``not_looked_into``, and are to be removed by hand (a second purge does not find them).
 """
 
 from __future__ import annotations
@@ -128,6 +132,7 @@ def _parser() -> argparse.ArgumentParser:
     pg = sub.add_parser("purge", help="blank a value in every record that holds it")
     pg.add_argument("owner", help="a profile id, or * (with a value digest) for every owner")
     pg.add_argument("target", help="sha256:<value digest> or <scope>/<key>@<rev>")
+    pg.add_argument("--records", help="the run records directory: its folders holding the value go")
     rs = sub.add_parser("restamp", help="re-stamp records stamped in the future")
     rs.add_argument("owner")
     rs.add_argument("--expect-now", help="the UTC time you believe it is (needed with --apply)")
@@ -278,7 +283,16 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
     if args.cmd == "lift":
         return admin.lift(args.source, args.reason, by=by, dry_run=not args.apply)
     if args.cmd == "purge":
-        return admin.purge(args.owner, args.target, args.reason, by=by, dry_run=not args.apply)
+        if args.records is not None and not os.path.isdir(args.records):
+            raise MemoryAdminError(f"--records {args.records} is not a directory")
+        return admin.purge(
+            args.owner,
+            args.target,
+            args.reason,
+            by=by,
+            dry_run=not args.apply,
+            records=args.records,
+        )
     return admin.restamp(
         args.owner,
         args.reason,
@@ -299,4 +313,14 @@ def main(argv: list[str]) -> int:
         print(f"hnx agent memory {args.cmd}: refused: {exc}", file=sys.stderr)
         return 1
     sys.stdout.write(json.dumps(out, indent=2, sort_keys=True) + "\n")
+    unread = out.get("not_looked_into")
+    if unread:
+        print(
+            f"hnx agent memory {args.cmd}: could not look into {len(unread)} folders. They may "
+            "hold the withdrawn value: remove them by hand. A second purge does not find them:",
+            *unread,
+            sep="\n",
+            file=sys.stderr,
+        )
+        return 3
     return 0

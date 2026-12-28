@@ -522,6 +522,8 @@ change until its ADR is accepted):
 | `agent/report_result` | 1.3 | `schemas/agent/report_result.schema.json` | stable |
 | `agent/run_pack_request` | 1.0 | `schemas/agent/run_pack_request.schema.json` | draft |
 | `agent/run_pack_result` | 1.0 | `schemas/agent/run_pack_result.schema.json` | draft |
+| `agent/run_report_outcome` | 1.0 | `schemas/agent/run_report_outcome.schema.json` | draft |
+| `agent/run_report_request` | 1.0 | `schemas/agent/run_report_request.schema.json` | draft |
 | `agent/task_eval` | 1.0 | `schemas/agent/task_eval.schema.json` | draft |
 | `broker/approval` | 1.1 | `schemas/broker/approval.schema.json` | stable |
 | `broker/audit` | 1.10 | `schemas/broker/audit.schema.json` | stable |

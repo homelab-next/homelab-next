@@ -51,6 +51,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import os
 import re
 import secrets
 from collections.abc import Callable, Iterable, Mapping
@@ -58,6 +59,7 @@ from datetime import datetime
 from typing import Any
 
 from homelabnext import tlp
+from homelabnext.agent import run_records
 from homelabnext.agent.deny import (
     MEM_REF,
     Mark,
@@ -722,11 +724,24 @@ class MemoryAdmin:
 
     # ------------------------------------------------------------ purge
     def purge(
-        self, owner: str, target: str, reason: str, *, by: Any, dry_run: bool = False
+        self,
+        owner: str,
+        target: str,
+        reason: str,
+        *,
+        by: Any,
+        dry_run: bool = False,
+        records: str | None = None,
     ) -> dict[str, Any]:
         """Purge a value from ``owner``'s memory (``"*"`` with a digest: every owner holding it).
         ``target`` is a ``value_digest`` or ``<scope>/<key>@<rev>``.  Returns ``{purged: [{owner,
-        scope, key, revs, retired, digest?}], dry_run}`` (``digest`` only in a dry run)."""
+        scope, key, revs, retired, digest?}], dry_run}`` (``digest`` only in a dry run).
+
+        With ``records`` (the run records directory, ADR-0068) the owner's run folders whose pack
+        or report holds the value are removed too, before the memory change is stored, so that a
+        rerun still finds them; the result then names them in ``run_folders``, and in
+        ``not_looked_into`` the full paths of those it could not read: they may still hold the
+        value, and a second purge, which no longer knows it, does not find it there."""
         who = require_operator(by)
         reason = _reason(reason)
         rev_target = _REV_TARGET.fullmatch(target) if isinstance(target, str) else None
@@ -743,14 +758,27 @@ class MemoryAdmin:
             owners = [owner]
         token = _PURGED + secrets.token_hex(16)  # one token per purged value, never its digest
         done: list[dict[str, Any]] = []
+        folders: list[str] = []
+        unread: set[str] = set()
         try:
             for o in owners:
 
                 def fn(raw: Any, deny: Any, o: str = o) -> Stored:
                     now = stamp(self._now())
                     stored = stored_of(raw, now)
-                    hits = _purge(stored, target, rev_target, now, reason, who, o, dry_run, token)
+                    values: set[str] = set()
+                    hits = _purge(
+                        stored, target, rev_target, now, reason, who, o, dry_run, token, values
+                    )
                     done.extend({"owner": o, **h} for h in hits)
+                    if records is not None:  # hits or none: what cannot be read is named
+                        digest = None if rev_target else target
+                        shown = [(h["scope"], h["key"], rev) for h in hits for rev in h["revs"]]
+                        held, not_read = run_records.holding(records, o, values, digest, shown)
+                        if not dry_run:
+                            run_records.remove(records, held)
+                        folders.extend(held)
+                        unread.update(not_read)
                     if dry_run or not hits:
                         raise _NoChange
                     return stored
@@ -760,7 +788,12 @@ class MemoryAdmin:
         finally:  # every target, hit or not: an owner may be purged when a later one fails
             if not dry_run:
                 self._reindex(owners)
-        return {"purged": done, "dry_run": dry_run}
+        out: dict[str, Any] = {"purged": done, "dry_run": dry_run}
+        if records is not None:
+            out["run_folders"] = sorted(folders)
+            folder = os.path.abspath(records)
+            out["not_looked_into"] = sorted(os.path.join(folder, n) for n in unread)
+        return out
 
     # ------------------------------------------------------------ restamp
     def restamp(
@@ -866,8 +899,10 @@ def _purge(
     owner: str,
     dry_run: bool,
     token: str,
+    values: set[str],
 ) -> list[dict[str, Any]]:
-    """Purge ``target`` from ``stored`` in place (see :meth:`MemoryAdmin.purge`)."""
+    """Purge ``target`` from ``stored`` in place (see :meth:`MemoryAdmin.purge`), adding the
+    values it blanks to ``values``."""
 
     def matches(r: Mapping[str, Any], digest: str | None) -> bool:
         return bool(digest) and (
@@ -889,6 +924,8 @@ def _purge(
                 == digest and "value" in r["suggestion"]]  # fmt: skip
     if not match and not proposed:
         return []
+    values.update(r["value"] for r in match if isinstance(r.get("value"), str))
+    values.update(r["suggestion"]["value"] for r in proposed)
     keys = sorted({(r["scope"], r["key"]) for r in [*match, *proposed]})
     hits = []
     for scope, key in keys:

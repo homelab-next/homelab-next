@@ -24,6 +24,8 @@ SCHEMAS = [
 DRAFTS = {
     "agent/run_pack_request.schema.json",  # ADR-0068 step 2: no controller sends it yet
     "agent/run_pack_result.schema.json",  # ADR-0068 step 2: no controller reads it yet
+    "agent/run_report_outcome.schema.json",  # ADR-0068 step 4: no controller reads it yet
+    "agent/run_report_request.schema.json",  # ADR-0068 step 4: no controller sends it yet
     "events/agent.memory.consolidated.schema.json",  # ADR-0050: emitted from step 7
     "agent/task_eval.schema.json",  # ADR-0047 step 10: draft until the runner mode has used it
     "events/agent.handoff.requested.schema.json",  # the agent event triggers design: no producer ships yet

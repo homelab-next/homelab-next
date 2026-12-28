@@ -45,7 +45,7 @@ from homelabnext.state import StateCorruptError, StateLockBusy, atomic_write_tex
 from homelabnext.state.store import directory_lock
 
 from . import consolidation as cons
-from . import memory_index
+from . import memory_index, run_records
 from .access import start_session
 from .compiler import VerifiedProfile, verified_profile
 from .consolidate import _activity, build_pass, check_ttl
@@ -76,7 +76,9 @@ DIR_MODE, FILE_MODE = 0o750, 0o640
 PACK, PROMPT, RESULT = "pack.json", "prompt", "result.json"
 _RUN_ID = re.compile(r"[0-9a-f]{32}")
 #: what a killed write of one of a run's own files leaves (``atomic_write_text``'s names)
-_LEFTOVER = re.compile(r"\.(pack\.json|prompt|result\.json|report\.json)\.[0-9]+\.[0-9a-f]{8}\.tmp")
+_LEFTOVER = re.compile(
+    r"\.(pack\.json|prompt|result\.json|report\.json|outcome\.json)\.[0-9]+\.[0-9a-f]{8}\.tmp"
+)
 #: what a terminal must not be sent raw
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
@@ -405,9 +407,9 @@ def _read(path: str | Path, bound: int, dir_fd: int | None = None) -> bytes:
     """A plain file of at most ``bound`` bytes, no link followed at its name."""
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
     with os.fdopen(fd, "rb") as fh:
-        st = os.fstat(fh.fileno())
-        data = fh.read(bound + 1)
-    if not stat.S_ISREG(st.st_mode) or len(data) > bound:
+        # a pipe is not read at all
+        data = fh.read(bound + 1) if stat.S_ISREG(os.fstat(fh.fileno()).st_mode) else None
+    if data is None or len(data) > bound:
         raise AgentError(f"{path} is not a plain file of at most {bound} bytes")
     return data
 
@@ -450,11 +452,19 @@ def _parser() -> argparse.ArgumentParser:
         ("--records", "the run records directory"),
     ):
         p.add_argument(name, required=True, help=what)
+    p.add_argument(
+        "--keep-days",
+        type=run_records.keep_days,
+        default=run_records.KEEP_DAYS,
+        help="retention of run folders",
+    )
     p.add_argument("--runs-on", help="registry host the agent runs on")
     p.add_argument("--broker", help="broker manifest, to list the profile's broker actions")
     p.add_argument("--jobs", help="memory pass: the controller's job database")
     p.add_argument("--agents", help="memory pass: the agents config that names the activity store")
     p.add_argument("--spool", help="memory pass: the profile's own run spool directory")
+    sub.add_parser("report", help="check a finished run's report and apply it")
+    sub.add_parser("retire", help="remove run folders past retention")
     s = sub.add_parser("show", help="read a stored run back and check it")
     s.add_argument("run_id")
     s.add_argument("--records", required=True, help="the run records directory")
@@ -479,7 +489,13 @@ def _show(args: argparse.Namespace) -> int:
     return 3 if failed else 0
 
 
-def main(argv: list[str]) -> int:
+def main(argv: list[str], *, now: Callable[[], datetime] = _now) -> int:
+    if argv[:1] == ["retire"]:
+        return run_records.main(argv[1:])
+    if argv[:1] == ["report"]:
+        from .run_report import main as report
+
+        return report(argv[1:])
     args = _parser().parse_args(argv)
     try:
         if args.cmd == "show":
@@ -526,6 +542,7 @@ def main(argv: list[str]) -> int:
         print(f"hnx agent run {args.cmd}: {exc}", file=sys.stderr)
         return 1
     print(json.dumps(result, indent=2, sort_keys=True))
+    run_records.retire_and_say("hnx agent run pack", args.records, args.keep_days, now())
     if why is None:
         return 0
     print(f"hnx agent run pack: {result['failure']}: {why}", file=sys.stderr)

@@ -312,6 +312,11 @@ QUEUE_TITLE, QUEUE_CLEARED = AGENT_MEMORY_REVIEW_QUEUE_FULL
 #: the prefix of an exposure that holds what a cited transcript's run rendered (ADR-0050
 #: decision 3), beside the pack exposures keyed by pack id
 TRANSCRIPT_PREFIX = "transcript:"
+#: the exposure key of a run's pack whose checked batch was applied (ADR-0068 decision 8); it is
+#: kept beside the exposures, so a reader that does not know it only drops it
+RUN_PREFIX = "run:"
+#: how many of them an owner keeps: the newest.  A run's report is handed in once, soon after it
+APPLIED_RUNS = 4096
 #: how far behind its log's latest record the clock may be: within it the batch is stamped at
 #: the log's time; beyond it the batch is refused and the operator paged
 CLOCK_SKEW = timedelta(minutes=5)
@@ -816,6 +821,18 @@ def _as_owner(path: Path, expect: tuple[int, int] | None = None) -> Iterator[Non
     finally:
         for step in reversed(undo):  # euid first (back to root), then gid, then groups
             step()
+
+
+def batch_digest(updates: Any, completed: bool) -> str:
+    """What the record of an applied run (:data:`RUN_PREFIX`) holds of its batch."""
+    return digest_of({"updates": list(updates), "completed": completed})
+
+
+def applied_run(backend: MemoryBackend, owner: str, pack_id: str) -> Mapping[str, Any] | None:
+    """The record of the batch applied from the run's pack ``pack_id``, or None."""
+    stored = backend.load(owner)
+    held = stored.get("exposure") if isinstance(stored, Mapping) else None
+    return held.get(RUN_PREFIX + pack_id) if isinstance(held, Mapping) else None
 
 
 class FileBackend:
@@ -2087,7 +2104,7 @@ def _settle(
             refolded[k] = _step(refolded[k], r)
     for (scope, key), entry in refolded.items():
         entries[scope][key] = entry  # type: ignore[assignment]
-    exposure = {p: e for p, e in exposure.items() if p in pointed}
+    exposure = {p: e for p, e in exposure.items() if p in pointed or p.startswith(RUN_PREFIX)}
     over = {
         s: (counts[s], record_cap(profile, s))
         for s in sorted(hot_scopes)
@@ -2105,7 +2122,8 @@ def _settle(
     # exposures are charged once per owner; only a batch that adds one can cross the budget, so
     # an owner at it keeps writing from packs it already holds and is refused (and paged) for any
     # new one: the self-lockout is intended, and ends when the operator raises the budget
-    if new_exposure and sum(_size(e) for e in exposure.values()) > exposure_budget(profile):
+    charged = (e for p, e in exposure.items() if not p.startswith(RUN_PREFIX))
+    if new_exposure and sum(_size(e) for e in charged) > exposure_budget(profile):
         raise MemoryLimitError(
             profile["id"], {"*": (None, exposure_budget(profile))}, (), unit="exposure"
         )
@@ -2789,6 +2807,11 @@ class MemoryStore:
             self._reindex(profile)
             return {"revs": {}, "unsourced": [], "withheld": 0, "dropped": []}
         result: dict[str, Any] = {}
+        # a pack that records its run (ADR-0068) gives one checked batch and no second one
+        once = None
+        if check.checked and isinstance((pack or {}).get("run"), Mapping):
+            once = RUN_PREFIX + str(check.pack_id)
+            batch = batch_digest(updates, completed)
 
         def fn(raw: Any, deny: Deny) -> Stored:
             now = _stamp(self._now())  # read under the backend's lock, inside the transaction
@@ -2798,7 +2821,22 @@ class MemoryStore:
             # the deny state is read under the same lock: a retraction that landed after the
             # report was validated still refuses it (ADR-0037 decision 14)
             denies = deny_set(deny.get("log") or (), deny.get("reach") or ())
-            return _apply(stored, updates, check, now, profile, result, denies, self._verifier)
+            if once and once in stored["exposure"]:
+                raise MemoryUpdateError(
+                    ["a batch from this run's pack was already applied; nothing was applied"],
+                    "duplicate",
+                )
+            new = _apply(stored, updates, check, now, profile, result, denies, self._verifier)
+            if once:
+                bare = sum(1 for u in updates if not u.get("sources"))
+                new["exposure"][once] = {"batch": batch, "at": now, "updates": len(updates),
+                                         "unsourced": bare}  # fmt: skip
+                runs = sorted(
+                    (e["at"], k) for k, e in new["exposure"].items() if k.startswith(RUN_PREFIX)
+                )
+                for _, key in runs[:-APPLIED_RUNS]:
+                    del new["exposure"][key]
+            return new
 
         unsafe = getattr(self._backend, "deny_problem", None)
         problem = unsafe() if callable(unsafe) else None
@@ -3006,10 +3044,18 @@ class MemoryStore:
                  "its hash as pack_hash=; nothing was applied"]
             )  # fmt: skip
         problems = schema_error_shapes("agent", "report_result", report)
-        if not problems:
-            problems = validate_report(report, pack, pack_hash, manifest)
         if problems:
             raise MemoryUpdateError(problems)
+        problems = validate_report(report, pack, pack_hash, manifest)
+        if problems:
+            updates = report["memory_updates"]
+            kind = "schema"  # a report of no run's pack keeps the one class
+            if isinstance(pack.get("run"), Mapping):
+                if per_key_problems(updates):
+                    kind = "per-key"
+                elif source_problems(updates, pack):
+                    kind = "source"
+            raise MemoryUpdateError(problems, kind)
         if report["profile"] != owner:
             raise MemoryAccessError(
                 f"report belongs to {report['profile']}, not {owner}; a report may only update "
