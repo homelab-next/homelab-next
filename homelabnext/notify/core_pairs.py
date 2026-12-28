@@ -36,6 +36,10 @@ AGENT_PACK_QUARANTINED = (
     "Agent packs render every required section",
 )
 BROKER_APPROVAL = ("Broker approval needed", "Broker approval settled")
+BROKER_FINDING = (
+    "Broker: an agent escalates a finding",
+    "Broker: the escalated finding is dealt with",
+)
 BROKER_LANE_QUOTA = ("Broker lane quota reached", "Broker lane quota cleared")
 BROKER_RISK_NOTICE = ("Broker ran a notify-risk action", "Broker risk notice cleared")
 HONEYTOKEN_MOVED = ("Honeytoken moved", "Honeytoken retired")
@@ -59,6 +63,7 @@ CORE_PAIRS = MappingProxyType(
             AGENT_UNMEASURED,
             AGENT_VERDICT_PAGE,
             BROKER_APPROVAL,
+            BROKER_FINDING,
             BROKER_LANE_QUOTA,
             BROKER_RISK_NOTICE,
             HONEYTOKEN_MOVED,
@@ -82,6 +87,7 @@ __all__ = [
     "AGENT_UNMEASURED",
     "AGENT_VERDICT_PAGE",
     "BROKER_APPROVAL",
+    "BROKER_FINDING",
     "BROKER_LANE_QUOTA",
     "BROKER_RISK_NOTICE",
     "CORE_PAIRS",

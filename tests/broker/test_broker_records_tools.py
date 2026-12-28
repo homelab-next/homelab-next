@@ -145,26 +145,26 @@ def test_the_examples_and_what_validate_refuses(tmp_path):
 
 def test_a_note_above_the_ceiling_is_its_label_only(tmp_path):
     svc = service(tmp_path)
-    secret = filed(svc, "finding.file", finding("Quartz coverage gap", tlp="red"))
-    open_ = filed(svc, "finding.file", finding("Open gap", tlp="green", related=[secret]))
+    unseen = filed(svc, "finding.file", finding("Quartz coverage gap", tlp="red"))
+    open_ = filed(svc, "finding.file", finding("Open gap", tlp="green", related=[unseen]))
     held = filed(
         svc,
         "hold.place",
-        {"type": "hold", "title": "Wait on quartz", "target": secret, "reason": "r", "tlp": "red"},
+        {"type": "hold", "title": "Wait on quartz", "target": unseen, "reason": "r", "tlp": "red"},
     )
     listed = svc.call(SCRIBE, "records.list", {"directory": "findings"})
     assert listed["above_ceiling"] == 1
     assert [r["name"] for r in listed["records"]] == [open_]
     assert "quartz" not in str(listed).lower()
-    assert svc.call(SCRIBE, "records.read", {"name": secret}) == {
-        "name": secret,
+    assert svc.call(SCRIBE, "records.read", {"name": unseen}) == {
+        "name": unseen,
         "tlp": "red",
         "hidden": True,
     }
     seen = svc.call(SCRIBE, "records.read", {"name": open_})
     assert seen["frontmatter"]["related"] == ["(not shown to you)"]
     assert "quartz" not in str(seen).lower()
-    mine = svc.call(TRIAGE, "records.read", {"name": secret})
+    mine = svc.call(TRIAGE, "records.read", {"name": unseen})
     assert mine["held_by"] == [held] or held in mine["held_by"][0]
 
 
@@ -437,9 +437,9 @@ def test_a_state_filter_does_not_tell_the_state_of_a_hidden_record(tmp_path):
 
 def test_an_event_and_free_text_do_not_name_a_hidden_record(tmp_path):
     svc = service(tmp_path)
-    secret = filed(svc, "finding.file", finding("Quartz gap", tlp="red"))
-    task = filed(svc, "task.file", TASK, body=f"See {secret}.")
-    svc.call(TRIAGE, "task.update", {"record": task, "event": "update", "note": f"was {secret}"})
+    unseen = filed(svc, "finding.file", finding("Quartz gap", tlp="red"))
+    task = filed(svc, "task.file", TASK, body=f"See {unseen}.")
+    svc.call(TRIAGE, "task.update", {"record": task, "event": "update", "note": f"was {unseen}"})
     seen = svc.call(SCRIBE, "records.read", {"name": task})
     assert "quartz" not in str(seen).lower(), seen
     assert seen["events"][0]["note"] == "was (not shown to you)"

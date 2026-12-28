@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from homelabnext import tlp
+from homelabnext.notify.core_pairs import BROKER_FINDING
 from homelabnext.state import StateError, StateStore
 
 from . import lanes as _lanes
@@ -36,8 +37,7 @@ from .runs import _RUN
 
 __all__ = ["FINDING_CLEARED", "FINDING_TITLE", "RECALL_STATUS_DOC"]
 
-FINDING_TITLE = "Broker: an agent escalates a finding"
-FINDING_CLEARED = "Broker: the escalated finding is dealt with"
+FINDING_TITLE, FINDING_CLEARED = BROKER_FINDING
 #: the part of an addressed caller that the recall writes none for
 NO_PART = "no part is written for this caller"
 #: what a handler document would say of ``recall.status``

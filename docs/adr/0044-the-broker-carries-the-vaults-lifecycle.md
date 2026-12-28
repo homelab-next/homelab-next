@@ -590,7 +590,7 @@ Where the build differs from the decisions:
 - The MCP tools and the Code Mode stubs take `related` only where an action needs a record.
 - The records tools are registered only where the manifest has a records lane. The three reads
   are actions with a new handler, `builtin/records`, and a grant of one declares `tlp_ceiling`
-  (manifest 1.14): the broker had no ceiling for an agent. A note above it gives its label only.
+  (manifest 1.15): the broker had no ceiling for an agent. A note above it gives its label only.
 - `task.update`, `task.close`, `hold.release` and `deconfliction.close` are manifest actions of
   their own over the lanes that `task.file`, `hold.place` and `deconfliction.register` write.
 - Each action over a records lane writes only its own part (`RECORDS_WRITES`).

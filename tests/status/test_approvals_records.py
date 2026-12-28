@@ -4,6 +4,7 @@ real broker service behind the relay's own requests, through the hub's one POST.
 
 from __future__ import annotations
 
+import contextlib
 import html.parser
 import json
 import os
@@ -28,8 +29,8 @@ from test_approvals import (
 )
 from test_approvals_inplace import _jsdom_dir
 
-from homelabnext.broker.client import BrokerClient, _raise
-from homelabnext.broker.server import PeerMap, handle_request
+from conformance.protocols.broker import BrokerError
+from homelabnext.broker.client import BrokerClient
 from homelabnext.status import hud_words as W
 from homelabnext.status.app import AppSite
 from homelabnext.status.approvals import ApprovalsSite
@@ -44,7 +45,7 @@ from tests.broker.test_broker_preconditions import (
     submit,
     tree,
 )
-from tests.broker.test_broker_records_relay import UID, completion, do, people, placed
+from tests.broker.test_broker_records_relay import completion, do, people, placed, served
 
 ME = "sso:operator"
 T = datetime(2026, 1, 15, 11, 0, tzinfo=UTC).timestamp()
@@ -66,25 +67,22 @@ def manifest(*approvers):
 
 
 class Relay(BrokerClient):
-    """A ``BrokerClient`` whose socket is the broker's own request handling."""
+    """A ``BrokerClient`` on the broker's socket that notes what is asked and can lose answers."""
 
-    def __init__(self, svc):
-        super().__init__("unused")
+    def __init__(self, svc, path):
+        super().__init__(path)
         self.svc, self.ops = svc, []
         self.lose = set()  # operations whose answer is lost after the broker acted
 
     def _exchange(self, op, bearer, fields):
         self.ops.append(op)
-        body = {"v": 1, "op": op, **{k: v for k, v in fields.items() if v is not None}}
-        got = handle_request(self.svc, PeerMap(self.svc.manifest), UID, json.dumps(body).encode())
-        got = json.loads(json.dumps(got))  # as the socket carries it
         if op in self.lose:
+            with contextlib.suppress(BrokerError):
+                super()._exchange(op, bearer, fields)
             err = RuntimeError("no answer")
             err.reason = "transport-error"
             raise err
-        if not got["ok"]:
-            _raise(got)
-        return got
+        return super()._exchange(op, bearer, fields)
 
 
 def lab(tmp_path, *approvers):
@@ -98,13 +96,14 @@ def inbox_note(svc, slug, front):
 
 
 @pytest.fixture
-def hub(tmp_path, registry):
+def hub(tmp_path, registry, short_sock_dir):
     """``start(svc=None, **site) -> (base, site, svc, relay)``."""
-    servers = []
+    servers, brokers = [], []
 
     def start(svc=None, **kw):
         svc = svc or lab(tmp_path)
-        relay = Relay(svc)
+        brokers.append(served(svc, short_sock_dir / f"{len(brokers)}.sock"))
+        relay = Relay(svc, brokers[-1].path)
         kw.setdefault("clock", lambda: T)
         site = ApprovalsSite(relay, SETTINGS, front_door(tmp_path), key=KEY, **kw)
         srv = make_server(lambda: _doc(registry, approvals=True), approvals=site)
@@ -117,6 +116,8 @@ def hub(tmp_path, registry):
     for srv in servers:
         srv.shutdown()
         srv.server_close()
+    for broker in brokers:
+        broker.close()
 
 
 class Forms(html.parser.HTMLParser):

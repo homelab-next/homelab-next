@@ -34,7 +34,7 @@ def page(tmp: Path) -> str:
     assert code == 200
     html = re.sub(r"(?s)<style>.*?</style>", "", body.decode(), count=1)
     policy = said["Content-Security-Policy"]
-    for script in re.findall(r"(?s)<script>(.*?)</script>", html):
+    for script in re.findall(r"(?is)<script>(.*?)</script>", html):
         digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
         assert f"'sha256-{digest}'" in policy
     html = re.sub(r"(?s)<nav\b.*?</nav>", "", html)

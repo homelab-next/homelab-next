@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Example broker manifest (schemas/broker/manifest 1.14): one agent profile with three write lanes,
+# Example broker manifest (schemas/broker/manifest 1.15): one agent profile with three write lanes,
 # a read-only status action, an approval-gated restart and three read-only lookups (a service's
 # name, a DHCP server's leases, a hypervisor node's guests).  Walkthrough: docs/broker.md.
 #   hnx broker validate examples/broker/manifest.yml
