@@ -31,7 +31,7 @@ KNOWN: dict[str, int] = {
     "modules/freshrss/roles/freshrss/tasks/opml_one.yml": 1,
     "modules/freshrss/roles/freshrss/tasks/restore_one.yml": 2,
     "modules/freshrss/roles/freshrss/tasks/user_one.yml": 1,
-    "modules/gitea/roles/gitea/tasks/seed.yml": 3,
+    "modules/gitea/roles/gitea/tasks/seed.yml": 1,
     "modules/intelowl/roles/intelowl/tasks/exec.yml": 1,
     "modules/lake-writer/roles/lake_writer/tasks/health.yml": 2,
     "modules/lake-writer/roles/lake_writer/tasks/main.yml": 1,

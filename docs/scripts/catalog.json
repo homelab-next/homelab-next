@@ -1536,13 +1536,13 @@
         "2": "usage error"
       },
       "id": "forge-helper",
-      "inputs": "wait | health | signin | dbcounts | strip | secretfp | appkey, with the settings as JSON on standard input (the credential is among them)",
+      "inputs": "wait | health | signin | setpassword | oidc | dbcounts | strip | secretfp | appkey, with the settings as JSON on standard input (the credential is among them)",
       "kind": "tool",
       "language": "python",
       "outputs": "JSON of facts on stdout; a one-line reason on stderr",
       "owner": "platform",
       "path": "modules/gitea/roles/gitea/files/hnx_gitea.py",
-      "purpose": "Read-only checks of the forge service (wait, health, signin) and the counts and content fingerprint of its database, read from a dump or a database file.",
+      "purpose": "Checks of the forge service (wait, health, signin, oidc), the administrator's password (setpassword), and the counts and content fingerprint of its database, read from a dump or a database file.",
       "status": "active",
       "trigger": [
         "role:gitea"

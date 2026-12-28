@@ -56,7 +56,9 @@
             ulimits: {memlock: -1}
             mem_limit: "{{ assemblyline_elastic_mem_limit }}"
             healthcheck:
-              test: [CMD-SHELL, "curl --silent --fail -u elastic:$ELASTIC_PASSWORD http://localhost:{{ assemblyline_es_port }}/_cluster/health || exit 1"]
+              # the sign-in goes to curl on standard input (printf is the shell's own), so it is on no command line;
+              # quotes and backslashes are escaped for curl's config syntax
+              test: [CMD-SHELL, "{{ assemblyline_es_healthcheck }}"]
               interval: 30s
               timeout: 30s
               retries: 5

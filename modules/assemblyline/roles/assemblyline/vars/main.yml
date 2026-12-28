@@ -138,3 +138,7 @@ assemblyline_install_last_run: true
 assemblyline_last_run_dir: /var/lib/homelabnext/last-run
 assemblyline_last_run_group: root
 assemblyline_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run
+# Elasticsearch's own health, run by the shell in its container every 30 s
+assemblyline_es_healthcheck: >-
+  printf 'user = "elastic:%s"\n' "$(printf '%s' "$ELASTIC_PASSWORD" | sed 's/[\\"]/\\&/g')"
+  | curl --silent --fail --max-time 25 -K - http://localhost:{{ assemblyline_es_port }}/_cluster/health || exit 1
