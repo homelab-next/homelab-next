@@ -259,7 +259,8 @@ MIGRATION_PROOF = {
     "the store moves with the same module's graph-store slot",
     "dataflow": "reference: the slot is provisional (no contract), so nothing can add export/import_",
     "detections": "adapter: PortableDetectionTarget (conformance.fakes.detection_target): the sigma rules directory",
-    "dns": "adapter: PortableDnsZone (conformance.fakes.dns_zone): an RFC 1035 zone file",
+    "dns": "adapter: PortableDnsZone (conformance.fakes.dns_zone): an RFC 1035 zone file; on a product, the "
+    "adapter homelabnext.conform.adapters.dns_zone, A, AAAA, CNAME and TXT records",
     "forge": "reference: the slot is provisional (no contract), so nothing can add export/import_",
     "events": "adapter: PortableEventBus (conformance.fakes.event_bus): messages and durable consumers, jsonl",
     "hot-index": "reference: the slot is provisional (no contract), so nothing can add export/import_",
@@ -280,14 +281,16 @@ MIGRATION_PROOF = {
     "endpoint-forensics": "reference: the slot is provisional (no contract), so nothing can add export/import_",
     "media": "reference: the slot is provisional (no contract), so nothing can add export/import_",
     "media-automation": "reference: the slot is provisional (no contract), so nothing can add export/import_",
-    "object-store": "adapter: PortableObjectStore (conformance.fakes.object_store): buckets and objects, object-tree",
+    "object-store": "adapter: PortableObjectStore (conformance.fakes.object_store): buckets and objects, object-tree; "
+    "on a product, the S3 adapter (homelabnext.conform.adapters.s3)",
     "orchestration": "adapter: PortableOrchestrator (conformance.fakes.orchestrator): runs and idempotency keys, jsonl; "
     "job definitions are code and are not moved",
     "projects": "adapter: PortableProjectStore (conformance.fakes.portable) — projects-slot object-tree",
     "research": "reference: the slot is provisional (no contract), so nothing can add export/import_",
     "records": "adapter: PortableRecordsTarget (conformance.fakes.portable) — markdown-tree lane copy",
     "secrets": "adapter: PortableSecretStore (conformance.fakes.secret_store), proved by the secrets suite: "
-    "a sealed export differs every time, so the migration suite's byte round-trip does not apply",
+    "a sealed export differs every time, so the migration suite's byte round-trip does not apply; on a product, "
+    "the slot's adapter in homelabnext.conform.adapters, KV version 2",
     "tts": "reference: the slot is provisional (no contract), so nothing can add export/import_",
 }
 
