@@ -149,6 +149,8 @@ class Front:
             def do_GET(self):
                 outer.requests.append(self.path)
                 p = self.path.split("?")[0]
+                if p == "/api/healthz" and (workdir / "front.down").exists():
+                    return self._send(503, {"status": "fail"})
                 if p == "/api/healthz":
                     return self._send(200, {"status": "pass"})
                 if p == "/v2/":
@@ -350,6 +352,13 @@ import json, os, sys
 a = sys.argv[1:]
 T = {str(tmp)!r}
 open(T + "/docker.log", "a").write(" ".join(a) + "\\n")
+if os.path.exists(T + "/app/oidc-restart.pending"):  # what was run while the mark stood
+    open(T + "/marked.log", "a").write(" ".join(a) + "\\n")
+if "restart" in a:
+    if os.path.exists(T + "/restart.fails"):
+        sys.exit(1)
+    if os.path.exists(T + "/restart.never-answers"):
+        open(T + "/front.down", "w")
 def env_seen(n):
     open(T + "/env.log", "a").write(n + "=" + ("set" if os.environ.get(n) else "unset") + "\\n")
 if "ps" in a and not {running!r}:
