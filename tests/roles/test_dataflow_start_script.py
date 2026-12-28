@@ -6,6 +6,7 @@ function only, and the role refuses an image that brings another original."""
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import subprocess
 
@@ -81,7 +82,7 @@ def _docker(tmp_path, checksum):
 def _run(tmp_path, checksum, tasks_from, **extra):
     (tmp_path / "bin").mkdir(exist_ok=True)
     log = _docker(tmp_path, checksum)
-    env = {**secrets(), "PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin"}
+    env = {**secrets(), "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"}
     v = vs(tmp_path, start=True)
     v.update(extra)
     return run_role(tmp_path, ROLE, tasks_from, v, env=env), log
@@ -105,7 +106,7 @@ def test_an_image_with_another_common_sh_is_refused_and_nothing_is_written(tmp_p
 
 def test_a_dry_run_pulls_no_image_and_says_what_it_did_not_compare(tmp_path):
     v = {**vs(tmp_path, start=True), f"{P}_start_scripts_image": "registry.example.com/flow:3"}
-    env = {**secrets(), "PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin"}
+    env = {**secrets(), "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"}
     log = tmp_path / "docker.log"
     (tmp_path / "bin").mkdir()
     fake(
