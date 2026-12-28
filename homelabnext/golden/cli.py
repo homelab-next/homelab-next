@@ -10,6 +10,8 @@
                            Exit 0 pass, 1 fail.
 ``hnx golden pins report`` (re)generate the evaluation report: against the deterministic fake by
                            default, or live (``--registry``) through the model-role resolver.
+                           ``--without-canary ROLE`` (repeatable) leaves that role's egress
+                           canary out; ``pins check`` refuses such a report.
 ``hnx golden agents``      golden tasks for agents (PRJ-042 step 11): ``run`` replays an agent
                            manifest's suites (each agent's own charter as the system message)
                            through the gateway and writes ``results-DATE.json``; ``check`` fails
@@ -87,6 +89,13 @@ def main(argv: list[str]) -> int:
         "give the same ones to report and check)",
     )
     pins.add_argument("--registry", help="report: run live against this service registry")
+    pins.add_argument(
+        "--without-canary",
+        action="append",
+        metavar="ROLE",
+        help="report: leave this role's egress canary out (repeatable; pins check refuses the "
+        "report, only a swap record's owner acceptance covers the role)",
+    )
     pins.add_argument(
         "--require-live",
         action="store_true",
@@ -223,6 +232,18 @@ def _pins(args: argparse.Namespace) -> int:
 
     table = RoleTable.load(args.roles)
     suites = [*(args.suite or pins.DEFAULT_SUITES), *(args.add_suite or ())]
+    named = args.without_canary or []
+    if named and args.action != "report":
+        print("golden pins: --without-canary is for report; check takes none", file=sys.stderr)
+        return 2
+    try:
+        left_out = frozenset(normalize_role(n) for n in named)
+    except KeyError as exc:  # UnknownRole
+        print(f"golden pins: --without-canary: {exc.args[0]}", file=sys.stderr)
+        return 2
+    if why := pins.left_out_problem(table, left_out):
+        print(f"golden pins: --without-canary: {why}", file=sys.stderr)
+        return 2
     if args.action == "report":
         if args.registry:
             live = _live(args.registry, table, _client(args))
@@ -235,10 +256,19 @@ def _pins(args: argparse.Namespace) -> int:
                 canary_factory=live["canary"],
                 decider_factory=live["decider"],
                 decision_canary_factory=live["decision_canary"],
+                without_canary=left_out,
             )
         else:
-            rep = pins.run_eval(table, suites, pins.fake_factory, model_name="fake-golden")
+            rep = pins.run_eval(
+                table,
+                suites,
+                pins.fake_factory,
+                model_name="fake-golden",
+                without_canary=left_out,
+            )
         pins.dump_report(rep, args.report)
+        for role in sorted(left_out):
+            print(f"golden pins: left out the egress canary of mdl:{role}")
         print(f"golden pins: wrote {args.report} (ok={rep['summary']['ok']})")
         return 0 if rep["summary"]["ok"] else 1
     try:

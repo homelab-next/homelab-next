@@ -1,6 +1,6 @@
 ---
 summary: 'Module manifest reference: how a module swap works end to end, the draft swap record 1.2, its evidence and the overlay''s gate.'
-summary_of: outline:sha256:5d094505efc827bd
+summary_of: outline:sha256:ea07cac261390e14
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Modules: how a swap works
@@ -29,9 +29,9 @@ adapters or routes):
    ([decommission audit](../decommission.md), [follow-ups](follow-ups.md)).
 7. **Close** with an ADR reference.
 
-### Swap record 1.2 (draft: `platform/module_swap` 1.0)
+### Swap record 1.2 (draft: `platform/module_swap` 1.1)
 
-What 1.2 adds to the record is the draft schema `platform/module_swap` 1.0, with its rules in
+What 1.2 adds to the record is the draft schema `platform/module_swap` 1.1, with its rules in
 `homelabnext/modules/swap.py`; `platform/swap_record` stays 1.1 (its steps, gates and hash-chained
 log are unchanged) until the ADR is accepted and the two are folded together. The swap kit
 (`hnx swap`) still drives 1.1 records: no live swap has run through 1.2.
@@ -70,7 +70,7 @@ log are unchanged) until the ADR is accepted and the two are folded together. Th
 | `meaning_changes: [{field, before, after}]` | a feed move changed what a rule id meant |
 | `credentials_revoked: [secret:...]` gating `decommission-check` | the old provider's issued credentials go |
 | `legs: [{instance, order}]` | the DNS swap's two-leg cutover across instances |
-| `model_roles: [{slot: inference, instance, role, change, from, to, evaluation}]` | a model-role rebind, add or remove is gated on the pinned evaluation of the table after it, the new binding's egress canary included |
+| `model_roles: [{slot: inference, instance, role, change, from, to, evaluation}]` | a model-role rebind, add or remove is gated on the pinned evaluation of the table after it, the new binding's egress canary included; a named owner may accept the canary of a role the swap does not touch ([compute model](../compute-model.md), "An owner's acceptance") |
 
 `tests/schemas/test_module_swap.py` drives the swap above (the `samples` object store) through
 these rules end to end: plan, re-check, migration, cutover onto `sites/full.yml`, decommission.
@@ -96,9 +96,9 @@ and `meaning_changes` is recorded, never checked.
   differs from it, the role's other bindings are unchanged, and the new binding resolves to a store
   entry. `from` is best named by `pin`, since an outgoing model may have left the store. `evaluation.report` is the digest
   (`homelabnext.golden.pins.report_digest`, canonical JSON) of the report for the table after the
-  rebind. That report must be supplied and must pass `hnx golden pins check` against that table:
-  it is not stale, so it was run for the new binding, and every binding has a canary entry, the new
-  one included. How live is policy, held by the evidence and not the record:
+  rebind. That report must be supplied and pass `hnx golden pins check` (an acceptance aside):
+  it is not stale, so it was run for the new binding, and each binding has a canary entry, the new
+  one included (not an accepted role's). How live is policy, held by the evidence and not the record:
   `ModelEvidence.require_live` (default on) checks it as `--require-live` and requires the store. A
   leg's `require_live: true` turns it on for that leg, and `false` waives nothing. With the policy
   off, the all-fake guard of `pins check` still applies, and the new binding's own entry must have

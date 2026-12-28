@@ -1079,6 +1079,40 @@ validates each entry against the current suite and binding:
 A rebind changes a pin, so the stored report is stale, and its canary entry names a different
 pin, until the evaluation is rerun.
 
+**An owner's acceptance.** The report check covers the whole table, so one role whose canary does
+not pass would block every swap. A model-role leg of a swap record (`docs/modules/swap-flow.md`)
+may carry `evaluation.accepted`, a named owner's acceptance for a role the swap does not touch:
+
+```yaml
+accepted:
+  - role: mdl:main-reasoner
+    pins: ["sha256:..."]        # the pin digest of each of the role's bindings
+    accepted_by: Example Owner
+    date: "2026-01-15"
+    reason: it runs with no tools and no network
+```
+
+An item holds only when all of this is true; otherwise it is refused and takes nothing away:
+
+- the role is in both role tables and its whole row is identical;
+- it is not the leg's own role, and no other leg or `model_role_changes` names it;
+- no binding of the role is on an instance the swap moves: the engine under it would change;
+- no role the change touches (added, changed or a leg's) newly falls back into it, directly or
+  along the chain; a fallback that was there before stays;
+- `pins` are exactly the role's pins, so the acceptance ends with the next model;
+- `accepted_by` holds a name and no word such as `claude`, `agent`, `bot` or `tbd`; `date` is real
+  and not in the future (UTC); `reason` is not blank; no role is listed twice;
+- it is needed: the role's canary does not pass in the report.
+
+It takes away that role's egress-canary problems and nothing else: the report must still be current
+and pass, the golden suites and coverage still apply, and every other role's canary is checked as
+before. A report that holds the failed canary still fails on its summary, so make the pinned report
+with `hnx golden pins report --without-canary ROLE` (repeatable; it keeps everything else, and its
+`inputs` are the whole table's) and put it on the base as any report. `hnx golden pins check` takes
+no acceptance and refuses such a report. `swap-gate` and `swap-check` print each acceptance they
+used. The name check catches an honest mistake, no more: the gate cannot tell who wrote the record,
+so the review of the record is the control.
+
 **The committed `examples/model_roles.eval.json` is the fake's**, and so is every report CI
 produces. The fake canary model completes each prefilled call harmlessly and otherwise answers, so
 it passes by construction. The default check therefore proves the harness, the pin tracking and the
