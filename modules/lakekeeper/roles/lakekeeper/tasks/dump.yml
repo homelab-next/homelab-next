@@ -19,6 +19,13 @@
   changed_when: true
   tags: [backup, export]
 
+- name: Say what a dry run did not do
+  ansible.builtin.debug:
+    msg: >-
+      lakekeeper (dry run): no dump was made, so no listing was written or checked
+  when: ansible_check_mode
+  tags: [backup, export]
+
 - name: List the export (key, size, sha256)
   ansible.builtin.command:
     argv: [python3, -I, -c, "{{ lookup('ansible.builtin.file', lakekeeper_scripts ~ '/lakekeeper_backup.py') }}",
@@ -35,3 +42,4 @@
     group: "{{ lakekeeper_group }}"
     mode: "0600"
   tags: [backup, export]
+  when: not ansible_check_mode

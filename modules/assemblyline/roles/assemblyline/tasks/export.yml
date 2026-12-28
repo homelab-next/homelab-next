@@ -18,7 +18,14 @@
     - name: Say so when the final results pass could not read the datastore (the exit copy still has every earlier summary)
       ansible.builtin.debug:
         msg: "assemblyline: the results pass failed (rc {{ assemblyline_results_pass.rc }}); the copy holds the summaries already written"
-      when: assemblyline_results_pass.rc != 0
+      when:
+        - not ansible_check_mode
+        - assemblyline_results_pass.rc != 0
+    - name: Say what a dry run did not do
+      ansible.builtin.debug:
+        msg: >-
+          assemblyline (dry run): no results pass ran and no exit copy was written, so neither was checked
+      when: ansible_check_mode
     - name: Write the exit copy
       ansible.builtin.command:
         argv: [python3, -I, "{{ assemblyline_export_script }}", copy-out, --config, "{{ assemblyline_data_root }}/export.json"]

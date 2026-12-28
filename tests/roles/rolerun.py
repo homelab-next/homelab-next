@@ -84,6 +84,15 @@ def run_role(tmp_path, role, tasks_from, extra_vars, env=None, verbose=False, ch
     return subprocess.run(cmd, capture_output=True, text=True, env=run_env, cwd=tmp_path)
 
 
+def tree(root) -> dict:
+    """Every file and directory under ``root`` with its mode and content: equal before and after a
+    run that changed nothing."""
+    return {
+        str(p.relative_to(root)): (p.lstat().st_mode, p.read_bytes() if p.is_file() else None)
+        for p in sorted(root.rglob("*"))
+    }
+
+
 def first_run(case):
     """Mark a test whose first role run needs nothing from any other test, so it can run beside
     the others.  ``case(tmp, **params)`` sets up what that run needs under a fresh directory

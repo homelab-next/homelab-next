@@ -8,6 +8,7 @@
   register: gateway_run_uid
   changed_when: false
   tags: [backup, export]
+  check_mode: false  # read-only: it runs in --check too
 
 - name: Copy the complete usage records and list them
   ansible.builtin.command:

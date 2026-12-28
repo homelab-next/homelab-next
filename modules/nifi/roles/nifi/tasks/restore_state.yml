@@ -28,15 +28,16 @@
     argv: [tar, -tzf, "{{ nifi_restore_source }}/state.tar.gz"]
   register: nifi_members
   changed_when: false
+  check_mode: false  # read-only: it runs in --check too
 
 - name: List the archive's member types
   ansible.builtin.command:
     argv: [tar, -tvzf, "{{ nifi_restore_source }}/state.tar.gz"]
   register: nifi_member_types
   changed_when: false
+  check_mode: false  # read-only: it runs in --check too
 
 - name: Refuse an archive that leaves its directory, holds a link or special file, or holds more than the state
-  when: not ansible_check_mode
   ansible.builtin.assert:
     that:
       - nifi_members.stdout_lines | select('match', '^/') | list | length == 0

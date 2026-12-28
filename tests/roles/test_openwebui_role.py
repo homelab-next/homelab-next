@@ -381,7 +381,7 @@ class _App:
         return self._httpd.server_address[1]
 
 
-def _health(tmp, config, running=None):
+def _health(tmp, config, running=None, check=False):
     bindir = tmp / "bin"
     bindir.mkdir(exist_ok=True)
     state = json.dumps({"Service": "open-webui", "State": "running", "Health": "healthy"})
@@ -389,7 +389,7 @@ def _health(tmp, config, running=None):
     with _App(config, running or RUNNING) as app:
         v = vs(tmp, openwebui_port=app.port)
         env = {**ENV, "PATH": f"{bindir}:{os.environ['PATH']}"}
-        r = run_role(tmp, ROLE, "health", v, env=env)
+        r = run_role(tmp, ROLE, "health", v, env=env, check=check)
         r.signins = app.signins
         return r
 
@@ -490,3 +490,9 @@ def test_persona_models_reach_the_shim_settings_with_their_scope(first):
         by_id["concierge-yardi"]["persona"] == "Yardi prompt."
         and by_id["concierge-yardi"]["context_top_k"] == 6
     )
+
+
+def test_a_dry_run_of_health_does_not_sign_in(tmp_path):
+    r = _health(tmp_path, CONFIG, check=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert r.signins == [] and "running connection settings were not read" in r.stdout

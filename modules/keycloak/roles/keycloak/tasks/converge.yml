@@ -20,3 +20,4 @@
   ansible.builtin.debug:
     msg: "realm {{ keycloak_realm }}: {{ 'created' if keycloak_api_result.created else (keycloak_api_result.changed | join('; ') or 'unchanged') }}"
   changed_when: keycloak_api_result.created or keycloak_api_result.changed | length > 0
+  when: not ansible_check_mode

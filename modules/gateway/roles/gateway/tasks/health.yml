@@ -26,8 +26,18 @@
         timeout: "{{ gateway_health_timeout | int }}"
       register: gateway_health
       changed_when: false
+      check_mode: false  # read-only: it runs in --check too
+      # a dry run with a new address or port asks where nothing listens yet: reported below, not a failure
+      failed_when: gateway_health.status | default(-1) != 200 and not ansible_check_mode
+    - name: Say that a dry run got no answer
+      ansible.builtin.debug:
+        msg: >-
+          gateway (dry run): no answer from /healthz at {{ gateway_bind }}:{{ gateway_port | int }} (status
+          {{ gateway_health.status | default('?') }}): what it reports was not looked at. Expected when this address
+          or port is a change that is not installed yet
+      when: gateway_health.status | default(-1) != 200
     - name: No usage record has been dropped
-      when: not ansible_check_mode
+      when: gateway_health.status | default(-1) == 200
       ansible.builtin.assert:
         that:
           - gateway_health.json.status | default('') == 'ok'
@@ -43,7 +53,7 @@
           WARNING gateway: /healthz reports {{ gateway_health.json.usage_lines_skipped }} unreadable
           line(s) of the existing usage file (skipped at start; those records are not in the
           per-caller accounting). Not a failure: look at {{ gateway_usage_file }}.
-      when: gateway_health.json.usage_lines_skipped | default(0) | int > 0
+      when: gateway_health.status | default(-1) == 200 and gateway_health.json.usage_lines_skipped | default(0) | int > 0
     - name: A call without a key is refused
       ansible.builtin.uri:
         url: "http://{{ gateway_bind }}:{{ gateway_port | int }}/v1/models"

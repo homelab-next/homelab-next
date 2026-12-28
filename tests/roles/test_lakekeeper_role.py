@@ -28,7 +28,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from rolerun import fake, first_run, run_role
+from rolerun import fake, first_run, run_role, tree
 
 ROOT = Path(__file__).resolve().parents[2]
 ROLE = str(ROOT / "modules" / "lakekeeper" / "roles" / "lakekeeper")
@@ -362,6 +362,7 @@ def test_a_dry_run_of_a_first_install_ends_with_no_catalog_to_ask(tmp_path):
     r = _dry_run(tmp_path)
     assert r.returncode == 0, r.stdout[-4000:] + r.stderr[-2000:]
     assert "Bootstrap the catalog (once)" in r.stdout
+    assert "needs a migration was not looked at" in r.stdout
 
 
 def test_a_dry_run_reads_the_running_catalog_and_writes_nothing(tmp_path):
@@ -553,3 +554,16 @@ def test_stage_copies_the_checked_dump_and_leaves_nothing_when_the_hash_differs(
     dest2 = tmp_path / "staged2.dump"
     r = _run_script("stage", str(bad), str(dest2), uid, gid)
     assert r.returncode != 0 and not dest2.exists()
+
+
+def test_a_dry_run_of_an_export_makes_no_dump_and_no_listing(tmp_path):
+    env = {**SECRETS, **_docker(tmp_path, True)}
+    v = role_vars(tmp_path)
+    assert run_role(tmp_path, ROLE, "main", v, env=env).returncode == 0
+    (tmp_path / "docker.log").write_text("")
+    before = tree(tmp_path / "data")
+    r = run_role(tmp_path, ROLE, "export", v, env=env, check=True)
+    assert r.returncode == 0, r.stdout[-4000:] + r.stderr[-2000:]
+    assert "no dump was made" in r.stdout
+    assert tree(tmp_path / "data") == before
+    assert "pg_dump" not in (tmp_path / "docker.log").read_text()

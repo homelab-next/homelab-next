@@ -15,22 +15,36 @@
     ghidra_packages: "{{ [ghidra_jdk_package, 'unzip'] + (['rsync'] if ghidra_delivery_user != '' else []) }}"
   when: ghidra_packages | difference(ansible_facts.packages.keys() | list) | length > 0
 
+# a dry run on a machine without the JDK (apt above only reports the install) has none to judge
+- name: Look for the java binary
+  ansible.builtin.stat:
+    path: /usr/bin/java
+  register: ghidra_java_found
+
 - name: Resolve the java binary
   ansible.builtin.command:
     argv: [readlink, -f, /usr/bin/java]
   register: ghidra_java_real
   changed_when: false
+  check_mode: false  # read-only: it runs in --check too
 
 - name: Read the JDK's release file
   ansible.builtin.slurp:
     src: "{{ ghidra_java_real.stdout | dirname | dirname }}/release"
   register: ghidra_java_release
+  when: not ansible_check_mode or ghidra_java_found.stat.exists
 
 - name: The JDK is the pinned major version
   ansible.builtin.assert:
     that:
       - ghidra_java_release.content | b64decode is search('JAVA_VERSION="' ~ ghidra_jdk_major | string ~ '([.]|-|")')
     fail_msg: "ghidra: /usr/bin/java is not JDK {{ ghidra_jdk_major }} (the release file says otherwise); Ghidra needs the pinned major"
+  when: not ansible_check_mode or ghidra_java_found.stat.exists
+
+- name: Say what a dry run did not look at
+  ansible.builtin.debug:
+    msg: "ghidra (dry run): no JDK is installed yet, so its major version was not checked"
+  when: ansible_check_mode and not ghidra_java_found.stat.exists
 
 - name: Record the JDK's home
   ansible.builtin.set_fact:

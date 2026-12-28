@@ -82,6 +82,11 @@
       ansible.builtin.assert:
         that: not documents_stale_staging.stat.exists
         fail_msg: "documents: {{ documents_data_root }}/export/.restoring is left from an earlier restore; inspect it and move it away"
+    - name: Say what a dry run did not do
+      ansible.builtin.debug:
+        msg: >-
+          documents (dry run): nothing was imported, so no imported record, mail rule or workflow was looked at
+      when: ansible_check_mode
     - name: Stage and import
       block:
         # export/ is the application's: nothing root does is done IN it. The archive is extracted,
@@ -154,6 +159,7 @@
     - name: Say which mail rules and workflows were found
       ansible.builtin.debug:
         msg: "{{ documents_egress.stdout_lines | select('match', '^HNX-EGRESS') | list }}"
+      when: not ansible_check_mode
     - name: Remove the staging directory (a fixed path inside the data root's export directory)
       ansible.builtin.file:
         path: "{{ documents_data_root }}/export/.restoring"

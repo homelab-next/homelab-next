@@ -30,7 +30,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from rolerun import fake, first_run, run_role
+from rolerun import fake, first_run, run_role, tree
 
 from homelabnext.honeytokens import key_check
 
@@ -1164,3 +1164,43 @@ def test_the_registry_row_names_the_same_stop_directory(tmp_path, declared, sett
     r = run_role(tmp_path, ROLE, "validate", v, env=SECRETS)
     assert (r.returncode != 0) is refused, r.stdout + r.stderr
     assert ("do not name the same stop directory" in " ".join(r.stdout.split())) is refused
+
+
+def test_a_dry_run_of_health_judges_what_the_gateway_reports(tmp_path):
+    with StandIn() as srv:
+        _installed(tmp_path)
+        host, port = srv._httpd.server_address[:2]
+        v = gateway_vars(tmp_path, gateway_bind=host, gateway_port=port)
+        env = {**SECRETS, **_docker(tmp_path)}
+        before = tree(tmp_path / "data")
+        r = run_role(tmp_path, ROLE, "health", v, env=env, check=True)
+        srv.skipped = 2
+        warned = run_role(tmp_path, ROLE, "health", v, env=env, check=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert warned.returncode == 0 and "WARNING gateway" in warned.stdout, warned.stdout
+    assert tree(tmp_path / "data") == before
+
+
+def test_a_dry_run_of_health_with_a_new_port_says_that_nothing_answered(tmp_path):
+    with StandIn() as srv:
+        _installed(tmp_path)
+        host = srv._httpd.server_address[0]
+        with socket.socket() as s:  # a port nothing listens on
+            s.bind((host, 0))
+            v = gateway_vars(tmp_path, gateway_bind=host, gateway_port=s.getsockname()[1])
+            env = {**SECRETS, **_docker(tmp_path)}
+            dry = run_role(tmp_path, ROLE, "health", v, env=env, check=True)
+            real = run_role(tmp_path, ROLE, "health", v, env=env)
+    assert dry.returncode == 0, dry.stdout + dry.stderr
+    assert "no answer from /healthz" in dry.stdout
+    assert real.returncode != 0 and "The gateway answers /healthz" in real.stdout
+
+
+def test_a_dry_run_of_an_export_copies_nothing(tmp_path):
+    _usage(tmp_path)
+    v = gateway_vars(tmp_path)
+    assert run_role(tmp_path, ROLE, "export", v).returncode == 0
+    before = tree(tmp_path / "data")
+    r = run_role(tmp_path, ROLE, "export", v, check=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert tree(tmp_path / "data") == before

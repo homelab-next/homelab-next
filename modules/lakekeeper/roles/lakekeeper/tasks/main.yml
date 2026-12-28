@@ -61,8 +61,15 @@
     - name: Run the migration (one way, the dump is the way back)
       ansible.builtin.command:
         argv: [docker, compose, -f, "{{ lakekeeper_dir }}/docker-compose.yml", run, --rm, --no-deps, lakekeeper, migrate]
-      when: lakekeeper_migrated.rc != 0
+      when:
+        - not ansible_check_mode
+        - lakekeeper_migrated.rc != 0
       changed_when: true
+    - name: Say what a dry run did not look at
+      ansible.builtin.debug:
+        msg: >-
+          lakekeeper (dry run): whether the database needs a migration was not looked at
+      when: ansible_check_mode
     - name: Start the catalog
       ansible.builtin.include_role:
         name: compose_app

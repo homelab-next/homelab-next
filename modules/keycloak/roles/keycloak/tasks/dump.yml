@@ -33,6 +33,14 @@
     group: "{{ keycloak_group }}"
     mode: "0600"
   tags: [backup, export]
+  when: not ansible_check_mode
+
+- name: Say what a dry run did not do
+  ansible.builtin.debug:
+    msg: >-
+      keycloak (dry run): no export was made, so no realm export or listing was written or checked
+  when: ansible_check_mode
+  tags: [backup, export]
 
 - name: List the export (key, size, sha256)
   ansible.builtin.command:
@@ -50,3 +58,4 @@
     group: "{{ keycloak_group }}"
     mode: "0600"
   tags: [backup, export]
+  when: not ansible_check_mode

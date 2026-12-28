@@ -24,7 +24,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from rolerun import fake, first_run, run_role
+from rolerun import fake, first_run, run_role, tree
 
 from tests.modules.documents_front import AGENT_TOKEN, TOKEN, Server
 
@@ -775,3 +775,18 @@ def test_the_restore_verification_compares_relationships_and_thumbnails():
     for needle in ('"tags", "correspondent", "document_type", "storage_path"', "documents.customfieldinstance",
                    "documents.note", "thumbnail_path"):  # fmt: skip
         assert needle in code
+
+
+def test_a_dry_run_of_a_restore_reads_the_archive_and_changes_nothing(tmp_path):
+    src = _archive(tmp_path)
+    _restore(tmp_path, src)
+    (tmp_path / "docker.log").write_text("")
+    before = tree(tmp_path / "data")
+    r = run_role(
+        tmp_path, ROLE, "restore", dv(tmp_path, documents_restore_source=str(src)),
+        env={**SECRETS, **_docker(tmp_path)}, check=True,
+    )  # fmt: skip
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "nothing was imported" in r.stdout and "tokens were not seeded or checked" in r.stdout
+    assert tree(tmp_path / "data") == before
+    assert not [c for c in _calls(tmp_path) if "HNX-" in c or "document_importer" in c]

@@ -114,8 +114,8 @@
         expand_argument_vars: false
       environment:
         HNX_PATH: /users/heartbeat
-      register: misp_up
-      until: misp_up.rc == 0 and misp_up.stdout | trim == '200'
+      register: misp_up_restored  # its own name: main.yml's misp_up is a read that runs in --check
+      until: misp_up_restored.rc == 0 and misp_up_restored.stdout | trim == '200'
       retries: "{{ ((misp_ready_timeout | int) / 10) | int }}"
       delay: 10
       changed_when: false

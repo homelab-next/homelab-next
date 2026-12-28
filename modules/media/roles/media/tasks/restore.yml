@@ -33,11 +33,13 @@
         argv: [tar, -tzf, "{{ media_restore_source }}/media-config.tar.gz"]
       register: media_members
       changed_when: false
+      check_mode: false  # read-only: it runs in --check too
     - name: List the archive's member types
       ansible.builtin.command:
         argv: [tar, -tvzf, "{{ media_restore_source }}/media-config.tar.gz"]
       register: media_member_types
       changed_when: false
+      check_mode: false  # read-only: it runs in --check too
     - name: Refuse an archive that leaves its directory, holds a link or a special file, or has no server id
       ansible.builtin.assert:
         that:
@@ -71,14 +73,21 @@
             argv: [find, "{{ media_data_root }}/config.restoring", -type, l]
           register: media_staged_links
           changed_when: false
+        - name: Say what a dry run did not do
+          ansible.builtin.debug:
+            msg: >-
+              media (dry run): nothing was extracted, so the staged config (links, server id) was not checked
+          when: ansible_check_mode
         - name: Read the restored server id
           ansible.builtin.slurp:
             src: "{{ media_data_root }}/config.restoring/data/device.txt"
           register: media_restored_id
+          when: not ansible_check_mode
         # the server writes device.txt with a UTF-8 byte order mark, which trim does not remove
         - name: The restored server id, without the byte order mark
           ansible.builtin.set_fact:
             media_restored_server_id: "{{ media_restored_id.content | b64decode | regex_replace('^\\ufeff', '') | trim }}"
+          when: not ansible_check_mode
         - name: The staged config is what it should be
           ansible.builtin.assert:
             that:
@@ -89,6 +98,7 @@
               ({{ media_restored_server_id }}) is not the expected
               {{ media_expected_server_id | default('(not set)', true) }}. Nothing was changed; the
               staging directory {{ media_data_root }}/config.restoring is left for inspection.
+          when: not ansible_check_mode
         - name: Give the staged config to the container's user
           ansible.builtin.command:
             argv: [chown, -R, "{{ media_uid | int }}:{{ media_gid | int }}", "{{ media_data_root }}/config.restoring"]

@@ -160,11 +160,18 @@
       ansible.builtin.assert:
         that: ntfy_health_marker in ntfy_poll.content | default('')
         fail_msg: "ntfy: the publisher's message to {{ ntfy_health_topic }} was not read back"
+      when: not ansible_check_mode
+    - name: Say what a dry run did not look at
+      ansible.builtin.debug:
+        msg: >-
+          ntfy (dry run): /v1/health, the sign-ins and the publish round trip were not tried
+      when: ansible_check_mode
     - name: Read the user the play runs as on the host
       ansible.builtin.command:
         argv: [id, -u]
       register: ntfy_health_uid
       changed_when: false
+      check_mode: false  # read-only: it runs in --check too
     - name: List the accounts and tokens the environment does not provision (read-only)
       ansible.builtin.command:
         argv: >-
@@ -174,8 +181,8 @@
              + ['python3', '-I', '-c', ntfy_drift_script, ntfy_data_root ~ '/db/auth.db'] }}
       register: ntfy_drift
       changed_when: false
+      check_mode: false  # read-only: it runs in --check too
     - name: The user database holds only what the environment provisions
-      when: not ansible_check_mode
       ansible.builtin.assert:
         that:
           - (ntfy_drift.stdout | from_json).minted == 0

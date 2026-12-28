@@ -840,3 +840,16 @@ def test_a_dry_run_of_the_whole_role_ends(tmp_path):
     assert r.returncode == 0, r.stdout[-4000:] + r.stderr[-2000:]
     assert "Configure the CAPE service" in r.stdout
     assert "Install the timers" in r.stdout and "FAILED - RETRYING" not in r.stdout
+
+
+@ansible
+def test_a_dry_run_of_the_export_says_what_it_did_not_do(tmp_path):
+    r = _ansible(
+        tmp_path,
+        [{"ansible.builtin.include_role": {"name": str(ROLE), "tasks_from": "export"}}],
+        {},
+        "--check",
+    )
+    assert r.returncode == 0, r.stdout[-4000:] + r.stderr[-2000:]
+    assert "no results pass ran and no exit copy was written" in r.stdout
+    assert not (tmp_path / "data").exists()

@@ -25,7 +25,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from rolerun import fake, last_run_vars, run_role
+from rolerun import fake, last_run_vars, run_role, tree
 
 from tests.modules.media_front import SERVER_ID, Server
 
@@ -1585,3 +1585,36 @@ def test_health_fails_on_a_server_that_refuses_an_empty_database(tmp_path):
     with Server() as srv:
         r = _health(tmp_path, srv, docker=_docker(tmp_path, log=log))
     assert r.returncode != 0 and "the server did not start" in r.stdout, r.stdout
+
+
+def test_a_dry_run_of_health_judges_the_running_server(tmp_path):
+    key = _key_env()["HNX_SECRET_MEDIA_API_TOKEN"]
+    with Server(folders=3, token=key) as srv:
+        host, port = srv.addr
+        v = media_vars(tmp_path, media_bind=host, media_port=port, media_health_min_libraries=3)
+        env = {**_docker(tmp_path), **_key_env()}
+        r = run_role(tmp_path, ROLE, "health", v, env=env, check=True)
+        paths = list(srv.paths)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "/Library/VirtualFolders" in paths and "/QuickConnect/Enabled" in paths
+    assert key not in r.stdout
+
+
+def test_a_dry_run_of_a_restore_checks_the_archive_and_changes_nothing(tmp_path):
+    v = media_vars(tmp_path)
+    _config(tmp_path / "data")
+    log = _docker_log(tmp_path)
+    env = {"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"}
+    assert run_role(tmp_path, ROLE, "export", v, env=env).returncode == 0
+    src = tmp_path / "src"
+    src.mkdir()
+    for p in (tmp_path / "data" / "export").iterdir():
+        (src / p.name).write_bytes(p.read_bytes())
+    log.unlink(missing_ok=True)
+    before = tree(tmp_path / "data")
+    v = {**v, "media_restore_source": str(src)}
+    r = run_role(tmp_path, ROLE, "restore", v, env=env, check=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "nothing was extracted" in r.stdout
+    assert tree(tmp_path / "data") == before
+    assert not log.exists()

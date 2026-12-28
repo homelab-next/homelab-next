@@ -29,7 +29,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from rolerun import fake, first_run, run_role
+from rolerun import fake, first_run, run_role, tree
 
 from tests.modules.enrichment_front import TOKEN, Server
 
@@ -332,6 +332,7 @@ def _docker(tmp_path: Path, health: str = "healthy") -> dict:
     """A fake docker: ``compose ps`` lists the seven services in ``health``; ``exec ... pg_dump -f F``
     writes a dump at F's host path (the export mount), ``mv`` moves it, ``pg_restore --list`` prints a
     table of contents (``toc.txt`` when it exists), ``pg_restore`` succeeds when the dump is staged,
+    ``psql`` fails when ``tables.n`` says ``down``,
     ``psql ... select count(*) from T`` answers from ``counts.json``, ``manage.py shell -c CODE`` prints
     the line the snippet's kind expects (the state from ``state.json``); everything else succeeds. Every
     call is logged with the HNX_* names of its environment (never the values)."""
@@ -351,6 +352,8 @@ def host(p):
 def read(name, default):
     p = os.path.join({str(tmp_path)!r}, name)
     return open(p).read() if os.path.exists(p) else default
+if "psql" in a and read("tables.n", "2").strip() == "down":
+    sys.exit(2)
 if "ps" in a:
     sys.stdout.write({rows!r})
 elif "pg_dump" in a:
@@ -1004,3 +1007,103 @@ def test_the_strip_snippet_clears_every_stored_secret_and_names_the_analyzers(mo
     out = capsys.readouterr().out.strip()
     assert out == "HNX-STRIP 2 OTXQuery,ThreatFox"
     assert [r.value for r in secret] == ["", "", ""]
+
+
+# ----------------------------------------------------------------------------- order and dry runs
+
+#: a word of a docker call and the name it is listed under, the first match wins
+KINDS = (
+    (" ps ", "ps"), (" up -d --wait postgres redis", "up database"), (" up -d", "up all"),
+    (" stop ", "stop"), ("pg_isready", "pg_isready"), ("information_schema", "tables"),
+    ("(select count(*)", "rows"), (" psql ", "count"), (" pg_dump ", "safety dump"),
+    (" mv ", "safety mv"), ("pg_restore --list", "list"), ("pg_restore -U", "restore"),
+    ("HNX-STATE", "state"), ("HNX-STRIP", "strip"), ("authtoken", "token"),
+)  # fmt: skip
+
+
+def _kinds(tmp_path: Path) -> list[str]:
+    """Each docker call by name (a snippet spans several lines of the log)."""
+    log = tmp_path / "docker.log"
+    text = "\n" + log.read_text() if log.exists() else ""
+    return [
+        next((name for word, name in KINDS if word in f" {call} "), call)
+        for call in text.split("\ncompose -f ")[1:]
+    ]
+
+
+def _source(tmp_path: Path) -> Path:
+    (tmp_path / "source" / "db").mkdir(parents=True)
+    (tmp_path / "source" / "db" / "intel_owl.dump").write_bytes(b"PGDMP source")
+    return tmp_path / "source"
+
+
+@pytest.mark.parametrize("rows", ["0", "5"])
+def test_a_restore_makes_these_docker_calls_in_this_order(tmp_path, rows):
+    with Server(known=NAMES) as front:
+        env = {**SECRETS, **_docker(tmp_path)}
+        (tmp_path / "live.n").write_text(rows)
+        v = _restore_vars(tmp_path, front, _source(tmp_path))
+        r = run_role(tmp_path, ROLE, "restore", v, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    safety = ["safety dump", "safety mv"] if rows != "0" else []
+    assert _kinds(tmp_path) == [
+        "up database", "tables", "rows", *safety, "stop", "list", "restore", *["count"] * 4,
+        "up all", "strip", "token", "ps", "pg_isready", "state",
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "tables, rows, line",
+    [
+        ("down", "0", "the database did not answer"),
+        ("1", "0", "not both of the product tables are there"),
+        ("2", "0", "the target holds no rows"),
+        ("2", "5", "a real run would first export the live database"),
+    ],
+)
+def test_a_dry_run_of_a_restore_only_reads_the_target(tmp_path, tables, rows, line):
+    with Server(known=NAMES) as front:
+        env = {**SECRETS, **_docker(tmp_path)}
+        (tmp_path / "tables.n").write_text(tables)
+        (tmp_path / "live.n").write_text(rows)
+        (tmp_path / "data" / "export" / "db").mkdir(parents=True)
+        (tmp_path / "app").mkdir()
+        v = _restore_vars(tmp_path, front, _source(tmp_path))
+        before = tree(tmp_path / "data"), tree(tmp_path / "app")
+        r = run_role(tmp_path, ROLE, "restore", v, env=env, check=True)
+        assert front.paths == []
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert line in r.stdout
+    assert _kinds(tmp_path) == (["tables", "rows"] if tables == "2" else ["tables"])
+    assert (tree(tmp_path / "data"), tree(tmp_path / "app")) == before
+
+
+def test_a_dry_run_of_health_only_reads(tmp_path):
+    with Server(known=NAMES) as front:
+        env = {**SECRETS, **_docker(tmp_path)}
+        r = run_role(tmp_path, ROLE, "health", _live(tmp_path, front), env=env, check=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert _kinds(tmp_path) == ["ps", "pg_isready", "state"]
+
+
+def test_the_token_is_set_once_and_a_dry_run_leaves_it_alone(tmp_path):
+    env = {**SECRETS, **_docker(tmp_path)}
+    v = pv(tmp_path)
+    dry = run_role(tmp_path, ROLE, "token", v, env=env, check=True)
+    assert dry.returncode == 0, dry.stdout + dry.stderr
+    assert "was not seeded or checked" in dry.stdout and _kinds(tmp_path) == []
+    first = run_role(tmp_path, ROLE, "token", v, env=env)
+    assert "the API token was created" in first.stdout and "changed=1 " in first.stdout
+    (tmp_path / "token.state").write_text("HNX-TOKEN unchanged")  # what the snippet then answers
+    again = run_role(tmp_path, ROLE, "token", v, env=env)
+    assert again.returncode == 0 and "changed=0 " in again.stdout, again.stdout
+
+
+@pytest.mark.parametrize("reads", [False, True])
+def test_a_snippet_runs_in_a_dry_run_only_when_marked_as_reading(tmp_path, reads):
+    env = {**SECRETS, **_docker(tmp_path)}
+    snippet = {"label": "STATE", "code": "print('HNX-STATE {}')", "env": {}, "reads": reads}
+    v = pv(tmp_path, **{f"exec_{k}": x for k, x in snippet.items()})
+    r = run_role(tmp_path, ROLE, "exec", v, env=env, check=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert _kinds(tmp_path) == (["state"] if reads else [])

@@ -29,6 +29,9 @@
       register: cti_pipeline_restore_ids
       changed_when: false
       loop: ["-u", "-g"]
+      check_mode: false  # read-only: it runs in --check too
+      # a dry run makes no user, and the restore that needs the ids is not run
+      failed_when: cti_pipeline_restore_ids.rc != 0 and not ansible_check_mode
     - name: Check the export before changing anything
       ansible.builtin.command:
         argv: >-

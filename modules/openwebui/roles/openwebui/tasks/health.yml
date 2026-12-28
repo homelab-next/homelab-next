@@ -50,6 +50,11 @@
       register: openwebui_signin
       changed_when: false
       no_log: true
+    - name: Say what a dry run did not look at
+      ansible.builtin.debug:
+        msg: >-
+          openwebui (dry run): the running connection settings were not read (reading them needs a sign-in)
+      when: ansible_check_mode
     - name: Read the running connection settings
       ansible.builtin.uri:
         url: "http://{{ openwebui_bind }}:{{ openwebui_port | int }}/openai/config"
@@ -61,6 +66,7 @@
       register: openwebui_running
       changed_when: false
       no_log: true
+      when: not ansible_check_mode
     - name: The running connection is the rendered one
       when: not ansible_check_mode
       ansible.builtin.assert:
