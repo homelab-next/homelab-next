@@ -672,9 +672,17 @@ groups:
         labels:
           severity: critical
         annotations:
+{% if alert == 'DiskReallocatedSectorsIncreasing' %}
+          # one remapped block is the disk doing its job: the words ask for a look, and for a new disk only on a repeat.
+          # "before" is the lowest of the counter in the window the rule reads; increase() is an estimate, not a count.
+{% raw %}
+          summary: "{{ $labels.instance }} disk {{ $labels.device }} ({{ $labels.model }} {{ $labels.serial }}) has more reallocated sectors than 2h ago{{ $disk := printf `{instance=%q,device=%q,serial=%q}` $labels.instance $labels.device $labels.serial }}{{ $before := query (printf `min_over_time(hw_smart_reallocated_sectors%s[2h])` $disk) }}{{ $now := query (printf `hw_smart_reallocated_sectors%s` $disk) }}{{ if and $before $now }} ({{ $before | first | value | printf `%.0f` }} before, {{ $now | first | value | printf `%.0f` }} now){{ end }}: one rise alone is a sign to watch, so check pending and uncorrectable sectors; a second rise within weeks means plan a replacement (smartctl -a)"
+{% endraw %}
+{% else %}
 {% raw %}
           summary: "{{ $labels.instance }} disk {{ $labels.device }} ({{ $labels.model }} {{ $labels.serial }}) has more {% endraw %}{{ what }}{% raw %} than 2h ago: it is failing, plan a replacement now (smartctl -a)"
 {% endraw %}
+{% endif %}
 {% endfor %}
       - alert: DiskSmartCriticalWarning
         expr: hw_smart_nvme_critical_warning > 0 or hw_smart_passed == 0
