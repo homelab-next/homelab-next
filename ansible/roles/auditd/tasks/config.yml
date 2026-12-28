@@ -5,6 +5,15 @@
 - name: Validate the inputs
   ansible.builtin.include_tasks: validate.yml
 
+- name: Look for the folders group auth_binaries watches
+  when: "'auth_binaries' in auditd_rule_groups"
+  ansible.builtin.stat:
+    path: "{{ item.path }}"
+  loop: "{{ auditd_auth_binary_folders }}"
+  loop_control:
+    label: "{{ item.path }}"
+  register: auditd_auth_folders
+
 - name: Write the rule set
   ansible.builtin.template:
     src: homelabnext.rules.j2

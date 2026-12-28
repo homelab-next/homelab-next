@@ -1,6 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 # Fixed, not settings: the rule groups the role knows (see defaults/main.yml).
-auditd_known_groups: [identity, privilege, sshd, modules, time, persistence, commands, log_tamper]
+auditd_known_groups: [identity, privilege, sshd, modules, time, persistence, auth_binaries, commands, log_tamper]
+# group auth_binaries: the folders watched where they are there. The PAM modules' folder differs by
+# architecture and distribution, and the kernel refuses a watch whose parent folder is missing,
+# which stops the load of every rule after it.
+auditd_auth_binary_folders:
+  - {path: /usr/lib/x86_64-linux-gnu/security, key: auth_binaries}
+  - {path: /usr/lib/aarch64-linux-gnu/security, key: auth_binaries}
+  - {path: /usr/lib/security, key: auth_binaries}
+  - {path: /usr/lib64/security, key: auth_binaries}
+  - {path: /usr/lib/openssh, key: auth_binaries}
+  # configuration, not programs: many tools write it for good reasons, so it has its own key
+  - {path: /etc/pam.d, key: auth_config}
 # the key or keys each group's rules carry, which health looks for: hnx-<group>, except where SIEM
 # rules already select on another name
 auditd_group_keys:
@@ -10,5 +21,6 @@ auditd_group_keys:
   modules: hnx-modules
   time: hnx-time
   persistence: [cron, systemd_persistence]
+  auth_binaries: [auth_binaries, auth_config]
   commands: privileged_exec
   log_tamper: log_tamper
