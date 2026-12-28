@@ -257,7 +257,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
     ),
     "agent": (
         "agent profiles, packs, prompts: compile|verify|lint|pack|terms|keyring|prompts|injection"
-        "|memory (the operator's retraction tools; memory index render|block|check)",
+        "|memory (the operator's retraction tools; memory consolidate|index render|block|check)",
         # `agent memory` is the operator's MemoryAdmin, which homelabnext.agent never imports
         # (ADR-0037 decision 12), so it is routed here rather than by the agent CLI (the agent
         # CLI first: the graph reads this command's package from the first import here)
@@ -266,6 +266,8 @@ COMMANDS: dict[str, tuple[str, Main]] = {
             if a[:1] != ["memory"]
             else importlib.import_module("homelabnext.agent.memory_index").main(a[2:])
             if a[1:2] == ["index"]
+            else importlib.import_module("homelabnext.agent.consolidate").main(a[2:])
+            if a[1:2] == ["consolidate"]
             else importlib.import_module("homelabnext.memory_admin.cli").main(a[1:])
         ),
     ),

@@ -57,6 +57,7 @@ def transaction(
     secure_delete: bool = False,
     read_only: bool = False,
     beside_writer: bool = False,
+    query_only: bool = False,
     journal_mode: str = "WAL",
 ) -> Iterator[sqlite3.Connection]:
     """A connection to ``path`` inside one transaction (committed on exit, rolled back on an
@@ -67,6 +68,11 @@ def transaction(
     (:class:`sqlite3.OperationalError`) since reading it would create files (module docstring);
     with ``beside_writer`` it is read while its ``-wal`` and ``-shm`` are there, and refused when
     they are not (no writer has it open).
+    ``query_only``: opened ``mode=rw`` (a missing file is an error, never created) with every
+    write refused, for a WAL database no writer holds open between its passes (the activity
+    store): SQLite may make its ``-wal`` and ``-shm``, and removes them when the last connection
+    closes.  A ``-wal`` that was there before is left as it was: from Python 3.12 closing does not
+    checkpoint it into the database (on 3.11 the last connection to close does).
     A reader that meets a writer's lock waits for it (``timeout``) instead of failing."""
     if journal_mode not in JOURNAL_MODES:
         raise ValueError(f"journal_mode is one of {JOURNAL_MODES}, not {journal_mode!r}")
@@ -80,10 +86,17 @@ def transaction(
                 "a writer pass of its owner converts it"
             )
         db = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True, timeout=10)
+    elif query_only:
+        left = Path(f"{Path(path).resolve()}-wal").exists()
+        db = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=rw", uri=True, timeout=10)
+        db.execute("PRAGMA query_only=ON")
+        # only then: files this reader makes must go again, or their owner is the wrong user
+        if left and hasattr(db, "setconfig"):
+            db.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
     else:
         db = sqlite3.connect(path, timeout=10)
     try:
-        if not read_only:
+        if not (read_only or query_only):
             got = db.execute(f"PRAGMA journal_mode={journal_mode}").fetchone()[0]
             if got.upper() != journal_mode:
                 raise sqlite3.OperationalError(f"{path}: journal mode is {got}, not {journal_mode}")

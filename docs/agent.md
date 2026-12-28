@@ -1202,6 +1202,33 @@ A pass report is applied with `MemoryStore.apply_report` like any other. Its pac
 for each transcript, that run's pack hash and what it had rendered
 (`assemble_pack(..., transcripts=)`). Only a report with status `ok` moves the pass's cursor.
 
+**What a pass is given** (ADR-0050 plan step 6a; nothing is dispatched yet):
+
+```
+hnx agent memory consolidate COMPILED.json --dry-run --policy P --lock L --state memory.json \
+    --deny memory-deny.json --jobs controller.db --runs RUNS --agents agents.yml --spool SPOOL
+```
+
+It builds the next pass's pack and prints counts: the runs shown, those left out by reason, the
+records dropped, the memory entries shown. It writes no data and calls no model.
+
+- The runs are the finished job rows of the agent key that is the profile's name, after the cursor,
+  oldest first, at most `max_runs` of them. A run left out does not count; it is passed over for
+  good once a later run's report applies.
+- A run without its pack, report or records that ended less than 24 hours ago is waited for, and
+  every run after it with it (`waiting_for` in the counts).
+- A run needs `RUNS/<run_id>/pack.json` and `report.json`, the pack assembled for this profile and
+  the report naming its hash. Nothing delivers a real run's pack and report yet, so a dry run in a
+  live site leaves out every run (`no-pack`) and says so on stderr.
+- Its activity records are read only from a session whose first stored record came from
+  `spool:SPOOL`; a record from another source is dropped and counted. The `approval` payload is
+  never read into the pack, nor is a record older than the store keeps.
+- A run whose pack rendered a retracted source is left out, and so are runs that name one session,
+  whose records cannot be told apart.
+- A run shown in part, redacted by the screen or without any record cannot be a confirmation's
+  only cite. Platform scopes are never in the memory block.
+- `hypothesis_ttl` longer than the activity store's `retention_days` is refused.
+
 ## Prompt templates (G-01)
 
 Every prompt the platform sends is a template under `homelabnext/agent/prompts/templates/`

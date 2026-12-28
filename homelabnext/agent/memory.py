@@ -2675,6 +2675,14 @@ class MemoryStore:
             notifier.register_pair(DENY_TITLE, DENY_CLEARED)
             notifier.register_pair(QUEUE_TITLE, QUEUE_CLEARED)
 
+    def pass_cursor(self, profile: VerifiedProfile) -> str | None:
+        """When the newest run ended that an applied consolidation pass had rendered (a log
+        stamp), or None before the first one."""
+        owner, _ = _identity(profile)
+        entries = self._load(owner)["entries"]
+        cur = (entries.get(CONSOLIDATION_SCOPE) or {}).get(cons.CURSOR_KEY)
+        return cur["value"] if cur else None
+
     def apply_updates(
         self,
         profile: VerifiedProfile,
