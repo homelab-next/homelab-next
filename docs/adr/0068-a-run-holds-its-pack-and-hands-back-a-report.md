@@ -2,7 +2,7 @@
 summary: For a profile that opts in, a run's prompt is its recorded pack, and a checked report at its end writes memory; two short helpers per run, no new service.
 summary_of: outline:sha256:703612a771830d23
 build: partly
-build_done: 1
+build_done: 2
 build_total: 8
 ---
 # ADR-0068: A run holds its pack and hands back a report
@@ -118,8 +118,11 @@ changes (decision 14).
      decision 7). The instance name is the run id. The polkit rule names this template beside the
      run templates, for `start` and `stop` only.
    - **Fixed at deploy, not chosen per run.** The unit's arguments name the compiled profiles,
-     the ceiling policy, the lock, the registry, the memory index directory, the deny file and
-     the run records directory. The controller chooses none of them. It writes only the request,
+     the ceiling policy, the lock, the registry, the memory index directory, the deny file, the
+     state file that holds the deny file's stamp, and the run records directory. The controller
+     chooses none of them. A named input that is not there fails the pack; it is never read as
+     "nothing to filter". A pass also needs the activity store and its own profile's spool, which
+     one fixed template cannot name for every profile: step 5 settles how. It writes only the request,
      a `0600` file of its own that the unit loads with `LoadCredential=`, as a run's inputs are.
    - **Why this user.** The assembler reads the deny file and, for a pass, the memory state and
      what ADR-0050's transcript reader reads. The controller's user must not hold the memory
@@ -157,11 +160,14 @@ changes (decision 14).
 
 4. **The prompt is the pack's text, and the runner contract does not change for it.**
    - **One text.** The helper writes `pack.json`, then `prompt` (the bytes of the pack's `text`),
-     then `result.json` (`run_id`, `pack_id`, `status`, `prompt_sha256`, `prompt_bytes`, the
-     grants, and what was left out, by class). `result.json` is written last and is the mark that
-     the other two are whole.
+     then `result.json` (`run_id`, `trace_id`, `kind`, `pack_id`, `status`, `dispatch_sha256`,
+     `prompt_sha256`, `prompt_bytes`, the grants, and what was left out, by class). `result.json`
+     is written last; with `status: ready` it is the mark that the other two are whole. A pack that
+     cannot be built leaves a `result.json` with `status: failed` and its class, and no other file.
+     The helper removes an older `result.json` before anything else can fail.
    - **The controller hands over that file.** It reads `prompt` and `result.json` without
-     following a link, bounded by `MaxPromptBytes`, checks the sha256, and puts the text into
+     following a link, bounded by `MaxPromptBytes`, checks that the result answers this request
+     (`dispatch_sha256`) and the prompt's sha256, and puts the text into
      `Session.Prompt`. The job row's `prompt_sha256` is then the pack text's, and the row gains
      `pack_id`. The report helper refuses a run whose two digests differ (decision 7). So what
      the agent saw and what was recorded are one thing, checked at both ends.
@@ -214,8 +220,9 @@ changes (decision 14).
 
 7. **The report helper validates and applies, as the platform's memory user.**
    - **The command and the unit.** `hnx agent run report`, in `hnx-run-report@.service`: the same
-     user, hardening and polkit line as the pack unit, and write access to the memory state and
-     the run records only.
+     user, hardening and polkit line as the pack unit, and write access to the memory state, the
+     memory index directory (the index is rendered again after an applied report) and the run
+     records only.
    - **What the controller gives it** (credentials, `0600`, its own files): the run's final state
      and finish time, the job row's `prompt_sha256`, and a copy of the answer or of the body's
      `report.json`, each read defensively and bounded (the report at 256 KiB) as the answer is
@@ -274,7 +281,7 @@ changes (decision 14).
    5. The report is handled: memory written, then `report.json`, then `outcome.json`.
 
    What follows for each reader:
-   - **Any reader.** A folder with `result.json` holds a whole pack. A `report.json` that is
+   - **Any reader.** A folder whose `result.json` says `status: ready` holds a whole pack. A `report.json` that is
      there validated against that folder's pack, names its hash and was applied. After
      `outcome.json` nothing in the folder changes until retention removes it.
    - **The consolidation pass.** A finished run with a pack and no outcome yet is not passed
@@ -300,12 +307,15 @@ changes (decision 14).
       carry real labels. It is in no event, metric, log line or backup that leaves the host's
       own backup set.
     - **Retention.** 30 days by default (`run_pack.keep_days`). `controller check` refuses fewer
-      days than the activity store keeps detail records, so a pass never finds records without
-      their pack. The report helper removes at most 20 folders past retention each time it
-      runs, oldest first, each by its exact name. ADR-0050 already holds a transcript's
-      identifiers in the store's exposure table, so retraction does not need the old folders.
+      days than the activity store keeps detail records, so a pass never finds records without their
+      pack. Each helper call, and `hnx agent run retire`, which the controller starts once a day,
+      removes at most 20 folders past retention, oldest first, each by its exact name, whatever
+      became of the run: with an outcome, with a pack that failed, or with a pack whose run never
+      got an outcome (these it counts and names). ADR-0050 already holds a transcript's identifiers
+      in the store's exposure table, so retraction does not need the old folders.
     - **Purge.** An operator's purge of a value (ADR-0037) also removes the owner's run folders
-      whose pack or report holds it.
+      whose pack or report holds it, by the text and by the revisions the pack's memory block names.
+      A folder it cannot look into is named and fails the command.
     - **Never stored.** No credential: the gateway key and the run tokens are never in a request,
       a pack or a report, and a report with a credential shape anywhere is refused whole and not
       kept (`secret`). No approval payload: the transcript reader drops it before a pass's pack is
@@ -354,8 +364,8 @@ changes (decision 14).
       opens. A second controller host has its own records and its own profiles; a profile is
       run by one controller.
     - **Time.** Two short processes per run. The limits are `pack_timeout_s` (default 20) and
-      `report_timeout_s` (default 30). What they cost on a small host is not known yet: step 2
-      measures both and writes the figures into this record. Report helpers for one profile
+      `report_timeout_s` (default 30). The pack helper takes 0.6 s on the
+      test machine, most of it the start of Python; step 4 measures the report helper. Report helpers for one profile
       queue on the memory state's lock, one after another.
 
 ### The contract
@@ -525,7 +535,7 @@ release. Steps 6 and 7 wait until something needs them.
 | Step | State |
 |---|---|
 | 1. This record | Built |
-| 2. The pack command | Not built |
+| 2. The pack command | Built |
 | 3. The controller holds the pack | Not built |
 | 4. The report | Not built |
 | 5. Grants and the pass at dispatch | Not built |

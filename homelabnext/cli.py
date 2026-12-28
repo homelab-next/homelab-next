@@ -256,7 +256,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         lambda a: importlib.import_module("homelabnext.sop.cli").main(a),
     ),
     "agent": (
-        "agent profiles, packs, prompts: compile|verify|lint|pack|terms|keyring|prompts|injection"
+        "agent profiles, packs, prompts: compile|verify|lint|pack|run|terms|keyring|prompts|injection"
         "|memory (the operator's retraction tools; memory consolidate|index render|block|check)",
         # `agent memory` is the operator's MemoryAdmin, which homelabnext.agent never imports
         # (ADR-0037 decision 12), so it is routed here rather than by the agent CLI (the agent

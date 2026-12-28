@@ -1,0 +1,9 @@
+{
+  "run_id": "0123456789abcdef0123456789abcdef",
+  "trace_id": "fedcba9876543210fedcba9876543210",
+  "kind": "pass",
+  "status": "failed",
+  "failure": "deny-file",
+  "left_out": [],
+  "pack_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+}

@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/agent/run_pack_request/1.0",
+  "title": "Run pack request",
+  "x-draft": "ADR-0068 (step 2): no controller sends or reads it yet; frozen once one does",
+  "description": "What `hnx agent run pack` is asked for (ADR-0068 decision 3): one dispatch of one run. agent_key names the compiled profile (profile:<agent_key>). grants are the toolsets and MCP servers (id and kind) the run is about to be dispatched with; a kind the profile is not granted fails the pack. dispatch is the text built for the run, with its digest; a memory pass (purpose consolidate) needs none, and one given is not used.",
+  "type": "object",
+  "properties": {
+    "run_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$(?!\\n)"
+    },
+    "agent_key": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$(?!\\n)"
+    },
+    "lane": {
+      "enum": [
+        "real",
+        "shadow"
+      ]
+    },
+    "purpose": {
+      "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/slug"
+    },
+    "trace_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$(?!\\n)"
+    },
+    "grants": {
+      "type": "object",
+      "properties": {
+        "toolsets": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "servers": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$(?!\\n)"
+              },
+              "kind": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$(?!\\n)"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "toolsets",
+        "servers"
+      ],
+      "additionalProperties": false
+    },
+    "dispatch": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1048576
+        },
+        "sha256": {
+          "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/sha256"
+        }
+      },
+      "required": [
+        "text",
+        "sha256"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "run_id",
+    "agent_key",
+    "lane",
+    "trace_id",
+    "grants"
+  ],
+  "additionalProperties": false,
+  "anyOf": [
+    {
+      "required": [
+        "dispatch"
+      ]
+    },
+    {
+      "required": [
+        "purpose"
+      ],
+      "properties": {
+        "purpose": {
+          "const": "consolidate"
+        }
+      }
+    }
+  ]
+}

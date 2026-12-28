@@ -30,6 +30,7 @@ from typing import Any
 from homelabnext.grants import TIER_RANK
 
 from .compiler import VerifiedProfile, require_verified
+from .deny import DenySet
 from .digest import digest_of
 from .errors import SpecError
 from .pack import assemble_pack, delimiter_problems
@@ -339,6 +340,9 @@ def start_session(
     knowledge: Any = None,
     resolved_uids: ResolvedUids | None = None,
     now: Any = None,
+    retracted: DenySet | None = None,
+    memory_index: Mapping[str, Any] | None = None,
+    run: Mapping[str, Any] | None = None,
 ) -> tuple[dict, str]:
     """Assemble a session's context pack with the profile's access block and the project's terms
     (:mod:`homelabnext.agent.terms`) as stable sections.
@@ -352,7 +356,8 @@ def start_session(
     labels (a :class:`~homelabnext.agent.resolved.ResolvedUids`), passed to
     :func:`~homelabnext.agent.pack.assemble_pack` (ADR-0037 decision 7), as is ``now``, the
     clock pre-gate outputs are aged against (default: the current UTC time).  The pack is bound to
-    ``profile`` (``pack["profile"]``).  The access and terms sections declare no label, so a
+    ``profile`` (``pack["profile"]``).  ``retracted``, ``memory_index`` and ``run`` go to
+    :func:`~homelabnext.agent.pack.assemble_pack` too.  The access and terms sections declare no label, so a
     session pack is ``red`` (decision 8).
 
     The runner applies the agent's report with **this** pack, the one the session was given,
@@ -403,4 +408,7 @@ def start_session(
         resolved_uids=resolved_uids,
         profile=profile,
         now=now,
+        retracted=retracted,
+        memory_index=memory_index,
+        run=run,
     )

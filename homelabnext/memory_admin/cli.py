@@ -1,9 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
-"""``hnx agent memory dependents|retract|review|lift|purge|restamp``: the operator's memory tools
+"""``hnx agent memory init|dependents|retract|review|lift|purge|restamp``: the operator's memory tools
 (ADR-0037 decisions 12 to 14, amended 2026-11-06).  Operator only, and a dry run unless
 ``--apply``.  Run it through ``sudo``: the agent runtime owns the state file, and the write keeps
 that owner.
 
+``init --state FILE --deny FILE``               before a site's first pack: make the state file and
+                                                an empty deny file with its stamp, when neither
+                                                exists; a state file that was never stamped gets
+                                                them too.  Nothing is written when both exist and
+                                                the stamp fits.  A stamped state without its deny
+                                                file, a deny file alone, or a stamp that does not
+                                                fit is refused.  It reads no operators file.
 ``dependents SOURCE [--revision all|this] [--include-exposed] [--include-alias UID ...]``
                                                 what a retraction of SOURCE would reach: its
                                                 alias set (and any ambiguous digest), the cited
@@ -33,7 +40,7 @@ Every ``--apply`` (``retract``, ``review``, ``lift``, ``purge``, ``restamp``) ne
                                                 run lists from -> to); ``--expect-now`` is the
                                                 UTC time you believe it is (ISO 8601).
 
-Every command takes ``--state FILE`` (the runtime's memory state file) and ``--operators FILE``
+Every other command takes ``--state FILE`` (the runtime's memory state file) and ``--operators FILE``
 (honoured only for root; default ``/etc/homelabnext/memory-operators.yml``, see
 :mod:`homelabnext.memory_admin.principal`), whose ``deny_file`` names the one deny file the runtime
 reads too.  The owner of the state file is refused as an operator; the state file's path must hold
@@ -103,6 +110,9 @@ def _parser() -> argparse.ArgumentParser:
         p.add_argument("--include-alias", action="append", default=[], metavar="UID",
                        help="also deny a foreign uid an ambiguous digest is paired with")  # fmt: skip
 
+    i = sub.add_parser("init", help="make the empty state and deny files of a new site")
+    i.add_argument("--state", required=True, help="the runtime's memory state file")
+    i.add_argument("--deny", required=True, help="the deny file (the operators file's deny_file)")
     d = sub.add_parser("dependents", help="what retracting SOURCE would reach (the dry run)")
     scope(d)
     r = sub.add_parser("retract", help="retract SOURCE and everything built on it")
@@ -194,7 +204,22 @@ def _index(args: argparse.Namespace, owner: int) -> IndexFiles | None:
     return IndexFiles(directory, profiles=profiles, owner=owner)
 
 
+def _init(args: argparse.Namespace) -> dict[str, Any]:
+    backend = FileBackend(
+        args.state, deny_path=args.deny, quarantine=False, lock_timeout=LOCK_TIMEOUT
+    )
+    made = backend.initialise()
+    note = (
+        "the deny file and its stamp made"
+        if made
+        else "both files are there and fit: nothing was written"
+    )
+    return {"made": made, "note": note}
+
+
 def _run(args: argparse.Namespace) -> dict[str, Any]:
+    if args.cmd == "init":
+        return _init(args)
     if args.operators is not None and _euid() != 0:
         raise MemoryAdminError(
             "--operators is honoured only for root (run through sudo); without it the command "

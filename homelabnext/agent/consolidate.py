@@ -12,7 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -27,6 +27,7 @@ from .deny import DenySet
 from .errors import AgentError
 from .memory import FileBackend, MemoryStore, denied, memory_block_input, read_ceiling
 from .pack import PURPOSE_CONSOLIDATE, _memory_block, assemble_pack
+from .report import report_form_section
 from .resolved import resolve_input_uids
 from .transcripts import Dropped, Transcript, read_jobs, read_runs
 
@@ -115,9 +116,11 @@ def build_pass(
     spool: str | Path,
     retention_days: float,
     now: Callable[[], datetime],
+    run: Mapping[str, Any] | None = None,
 ) -> Pass:
     """The next pass of ``profile``: at most ``max_runs`` runs after its cursor, oldest first.
-    A run that is left out does not count against ``max_runs``."""
+    A run that is left out does not count against ``max_runs``.  ``run``: the dispatch the pass is
+    for (``assemble_pack(..., run=)``); its pack then also says how to hand in the report."""
     if not cons.enabled(profile):
         raise AgentError(f"{profile['id']} has no memory_consolidation")
     check_ttl(profile, retention_days)
@@ -151,7 +154,7 @@ def build_pass(
     later = len(found) - len(taken) - sum(dropped.runs.values())
     pack = digest = None
     if taken:
-        pack, digest = _assemble(profile, rows, memory_text, taken, deny, now)
+        pack, digest = _assemble(profile, rows, memory_text, taken, deny, now, run)
     return Pass(
         pack, digest, cursor, tuple(taken), dropped, len(found), later, len(rows), memory_left
     )
@@ -164,6 +167,7 @@ def _assemble(
     taken: list[Transcript],
     deny: DenySet,
     now: Callable[[], datetime],
+    run: Mapping[str, Any] | None,
 ) -> tuple[dict[str, Any], str]:
     ceiling = str(read_ceiling(profile))
     sections: list[dict[str, Any]] = [
@@ -195,6 +199,10 @@ def _assemble(
              "rendered": list(t.rendered), "memory": list(t.memory),
              "pairs": [list(g) for g in t.pairs]}
         )  # fmt: skip
+    form = 0
+    if run is not None:
+        sections.append(report_form_section(run["report_mark"]))
+        form = sections[-1]["max_chars"]
     manifest = {
         "id": "memory-consolidation",
         "persona": profile["persona"],
@@ -203,7 +211,7 @@ def _assemble(
         "pregates": [],
         "memory_scopes": sorted(profile.get("memory_scopes") or ()),
         "must_cite": [],
-        "budget_chars": len(TASK) + 4 * sum(len(x) for x in text.values()),
+        "budget_chars": len(TASK) + form + 4 * sum(len(x) for x in text.values()),
         "sections": sections,
     }
     resolved = resolve_input_uids(
@@ -221,6 +229,7 @@ def _assemble(
             now=now,
             purpose=PURPOSE_CONSOLIDATE,
             transcripts=facts,
+            run=run,
         )
 
     pack, digest = assemble()

@@ -35,6 +35,8 @@ def test_expected_schema_set():
                 "handoff",
                 "ledger_value",
                 "task_eval",
+                "run_pack_request",
+                "run_pack_result",
             )
         ),
         *(

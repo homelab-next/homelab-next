@@ -941,6 +941,37 @@ class FileBackend:
                 self._store.rewrite(mark)
             return copy.deepcopy(new)
 
+    def initialise(self) -> bool:
+        """For a site with no memory yet: make the state file and an empty deny file with its
+        stamp, and return True.  A state file that was never stamped and has no deny file (memory
+        writes, no retraction) gets those two added and keeps the rest.  With both there and the
+        stamp fitting, nothing is written (False).  A stamped state without its deny file, a deny
+        file without a state file, or a stamp that does not fit is :class:`DenyFileProblem`: a
+        lost file is never made again."""
+        with self.deny.exclusive() as deny, self._as_owner():
+            have_state, have_deny = os.path.lexists(self.path), self.deny.exists()
+            unstamped = have_state and self._store.get(DENY_STAMP) is None
+            if have_state != have_deny and not (unstamped and not have_deny):
+                there, gone = self.path, self.deny.path
+                if have_deny:
+                    there, gone = gone, there
+                raise DenyFileProblem(f"{there} exists and {gone} does not: nothing was made")
+            if have_state and have_deny:
+                problem = self._stamp_problem({DENY_STAMP: self._store.get(DENY_STAMP)}, deny)
+                if problem:
+                    raise DenyFileProblem(problem)
+                return False
+            self.deny.write(_empty_deny())
+            os.chmod(self.deny.lock_path, DenyFile.MODE)  # whatever the umask: readers open it
+            stamp = {"path": str(self.deny.path), "log": 0, "reach": 0}
+
+            def mark(data: dict[str, Any]) -> bool:
+                data[DENY_STAMP] = stamp
+                return True
+
+            self._store.rewrite(mark)
+        return True
+
 
 def deny_path_from(operators: str | Path) -> Path:
     """The deny file the operators file names (``deny_file``): the one path the runtime and the
