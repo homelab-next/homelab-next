@@ -40,6 +40,9 @@ velociraptor_server_hunt_interval_hours: 24
 velociraptor_server_collect_after_minutes: 60
 # hunts whose file is not known to be complete that one cycle reads again (0: none)
 velociraptor_server_repair_per_cycle: 2
+# hunts the endpoint-forensics contract's start_hunt may start in 24 hours (0: it starts none); the
+# cycle's own hunt is not counted
+velociraptor_server_api_hunts_per_day: 6
 velociraptor_server_stale_after_minutes: 15
 velociraptor_server_min_clients: 1
 velociraptor_server_systemctl_cli: systemctl

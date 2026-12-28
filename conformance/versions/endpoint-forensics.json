@@ -1,0 +1,541 @@
+{
+  "capability": "endpoint-forensics",
+  "versions": {
+    "1.0": {
+      "status": "live",
+      "surface": {
+        "checks": [
+          {
+            "id": "a-cut-fleet-says-so",
+            "severity": "must",
+            "summary": "a list cut at the limit says so and how many there are",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "a-dead-server-is-an-error",
+            "severity": "must",
+            "summary": "a server that cannot be read gives no empty answer",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "a-lost-hunt-is-not-restarted",
+            "severity": "must",
+            "summary": "a key whose hunt is gone starts no second one",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "a-page-is-bounded",
+            "severity": "must",
+            "summary": "a page holds no more than the byte bound, and every cut is stated",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "a-reused-key-conflicts",
+            "severity": "must",
+            "summary": "the same key with other artifacts starts nothing",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "a-running-hunt-is-not-settled",
+            "severity": "must",
+            "summary": "a page says whether its hunt still runs",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "a-shared-count-says-so",
+            "severity": "must",
+            "summary": "the end of a source says whether its own count was compared",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "a-sourced-artifact-has-its-rows",
+            "severity": "must",
+            "summary": "rows under a named source arrive under its name",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "a-widened-artifact-starts-nothing",
+            "severity": "must",
+            "summary": "an artifact the server now defines as needing more is refused",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "an-unknown-hunt-is-an-error",
+            "severity": "must",
+            "summary": "a hunt the server does not have is never empty",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "bounds-are-refused",
+            "severity": "must",
+            "summary": "a call outside the bounds is a ValueError and sends nothing",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "fleet-is-listed",
+            "severity": "must",
+            "summary": "each client's id and when it was last seen, and nothing else",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "hunt-state-is-said",
+            "severity": "must",
+            "summary": "a hunt runs, then stops; its artifacts are named",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "hunts-are-limited",
+            "severity": "must",
+            "summary": "past the day's limit no hunt starts",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "not-in-the-hunt-is-an-error",
+            "severity": "must",
+            "summary": "an artifact the hunt did not run is never empty",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "one-hunt-per-key",
+            "severity": "must",
+            "summary": "the same key and artifacts answer with the same hunt",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "outside-the-catalogue-is-refused",
+            "severity": "must",
+            "summary": "an artifact outside the catalogue is refused and nothing reaches the server",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "results-are-paged",
+            "severity": "must",
+            "summary": "the pages hold every row once and say where the next starts",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "sources-are-paged-alone",
+            "severity": "must",
+            "summary": "offsets count within one source, whatever another gets",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "the-catalogue-is-stated",
+            "severity": "must",
+            "summary": "the catalogue names each artifact once",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "the-last-offset-says-cut",
+            "severity": "must",
+            "summary": "rows past the last offset are said to be cut",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          }
+        ],
+        "members": [
+          {
+            "name": "EndpointForensics.catalogue",
+            "kind": "method",
+            "signature": "def catalogue() -> tuple[Artifact, ...]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "EndpointForensics.clients",
+            "kind": "method",
+            "signature": "def clients(*, limit: int = 1000) -> Fleet",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "EndpointForensics.hunt_state",
+            "kind": "method",
+            "signature": "def hunt_state(hunt_id: str) -> HuntState",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "EndpointForensics.results",
+            "kind": "method",
+            "signature": "def results(\n    hunt_id: str,\n    artifact: str,\n    *,\n    source: str = '',\n    offset: int = 0,\n    limit: int = 100,\n) -> Page",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "EndpointForensics.start_hunt",
+            "kind": "method",
+            "signature": "def start_hunt(artifacts: Sequence[str], *, key: str) -> Hunt",
+            "since": "1.0",
+            "until": null
+          }
+        ],
+        "types": [
+          {
+            "name": "Artifact",
+            "kind": "dataclass",
+            "module": "conformance.protocols.endpoint_forensics",
+            "fields": [
+              {
+                "name": "name",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "category",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "sources",
+                "type": "tuple[str, ...]",
+                "default": "`()`"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "Client",
+            "kind": "dataclass",
+            "module": "conformance.protocols.endpoint_forensics",
+            "fields": [
+              {
+                "name": "client_id",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "last_seen",
+                "type": "int | None",
+                "default": "required"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "EndpointForensicsError",
+            "kind": "exception",
+            "module": "conformance.protocols.endpoint_forensics",
+            "base": "Exception"
+          },
+          {
+            "name": "Fleet",
+            "kind": "dataclass",
+            "module": "conformance.protocols.endpoint_forensics",
+            "fields": [
+              {
+                "name": "clients",
+                "type": "tuple[Client, ...]",
+                "default": "required"
+              },
+              {
+                "name": "total",
+                "type": "int",
+                "default": "required"
+              },
+              {
+                "name": "cut",
+                "type": "bool",
+                "default": "required"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "Hunt",
+            "kind": "dataclass",
+            "module": "conformance.protocols.endpoint_forensics",
+            "fields": [
+              {
+                "name": "hunt_id",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "artifacts",
+                "type": "tuple[str, ...]",
+                "default": "required"
+              },
+              {
+                "name": "started",
+                "type": "bool",
+                "default": "required"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "HuntLost",
+            "kind": "exception",
+            "module": "conformance.protocols.endpoint_forensics",
+            "base": "EndpointForensicsError"
+          },
+          {
+            "name": "HuntState",
+            "kind": "dataclass",
+            "module": "conformance.protocols.endpoint_forensics",
+            "fields": [
+              {
+                "name": "hunt_id",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "state",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "artifacts",
+                "type": "tuple[str, ...]",
+                "default": "required"
+              },
+              {
+                "name": "scheduled",
+                "type": "int | None",
+                "default": "required"
+              },
+              {
+                "name": "with_results",
+                "type": "int | None",
+                "default": "required"
+              },
+              {
+                "name": "with_errors",
+                "type": "int | None",
+                "default": "required"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "KeyConflict",
+            "kind": "exception",
+            "module": "conformance.protocols.endpoint_forensics",
+            "base": "EndpointForensicsError"
+          },
+          {
+            "name": "NotAllowed",
+            "kind": "exception",
+            "module": "conformance.protocols.endpoint_forensics",
+            "base": "EndpointForensicsError"
+          },
+          {
+            "name": "NotInHunt",
+            "kind": "exception",
+            "module": "conformance.protocols.endpoint_forensics",
+            "base": "EndpointForensicsError"
+          },
+          {
+            "name": "Page",
+            "kind": "dataclass",
+            "module": "conformance.protocols.endpoint_forensics",
+            "fields": [
+              {
+                "name": "rows",
+                "type": "tuple[Row, ...]",
+                "default": "required"
+              },
+              {
+                "name": "offset",
+                "type": "int",
+                "default": "required"
+              },
+              {
+                "name": "next_offset",
+                "type": "int | None",
+                "default": "required"
+              },
+              {
+                "name": "settled",
+                "type": "bool",
+                "default": "required"
+              },
+              {
+                "name": "cut",
+                "type": "bool",
+                "default": "required"
+              },
+              {
+                "name": "too_large",
+                "type": "int",
+                "default": "`0`"
+              },
+              {
+                "name": "counted",
+                "type": "str | None",
+                "default": "`None`"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "Row",
+            "kind": "dataclass",
+            "module": "conformance.protocols.endpoint_forensics",
+            "fields": [
+              {
+                "name": "client_id",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "source",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "data",
+                "type": "Any",
+                "default": "required"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "TooMany",
+            "kind": "exception",
+            "module": "conformance.protocols.endpoint_forensics",
+            "base": "EndpointForensicsError"
+          },
+          {
+            "name": "UnknownHunt",
+            "kind": "exception",
+            "module": "conformance.protocols.endpoint_forensics",
+            "base": "EndpointForensicsError"
+          }
+        ],
+        "constants": [
+          {
+            "name": "HUNT_STATES",
+            "value": "('paused', 'running', 'stopped', 'archived', 'unknown')"
+          },
+          {
+            "name": "MAX_CLIENTS",
+            "value": "1000"
+          },
+          {
+            "name": "MAX_OFFSET",
+            "value": "100000"
+          },
+          {
+            "name": "MAX_PAGE_BYTES",
+            "value": "1048576"
+          },
+          {
+            "name": "MAX_ROWS",
+            "value": "500"
+          }
+        ],
+        "features": [],
+        "schemas": {}
+      },
+      "patches": [
+        {
+          "patch": 0,
+          "suite_digest": "b7f83e677c766c751ef134a63b60ab5ed00de34de460cda86920052059d8596e",
+          "closure": [
+            "conformance.fakes.endpoint_forensics",
+            "conformance.protocols",
+            "conformance.protocols.endpoint_forensics",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.endpoint_forensics"
+          ],
+          "date": "2026-12-28",
+          "retroactive": []
+        }
+      ]
+    }
+  }
+}

@@ -36,7 +36,8 @@ slots:
   threat-intel: 'reference: the contract only reads (STIX export of indicators), so it has no import_;
     the instance itself moves as an object-tree'
   exposure-management: 'reference: the slot is provisional (no contract), so nothing can add export/import_'
-  endpoint-forensics: 'reference: the slot is provisional (no contract), so nothing can add export/import_'
+  endpoint-forensics: 'reference: the contract reads the fleet and hunts, so it has no export/import_; the
+    server''s state moves as an object-tree by the module''s hooks'
   media: 'reference: the slot is provisional (no contract), so nothing can add export/import_'
   media-automation: 'reference: the slot is provisional (no contract), so nothing can add export/import_'
   object-store: 'adapter: PortableObjectStore (conformance.fakes.object_store): buckets and objects,

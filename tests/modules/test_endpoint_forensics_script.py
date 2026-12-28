@@ -877,6 +877,64 @@ def test_no_rows_for_another_reason_is_not_a_refusal(tmp_path, said):
     assert problem.startswith("could not measure") and "a command" in problem
 
 
+# --- the probe the health hook runs ----------------------------------------------------------
+
+
+def _listeners(pem="-----BEGIN CERTIFICATE-----", pem_status=200, gui_status=401):
+    calls = []
+
+    def run(argv):
+        calls.append(argv)
+        doc = (
+            {"Response": pem_status, "Content": pem}
+            if "server.pem" in argv[-3]
+            else {"Response": gui_status}
+        )
+        return 0, json.dumps(doc) + "\n", ""
+
+    return run, calls
+
+
+def test_the_probe_asks_both_ports_from_inside_the_container_against_its_own_authority(tmp_path):
+    run, calls = _listeners()
+    c = cfg(tmp_path, frontend_port=8100, gui_port=8200, server_config="/etc/server.yaml")
+    assert vr.probe(c, run) == []
+    assert [":8100/server.pem'" in calls[0][-3], len(calls)] == [True, 2]
+    assert ":8200/'" in calls[1][-3]
+    for argv in calls:
+        assert "root_ca=config.Client.ca_certificate" in argv[-3]
+        assert argv[argv.index("--config") + 1] == "/etc/server.yaml" and "exec" in argv
+
+
+@pytest.mark.parametrize(
+    ("kw", "said"),
+    [
+        ({"gui_status": 200}, "sign-in"),
+        ({"pem_status": 404}, "certificate"),
+        ({"pem": "not one"}, "certificate"),
+    ],
+)
+def test_the_probe_faults_an_open_gui_and_a_missing_certificate(tmp_path, kw, said):
+    run, _ = _listeners(**kw)
+    (problem,) = vr.probe(cfg(tmp_path, server_config="/etc/server.yaml"), run)
+    assert said in problem
+
+
+def test_a_hunt_of_the_contract_is_none_of_the_cycles_and_its_calls_take_no_lock(tmp_path, capsys):
+    srv = two_parts()
+    assert collect(tmp_path, srv, 0) == 0
+    held = vr._lock(cfg(tmp_path))  # a cycle is running
+    try:
+        called = vr.api_hunt_start(cfg(tmp_path), srv, vr.load_catalog(CATALOG), [USERS], "k", NOW)
+    finally:
+        os.close(held)
+    assert srv.listed[called["hunt_id"]]["hunt_description"].startswith("hnx-call ")
+    for n in range(vr.COLLECT_TRIES + 2):
+        assert collect(tmp_path, srv, 61 + 5 * n) == 0
+    assert [h["hunt_id"] for h in state_of(tmp_path)] == ["H.TEST1"]
+    assert [p.name for p in (tmp_path / "state" / "marks").iterdir()] == ["H.TEST1.json"]
+
+
 # --- the criteria --------------------------------------------------------------------------------
 
 

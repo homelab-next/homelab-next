@@ -331,7 +331,9 @@ provider's target supplies only its runner body's argv and `exit_classes`
 (`adapter: conformance.fakes.agent_runner_launcher:make`) and so runs under the reference
 launcher, which a launcher's own target certifies: no target can skip the checks of the
 launcher's rules) and
-`orchestration-features`, then `ioc-enrichment` (one observable analysed at a TLP label: nothing sent above an analyzer's
+`orchestration-features`, then `endpoint-forensics` (the fleet, and hunts from an allow-listed catalogue: an artifact outside it
+refused before the server is asked, one hunt per caller's key and a limit a day, pages per source with a stated cut and whether the hunt is settled; its subject carries seeding hooks, so a
+live server is not a target), `ioc-enrichment` (one observable analysed at a TLP label: nothing sent above an analyzer's
 maximum, the submitter's ceiling raising the job, no unfinished job read as an answer), `cti-graph` (bounded queries of an intel graph that cannot write: read-only proved in each
 call, every cut said, labels as the graph says them now, a STIX 2.1 export), and `threat-intel` (reading a threat-intelligence platform without
 losing an indicator: lookup, changed since a mark, a STIX 2.1 export, labels never loosened; its

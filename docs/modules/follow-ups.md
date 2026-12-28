@@ -213,4 +213,5 @@ Still open:
   contracts of step 11; the family-by-family port of step 14; a criterion that runs the manager
   error burst clusterer; criteria from the sensor modules; the move of the SIEM agent role, the
   sensor enroll role and the SIEM backend out of the core into their modules (steps 6a and 10);
-  and a contract for the `endpoint-forensics` slot so it can be marked `privileged`.
+  and, for endpoint forensics (step 12), the broker handlers of the three acting actions, the
+  `endpoint_forensics.hunts` lake table and a run of the adapter against a site's server.
