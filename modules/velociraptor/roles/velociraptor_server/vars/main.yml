@@ -62,5 +62,11 @@ velociraptor_server_dirs:
   "results/hunts": {mode: "2750", own: results}
   status: {mode: "0755", own: root}
   state: {mode: "0700", own: root}
+  # the lake sender reads the marks (its unit binds this one directory): the results group's, nothing
+  # else under state/
+  "state/marks": {mode: "2750", own: results}
   export: {mode: "0700", own: root}
 velociraptor_server_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run
+velociraptor_server_lake_script: /usr/local/libexec/homelabnext/hnx-velociraptor-lake
+# where the sender's unit binds the three directories of the data root it may see
+velociraptor_server_lake_run: /run/hnx-velociraptor-lake

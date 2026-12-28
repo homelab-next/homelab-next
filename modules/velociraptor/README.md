@@ -26,7 +26,7 @@ module's.
 | Product | Velociraptor 0.77.1, `ghcr.io/velocidex/velociraptor-server` pinned by tag and digest (built 2026-06-22) |
 | Host roles | `server`: kind `vm`, baseline `base`, 2 vCPU, 4096 MB, 60 GB. `endpoint`: kind `vm`, baseline `base`, 1 vCPU, 256 MB |
 | Roles | `velociraptor_server` (role interface v1, a wrapper of `compose_app`) and `velociraptor_client` |
-| Requires | `cap:secrets` |
+| Requires | `cap:secrets`; prefers `cap:lake-query` and `cap:lake-catalog` (the lake sender, off by default) |
 | Egress | none (the server downloads no tool; the endpoints fetch nothing: the controller fetches the release) |
 | Public route | none |
 
@@ -157,7 +157,8 @@ the next cycle reports it no more.
 sources had arrived. On a healthy site `repair.to_read` falls to 0 (thirty hunts take about 75 minutes
 at the defaults: the timer runs every 5 minutes and repairs 2, so 15 runs).
 
-**No consumer ships with this.** Nothing here sends the files anywhere. A site that follows the folder
+**Sending them on.** The module can send the files into the lake ("The hunt results in the lake", below;
+off by default). A site that follows the folder itself
 (`results/hunts/*.jsonl`) gets a file that was read again **as a whole** (same name, replaced), so it may
 see rows twice. One JSON object per line:
 
@@ -171,13 +172,79 @@ Each line holds `time` (the moment of reading) and `hunt_started` (the hunt's cr
 server, the same on every reading). A file is never seen half-written, never loses rows, and is not
 rewritten when a reading gains nothing (lines written before `hunt_started` get it once).
 The module does not delete results (retention is the overlay's). What counts as *new* since the last
-hunt is a consumer's job, not this module's.
+hunt is a reader's question (over the lake table, the query below); nothing alerts on it.
+
+## The hunt results in the lake
+
+Off unless `velociraptor_server_lake_enabled: true`. Then a sender of its own appends the hunts' rows to
+`endpoint_forensics.hunts` (ADR-0049 decision 4), which this module owns.
+
+**What the table holds, of every hunted machine:** local accounts and groups, SSH public keys, sudo rules,
+cron and start-up entries, SUID files, with the machine's name. It is labelled `red` and its record sets
+400 days of retention.
+
+**What is masked, before a row leaves the server:** what the shared list
+(`homelabnext/credential_mask.py`) knows, and passwords on command lines in the common forms (`--password
+x`, `PASSWORD=x`, `mysql -px`, `curl -u name:x`, an authorization header and the like). A row in which
+something was masked keeps no file hash. **What is not masked:** a secret written as a bare word or in a
+form nobody listed, and every name, path, public key and command. Treat the table as `red`.
+
+**To switch it on, a site:**
+
+1. applies the role `hnx_runtime` to the server's guest;
+2. makes a lake login `module:velociraptor` (at the engine `module.velociraptor`) that may create, read
+   and insert in the namespace `endpoint_forensics`, and stores its password as the secret
+   `velociraptor/lake-password`;
+3. lists it in `tlp_readers` as `{reader: "module:velociraptor", ceiling: red, write: true, why: ...}`,
+   renders (`hnx modules render`) and deploys the engine's access rules: a reader that is not listed reads
+   nothing, and the sender counts what it wrote;
+4. has the registry rows `lake-query` and `lake-catalog`, and lets the guest reach both;
+5. sets `velociraptor_server_lake_enabled: true`, `velociraptor_server_lake_domain`,
+   `velociraptor_server_lake_warehouse` and a `velociraptor_server_results_group` that is **not** root
+   (the sender is a member of it); for a private CA `velociraptor_server_lake_ca_ref`, for a catalog that
+   asks for a token `velociraptor_server_lake_catalog_bearer_ref`;
+6. deploys the module.
+
+The sender (`hnx-velociraptor-server-lake.timer`, every 15 minutes) runs as its own user
+(`hnx-velociraptor-lake`) and sees three directories: the results and the marks, read-only, and its own
+`lake/`, where it writes `status.json`. A hunt is sent when the cycle has marked it done (read whole,
+given up, or accepted), about an hour after it started. When the lake counts all its rows and no line of
+its file was left out, one more row (no artifact, source `hunt-sent`) says that the hunt is there, also
+for a hunt with no rows; leave that row out of counts (`artifact <> ''`). A lake that was emptied by hand
+is not noticed: the status says the hunts were sent. A newer version that masks differently lets the rows
+it changes land a second time.
+
+Switched off again, the sender, its user and its secret file are removed and the status file says
+`{"enabled": false}`. The lake keeps what it has.
+
+**What changed since the hunt before** is `queries/new-since-last-hunt.sql`. Put a time where it says
+`:since` (both places, for example `TIMESTAMP '2026-01-01 00:00:00 UTC'`) and run it in the query engine
+with the schema `endpoint_forensics`, as a reader whose ceiling is `red`. It compares each machine's rows
+in the newest hunt with those of the last earlier hunt that had it (a changed time of a file is no change,
+and of a loaded kernel module only the name, size and taint are compared; where something in a row was
+masked, the two are compared by a keyed hash of the unmasked row, whose key stays in `lake/item.key`: a
+lost key shows those rows once as new and gone; when a problem line says the key file is unusable, delete
+`lake/item.key`, with the same effect):
+
+- `new`, `gone`: a row that is in one of the two and not in the other (a changed file time alone is no
+  change);
+- `machine-missing`: the machine had rows before and none in the newest hunt; `last_seen` says when it
+  last had. The table holds no row for a machine that answered with an error: look at `hunt_clients` in
+  `status/fleet.json`;
+- `first-hunt`: the newest hunt is the only one that has the machine. A new or reinstalled machine shows
+  this line only; its rows are `SELECT artifact, source, path, data FROM hunts WHERE hunt_id = 'H...' AND
+  client_id = 'C...'`.
+
+**A hunt that was given up, or accepted with something missing,** is sent with what was read: the missing
+part shows as `gone`, and as `new` again after the next whole hunt; with nothing read at all, every machine
+shows as `machine-missing`. What it misses is in
+`status/fleet.json` (`repair.given_up`; `reading` for the newest).
 
 ## Capture-health criteria (ADR-0049 decision 8)
 
-`invariants/criteria.yml` contributes three criteria, each running
+`invariants/criteria.yml` contributes four criteria, each running
 `hnx scripts run velociraptor/velociraptor-check <name>` (a `kind: check` script that only reads the status
-file; the criteria runner installs it with the units). Each has a positive control: a recorded status
+file, or the sender's; the criteria runner installs it with the units). Each has a positive control: a recorded status
 file in `fixtures/`, given with `--control`, on which it must fail. A criterion holds one positive
 control, so `service-up`'s is the server that is down; its other half, a refused right
 (`fixtures/rights-refused.json`), is proven by the test suite only.
@@ -187,9 +254,10 @@ control, so `service-up`'s is the server that is down; its other half, a refused
 | `velociraptor/service-up` | the last cycle reached the server, found no listed artifact needing more than collect rights, and had no other problem |
 | `velociraptor/clients-enrolled` | at least `velociraptor_server_min_clients` (1) clients are enrolled |
 | `velociraptor/clients-fresh` | the newest client was heard within `velociraptor_server_stale_after_minutes` (15) |
+| `velociraptor/results-in-lake` | no hunt has rows missing from the lake for more than 6 hours (read from `lake/status.json`); with the switch off it holds and says that nothing is sent |
 
 Exit 100 ("could not measure", never a pass) when the status file is missing, unreadable or older than three
-missed cycles, so a dead timer is red. **Placement:** the check reads a file on the server's guest, so the
+missed cycles (for the sender: 3 hours, or nothing sent yet), so a dead timer is red. **Placement:** the check reads a file on the server's guest, so the
 invariants runner that evaluates these runs there (or reads a copy of `status/fleet.json`: the script takes
 the path as its second argument). A client list keeps each client's last-known state, so a rotated authority
 still shows populated: `clients-fresh` is the test that notices, and `health` names the cause.
@@ -214,6 +282,7 @@ explicitly that the client keeps no data of its own.
 |---|---|---|
 | `secret:velociraptor/admin-password` | provider | the administrator's GUI password, set on the first start only |
 | `secret:velociraptor/client-config` | granted | the client configuration the server generated (`client/client.config.yaml`): the authority, the dial addresses and the nonce, **no private key**. The overlay copies it into the secret store after the server's first run; the endpoint role reads it |
+| `secret:velociraptor/lake-password` | provider | the lake login's password, read only where the sender is switched on |
 
 The server's own configuration (with the authority's private key) and the hunt principal's credential are
 **not** in the secret store: they are generated on the server, live on its data volume (0600) and travel only
@@ -296,7 +365,8 @@ first; the start guard keeps the configuration, so the new image cannot rotate t
   log pipeline's agent runs as, and for the endpoints a per-host `velociraptor_client_logical_id`.
 - The registry row (`endpoint-forensics`) exactly as bound, and the two secrets above in the store.
 - The invariants runner placed on the server's guest, or a copy of the status file given to it.
-- A consumer of `results/hunts/*.jsonl`, if the site wants the rows anywhere else (none ships with this).
+- For the rows in the lake: the list under "The hunt results in the lake". Anywhere else: a consumer of
+  `results/hunts/*.jsonl` (none ships).
 - `grants`: none for this module's own egress (none declared). The GUI's edge route, if the site wants one, needs
   `grants.public_routes` like any row.
 - A **conformance** config for the probe: `ca_file` (the authority from the client configuration, written to a

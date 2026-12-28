@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: Apache-2.0
+# Also run by the module's removal. On a host that never had the sender, only the status file is new.
+- name: Find out whether the sender's timer is installed
+  ansible.builtin.stat:
+    path: "{{ velociraptor_server_unit_dir }}/hnx-velociraptor-server-lake.timer"
+  register: velociraptor_server_lake_timer
+
+- name: Disable the timer of a sender that was switched off
+  ansible.builtin.command:
+    argv: ["{{ velociraptor_server_systemctl_cli }}", disable, --now, hnx-velociraptor-server-lake.timer]
+  when: velociraptor_server_lake_timer.stat.exists and not ansible_check_mode
+  changed_when: true
+
+# a run that is under way goes on after its timer is gone, and holds its user
+- name: Stop the sender's run
+  ansible.builtin.command:
+    argv: ["{{ velociraptor_server_systemctl_cli }}", stop, hnx-velociraptor-server-lake.service]
+  when: velociraptor_server_lake_timer.stat.exists and not ansible_check_mode
+  changed_when: true
+
+- name: Remove the sender's units, script, settings, credentials and key
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ velociraptor_server_unit_dir }}/hnx-velociraptor-server-lake.timer"
+    - "{{ velociraptor_server_unit_dir }}/hnx-velociraptor-server-lake.service"
+    - "{{ velociraptor_server_lake_config_dir }}/credentials.env"
+    - "{{ velociraptor_server_lake_config_dir }}/settings.env"
+    - "{{ velociraptor_server_lake_config_dir }}/lake-ca.pem"
+    - "{{ velociraptor_server_lake_config_dir }}/schemas/hunts.v1.json"
+    - "{{ velociraptor_server_lake_config_dir }}/schemas"
+    - "{{ velociraptor_server_lake_config_dir }}"
+    - "{{ velociraptor_server_lake_script }}"
+    # the key of the masked rows' items: a later sender could not read this user's file
+    - "{{ velociraptor_server_data_root }}/lake/item.key"
+
+- name: Reload systemd (the units are gone)
+  ansible.builtin.command:
+    argv: ["{{ velociraptor_server_systemctl_cli }}", daemon-reload]
+  when: velociraptor_server_lake_timer.stat.exists and not ansible_check_mode
+  changed_when: true
+
+- name: The status file's directory
+  ansible.builtin.file:
+    path: "{{ velociraptor_server_data_root }}/lake"
+    state: directory
+    owner: "{{ velociraptor_server_owner }}"
+    group: "{{ velociraptor_server_group }}"
+    mode: "0755"
+
+- name: Say that nothing is sent
+  ansible.builtin.copy:
+    dest: "{{ velociraptor_server_data_root }}/lake/status.json"
+    content: |
+      {"enabled": false}
+    owner: "{{ velociraptor_server_owner }}"
+    group: "{{ velociraptor_server_group }}"
+    mode: "0644"
+
+- name: Remove the sender's user and group
+  when: velociraptor_server_lake_manage_accounts | bool
+  block:
+    - name: The user
+      ansible.builtin.user:
+        name: "{{ velociraptor_server_lake_account }}"
+        state: absent
+    - name: The group
+      ansible.builtin.group:
+        name: "{{ velociraptor_server_lake_account }}"
+        state: absent

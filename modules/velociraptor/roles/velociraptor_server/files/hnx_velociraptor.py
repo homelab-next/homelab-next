@@ -456,8 +456,9 @@ def _marks(cfg) -> dict[str, dict]:
 
 
 def _write_mark(cfg, hunt_id: str, mark: dict, marks: dict) -> None:
+    # no mode: the marks' directory decides whether the results group (the lake sender) reads them
     atomic_write(Path(cfg["state_dir"]) / "marks" / f"{hunt_id}.json",
-                 json.dumps(mark, sort_keys=True) + "\n", 0o600)  # fmt: skip
+                 json.dumps(mark, sort_keys=True) + "\n")  # fmt: skip
     marks[hunt_id] = mark
 
 

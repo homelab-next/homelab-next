@@ -2636,6 +2636,7 @@
         "timer:trivy/scan",
         "timer:vector/hnx-vector-liveness",
         "timer:velociraptor_server/cycle",
+        "timer:velociraptor_server/lake",
         "timer:vulnerability_scanner/export",
         "timer:vulnerability_scanner/feeds",
         "timer:vulnerability_scanner/scan",
@@ -4567,11 +4568,12 @@
       },
       "fixture_arg": "--control",
       "id": "velociraptor-check",
-      "inputs": "the status file written by the module's hunt cycle (the criterion's name and, optionally, a path); or --control with a recorded status file",
+      "inputs": "the status file written by the module's hunt cycle or lake sender (the criterion's name and, optionally, a path); or --control with a recorded status file",
       "installs_to": "/usr/local/libexec/homelabnext/hnx-velociraptor-check",
       "invariant": [
         "velociraptor/clients-enrolled",
         "velociraptor/clients-fresh",
+        "velociraptor/results-in-lake",
         "velociraptor/service-up"
       ],
       "kind": "check",
@@ -4579,7 +4581,7 @@
       "outputs": "one line of evidence",
       "owner": "platform",
       "path": "modules/velociraptor/roles/velociraptor_server/files/hnx_velociraptor_check.py",
-      "purpose": "Decide whether the endpoint-forensics server is up, has clients enrolled and has heard from one recently, from the status file the hunt cycle writes.",
+      "purpose": "Decide whether the endpoint-forensics server is up, has clients enrolled and has heard from one recently, from the status file the hunt cycle writes, and whether the hunt results a site sends to the lake are all there, from the sender's status file.",
       "status": "active",
       "trigger": [
         "role:velociraptor_server"
@@ -4604,6 +4606,27 @@
       "trigger": [
         "timer:velociraptor_server/cycle",
         "role:velociraptor_server"
+      ]
+    },
+    {
+      "exit": {
+        "0": "every row of every result file is in the lake",
+        "1": "a hunt's rows are not all in the lake (the next run sends the file again)",
+        "2": "refused before anything was read (a missing or malformed setting)"
+      },
+      "id": "velociraptor-lake",
+      "inputs": "run; environment HNX_VL_* and HNX_SECRET_*, the endpoints HNX_ENDPOINT_LAKE_QUERY and HNX_ENDPOINT_LAKE_CATALOG; the results and marks directories of the hunt cycle; runs under the hnx runtime release python",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-velociraptor-lake",
+      "kind": "job",
+      "language": "python",
+      "outputs": "rows written through LakeClient.write_batch; the status file (per hunt, counts only); one line per problem on stderr, never a row or a value",
+      "owner": "platform",
+      "path": "modules/velociraptor/roles/velociraptor_server/files/hnx_velociraptor_lake.py",
+      "purpose": "Append the rows of the baseline hunts' result files to endpoint_forensics.hunts through the lake library, credentials masked, and record for each hunt how many of its rows the lake holds.",
+      "status": "active",
+      "trigger": [
+        "role:velociraptor_server",
+        "timer:velociraptor_server/lake"
       ]
     },
     {

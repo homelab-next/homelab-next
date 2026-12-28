@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# The platform/lake_table record of endpoint_forensics.hunts, the capability's table: the module of
+# the selected endpoint-forensics provider is its sole writer (ADR-0049 decisions 3 and 4). It holds
+# accounts, keys, sudo rules and scheduled commands of every hunted machine: red.
+id: table:endpoint_forensics.hunts
+owner: velociraptor
+schema: roles/velociraptor_server/files/schemas/hunts.v1.json
+retention_days: 400
+tlp: red
+maintenance:
+  compact: true
+  expire_snapshots_days: 7
+freshness:
+  cadence: batch
+  stale_after_s: 172800
