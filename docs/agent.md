@@ -1,6 +1,6 @@
 ---
 summary: Agent profiles under a policy ceiling, schemas, context packs, session access, keyring, memory, broker contracts and the tool-result envelope.
-summary_of: outline:sha256:fd7dad21ebc75c28
+summary_of: outline:sha256:1c7c861403737ac8
 ---
 # Agent profiles, context packs and the broker contracts
 
