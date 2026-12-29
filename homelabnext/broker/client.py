@@ -281,16 +281,19 @@ class BrokerClient:
         modified_text: str | None = None,
         modified_param: str | None = None,
         modified_digest: str | None = None,
+        policy: Mapping[str, str] | None = None,
     ) -> dict[str, Any]:
         """File an approval for the human ``issuer``/``subject`` this relay authenticated: as
         filed, or with the approver's changes (``modified_text`` replacing the text of request
-        param ``modified_param``; a ``modified_digest`` given must be the text's sha256)."""
+        param ``modified_param``; a ``modified_digest`` given must be the text's sha256).  The
+        relay of the issuer ``policy`` passes ``policy`` instead of a change (ADR-0069)."""
         extra = {
             k: v
             for k, v in (
                 ("modified_text", modified_text),
                 ("modified_param", modified_param),
                 ("modified_digest", modified_digest),
+                ("policy", None if policy is None else dict(policy)),
             )
             if v is not None
         }

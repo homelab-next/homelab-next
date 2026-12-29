@@ -525,12 +525,12 @@ change until its ADR is accepted):
 | `agent/run_report_outcome` | 1.0 | `schemas/agent/run_report_outcome.schema.json` | draft |
 | `agent/run_report_request` | 1.0 | `schemas/agent/run_report_request.schema.json` | draft |
 | `agent/task_eval` | 1.0 | `schemas/agent/task_eval.schema.json` | draft |
-| `broker/approval` | 1.1 | `schemas/broker/approval.schema.json` | stable |
+| `broker/approval` | 1.2 | `schemas/broker/approval.schema.json` | stable |
 | `broker/audit` | 1.10 | `schemas/broker/audit.schema.json` | stable |
 | `broker/auto_decide` | 1.0 | `schemas/broker/auto_decide.schema.json` | draft |
-| `broker/decision` | 1.2 | `schemas/broker/decision.schema.json` | stable |
+| `broker/decision` | 1.3 | `schemas/broker/decision.schema.json` | stable |
 | `broker/handler` | 1.3 | `schemas/broker/handler.schema.json` | stable |
-| `broker/manifest` | 1.15 | `schemas/broker/manifest.schema.json` | stable |
+| `broker/manifest` | 1.16 | `schemas/broker/manifest.schema.json` | stable |
 | `broker/request` | 1.3 | `schemas/broker/request.schema.json` | stable |
 | `broker/risk_policy` | 1.0 | `schemas/broker/risk_policy.schema.json` | draft |
 | `codemode/execution_request` | 1.0 | `schemas/codemode/execution_request.schema.json` | draft |
@@ -552,7 +552,7 @@ change until its ADR is accepted):
 | `events/alert.created` | 1.4 | `schemas/events/alert.created.schema.json` | stable |
 | `events/case.opened` | 1.2 | `schemas/events/case.opened.schema.json` | stable |
 | `events/decision.requested` | 1.2 | `schemas/events/decision.requested.schema.json` | stable |
-| `events/decision.returned` | 1.3 | `schemas/events/decision.returned.schema.json` | stable |
+| `events/decision.returned` | 1.4 | `schemas/events/decision.returned.schema.json` | stable |
 | `events/deploy.changed` | 1.2 | `schemas/events/deploy.changed.schema.json` | stable |
 | `events/envelope` | 1.2 | `schemas/events/envelope.schema.json` | stable |
 | `events/ops.alert.firing` | 1.0 | `schemas/events/ops.alert.firing.schema.json` | stable |
@@ -648,7 +648,7 @@ change until its ADR is accepted):
 | `strategy/strategy` | 2.0 | `schemas/strategy/strategy.schema.json` | stable |
 | `telemetry/agent_span` | 1.0 | `schemas/telemetry/agent_span.schema.json` | draft |
 | `workflows/deploy` | 1.0 | `schemas/workflows/deploy.schema.json` | stable |
-| `workflows/pack` | 1.3 | `schemas/workflows/pack.schema.json` | stable |
+| `workflows/pack` | 1.4 | `schemas/workflows/pack.schema.json` | stable |
 | `workflows/stackstorm` | 1.4 | `schemas/workflows/stackstorm.schema.json` | stable |
 <!-- /hnx:gen -->
 

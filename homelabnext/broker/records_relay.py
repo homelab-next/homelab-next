@@ -38,7 +38,7 @@ from homelabnext.records.notes import (
     validate_note,
 )
 
-from . import _profile_name, approver_kind, approver_refusal, normalize_identity
+from . import _profile_name, approver_kind, approver_refusal, is_policy, normalize_identity
 from . import lanes as _lanes
 from .common import TRANSPORT_PEER, _reasoned, _reasoned_invalid, _stamp, log
 from .preconditions import EXEMPT_ACTIONS, exemption, printable
@@ -220,13 +220,15 @@ class _RecordsRelayMixin(_RecordsMixin):
         return result
 
     def _judge_person(self, approver: str, authors: tuple[str, ...] = ()) -> None:
-        """Refuse an agent; with ``authors``, judge ``approver`` as for an action's approval: on
+        """Refuse an agent and a policy; with ``authors``, judge ``approver`` as for an action's approval: on
         the manifest's list, and none of them."""
         issuer, _, subject = str(approver).partition(":")
         who, view = {"issuer": issuer, "subject": subject}, self._view()
         agents = {_profile_name(g["profile"]) for g in view.get("grants", [])}
         if approver_kind(view, who) == "agent" or normalize_identity(subject) in agents:
             raise Denied("no agent decides a record", reason="records-agent-decider")
+        if is_policy(view, who):  # listed or not: a policy's relay carries no person
+            raise Denied("no policy does what a person does", reason="approval-policy-action")
         for author in authors:
             if reason := approver_refusal(view, {"actor": author}, who):
                 raise Denied(f"{approver!r} may not decide this record", reason=reason)

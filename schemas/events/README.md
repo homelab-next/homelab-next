@@ -10,7 +10,7 @@ detection to decision to swap). Other event families are added later as separate
 | `case.opened` | `homelabnext.case.opened` |
 | `proposal.created` / `proposal.decided` | `homelabnext.proposal.created` / `.decided` |
 | `task.queued` | `homelabnext.task.queued` |
-| `decision.requested` / `decision.returned` (1.1) | `homelabnext.decision.requested` / `.returned` (1.1 adds `tier_used: agent`, an approval by an agent approver the broker manifest admits) |
+| `decision.requested` / `decision.returned` (1.1) | `homelabnext.decision.requested` / `.returned` (1.1 adds `tier_used: agent`, an approval by an agent approver the broker manifest admits; 1.4 adds `tier_used: policy`, a written policy's, ADR-0069) |
 | `scope.denied` | `homelabnext.scope.denied` (a writer tool was refused for an out-of-scope target; `docs/scope.md`) |
 | `deploy.changed` | `homelabnext.deploy.changed` (a component was released or deployed: versions and the changelog's changes; `homelabnext.events.deploy`, checklist F-15) |
 | `status.observed` | `homelabnext.status.observed` (one status observation, `schemas/status/observation.schema.json`; collectors publish it, the status hub consumes it: `docs/status.md`, ADR-0013) |

@@ -9,7 +9,9 @@ uid through the manifest (``schemas/broker/manifest`` 1.8):
 * ``approval_relays: [{uid | user, issuer}]`` - a process that authenticated a human (the hub
   behind the SSO front door, stage 2b) and files approvals and denials for that human, for its
   one issuer.  The manifest's approver rules (allowlist, no self-approval, no agent approver)
-  still apply to the human it names;
+  still apply to the human it names.  The relay of the issuer ``policy`` (ADR-0069) carries no
+  human: ``approve`` (with ``policy``) and ``pending`` (its actions' rows) alone, ``deny`` refused,
+  no reserved connection and no exemption from the refusal limit;
 * ``codemode.runners: [{uid | user, service}]`` (1.7) - the Code Mode runner: it asks for a
   capability token for a ``codemode.execute`` whose handler is running, and spends it;
 * ``codemode.sandboxes: [{uid | user, sandbox_id?}]`` (1.7) - a sandbox: it may only present a
@@ -55,7 +57,7 @@ op                        peer    fields
 ``approvals-waiting``     caller  - (only a caller with ``approvals_view``, manifest 1.12)
 ``approve`` / ``deny``    relay   ``request_id``, ``approver: {issuer, subject}``, ``note``;
                                   ``approve`` also ``modified_text``,
-                                  ``modified_param``, ``modified_digest``
+                                  ``modified_param``, ``modified_digest``, ``policy``
 ``pending``               relay   -
 ``agents``                operator -
 ``audit``                 relay   ``action``, ``caller``, ``outcome``, ``operation``,
@@ -134,7 +136,7 @@ from typing import Any
 
 from conformance.protocols.broker import BrokerError, Denied, InvalidArguments
 
-from . import approval_note_max
+from . import POLICY_ISSUER, approval_note_max
 from .records_relay import AUDITED_AS as _RECORDS_AUDITED_AS
 from .records_relay import RECORDS_RELAY_OPS
 from .service import TRANSPORT_PEER, BrokerService, ManifestError
@@ -211,7 +213,15 @@ RUN_FIELDS = frozenset({"trace", "run_token"})
 #: what an approval relay may ask
 RELAY_OPS: dict[str, frozenset[str]] = {
     "approve": frozenset(
-        {"request_id", "approver", "note", "modified_text", "modified_param", "modified_digest"}
+        {
+            "request_id",
+            "approver",
+            "note",
+            "modified_text",
+            "modified_param",
+            "modified_digest",
+            "policy",
+        }
     ),
     "deny": frozenset({"request_id", "approver", "note"}),
     "pending": frozenset(),
@@ -222,6 +232,9 @@ RELAY_OPS: dict[str, frozenset[str]] = {
     "fleet-start": frozenset({"approver"}),
     "health": frozenset(),
 }
+#: what the relay of the issuer ``policy`` may ask of :data:`RELAY_OPS` (ADR-0069): it is no
+#: person.  ``deny`` is let through to be refused by the service, which names the request
+POLICY_RELAY_OPS = frozenset({"approve", "deny", "pending"})
 #: what an operator (manifest 1.8 ``operators``) may ask
 OPERATOR_OPS: dict[str, frozenset[str]] = {
     "agents": frozenset(),
@@ -615,7 +628,8 @@ def handle_request(
             return stopped
         # relays (a person's decisions) and the Code Mode runner (it acts for every agent: one
         # program's refusals must not lock the others out) are exempt
-        limited = limiter if who is None or who.role not in ("relay", "runner") else None
+        person = who is not None and who.role == "relay" and who.issuer != POLICY_ISSUER
+        limited = None if person or (who is not None and who.role == "runner") else limiter
         key: Hashable = uid
         if limited is not None and who is not None and who.role == "sandbox":
             key, limited = _sandbox_key(svc, uid, bearer, limited)
@@ -709,6 +723,17 @@ def _handle(
             else "not-a-caller"
         )
         return _refuse(svc, who, uid, op, "denied", reason, f"this peer may not {op}", body)
+    if who.role == "relay" and who.issuer == POLICY_ISSUER and op not in POLICY_RELAY_OPS:
+        return _refuse(
+            svc,
+            who,
+            uid,
+            op,
+            "denied",
+            "approval-policy-action",
+            f"a policy's relay may not {op}",
+            body,
+        )
     if op == "approvals-waiting" and not who.approvals_view:
         return _refuse(
             svc,
@@ -896,6 +921,8 @@ def _relay_op(svc: BrokerService, who: Identity, op: str, body: Mapping[str, Any
     if op == "fleet-start":
         return svc.fleet_start(_approver(who, body))
     if op == "pending":
+        if who.issuer == POLICY_ISSUER:
+            return {"requests": svc.policy_pending()}
         # the notes' number goes with the requests, for one count of what waits for a person
         notes = svc.notes_waiting()
         return {"requests": svc.pending()} | ({} if notes is None else {"notes": notes})
@@ -925,7 +952,10 @@ def _relay_op(svc: BrokerService, who: Identity, op: str, body: Mapping[str, Any
     for k, v in mod.items():  # type only here; the service judges the text, param and digest
         if v is not None and not isinstance(v, str):
             raise _BadField(f"{k} is a string")
-    return svc.approve(rid, approver, note=note, **mod)
+    policy = body.get("policy")
+    if policy is not None and not isinstance(policy, Mapping):
+        raise _BadField("policy is an object")
+    return svc.approve(rid, approver, note=note, policy=policy, **mod)
 
 
 # ---------------------------------------------------------------- the socket server
@@ -1068,7 +1098,8 @@ class _UnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         except OSError:
             return self.broker.slots, None
         who = self.broker.peers.lookup(uid)
-        if who is not None and who.role == "relay":
+        # a policy's relay is no person's: it takes no connection kept for the hub
+        if who is not None and who.role == "relay" and who.issuer != POLICY_ISSUER:
             return self.broker.relay_slots, None
         return self.broker.slots, uid
 

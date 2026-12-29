@@ -1129,3 +1129,11 @@ def test_the_count_asks_with_a_shorter_patience_than_the_page(tmp_path):
     assert site._count_client is not site.client
     assert site._count_client.timeout_s == min(COUNT_TIMEOUT_S, SETTINGS.timeout_s)
     assert site.waiting() is None  # no broker listens there
+
+
+def test_a_policys_approval_is_not_shown_as_a_persons():
+    rec = {"caller": "policy:vault-auto-decide", "at": "2026-01-15T10:00:00Z"}
+    before, who, _after = ApprovalsSite.state_words("approved", rec, 0.0)
+    assert before == "Approved by no person, by the written policy " and who == "vault-auto-decide"
+    person = ApprovalsSite.state_words("approved", rec | {"caller": "sso:operator-one"}, 0.0)
+    assert person[:2] == ("Approved by ", "sso:operator-one")

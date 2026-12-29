@@ -1,0 +1,14 @@
+{
+  "data": {
+    "confidence": 1.0,
+    "decision_id": "req-0001",
+    "tier_used": "policy",
+    "verdict": "accept"
+  },
+  "id": "evt-0002-policy",
+  "source": "svc:broker",
+  "specversion": "1.0",
+  "subject": "req-0001",
+  "time": "2026-01-01T00:00:00Z",
+  "type": "homelabnext.decision.returned"
+}

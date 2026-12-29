@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.example.internal/homelabnext/broker/decision/1.2",
+  "$id": "https://schemas.example.internal/homelabnext/broker/decision/1.3",
   "title": "Broker decision",
-  "description": "The broker's verdict on one request. reason is a closed vocabulary so audits can count denials by cause. In shadow mode the verdict is recorded but enforced is false; in enforce mode enforced is true. 1.1 adds the reasons approval-approver-not-allowed, approval-agent-approver, approval-time-invalid and approval-replayed. 1.2 adds the reason not-request-owner and the optional operation (execute, read, cancel) and caller, for decisions on reading or cancelling an existing request: only the request's actor may.",
+  "description": "The broker's verdict on one request. reason is a closed vocabulary so audits can count denials by cause. In shadow mode the verdict is recorded but enforced is false; in enforce mode enforced is true. 1.1 adds the reasons approval-approver-not-allowed, approval-agent-approver, approval-time-invalid and approval-replayed. 1.2 adds the reason not-request-owner and the optional operation (execute, read, cancel) and caller, for decisions on reading or cancelling an existing request: only the request's actor may. 1.3 adds the reasons of a written policy's approval (ADR-0069).",
   "type": "object",
   "properties": {
     "request_id": {
@@ -35,7 +35,15 @@
         "approval-agent-approver",
         "approval-time-invalid",
         "approval-replayed",
-        "not-request-owner"
+        "not-request-owner",
+        "approval-policy-action",
+        "approval-policy-fields",
+        "approval-policy-digest",
+        "approval-policy-modified",
+        "approval-policy-scope",
+        "approval-policy-off",
+        "approval-policy-emergency",
+        "fleet-stopped"
       ]
     },
     "mode": {

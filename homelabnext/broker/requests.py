@@ -304,6 +304,9 @@ class _RequestsMixin:
 
         # a request the gate stored as waiting keeps waiting, whatever the gate says today
         decision = judge_again(True if rec.get("gate_held") else None)
+        off = self._policy_voided(approval)
+        if off and decision["reason"] == "approved":  # a switch set since the policy approved
+            decision = dict(decision, verdict="deny", reason=off)
         # judged again under today's policy (ADR-0054 decision 12): what is operator_only now
         # is refused whatever was approved
         judged = self._judge(
@@ -328,6 +331,8 @@ class _RequestsMixin:
                 raise Denied(judged.message(req["action"]), reason=judged.refuse)
             if not held and judged.approval_required is not None:
                 decision = judge_again(judged.approval_required)
+                if off and decision["reason"] == "approved":
+                    decision = dict(decision, verdict="deny", reason=off)
         if not enforce:
             return self._shadow(caller, act, req, decision, "run")
         if decision["verdict"] != "allow":
@@ -377,6 +382,10 @@ class _RequestsMixin:
             # read again before the claim: a stop set meanwhile leaves the request pending and its
             # approval unused
             self.refuse_if_stopped(caller, "run", req["action"], request_id)
+            # and the policy's switches, for a policy's approval
+            if decision["reason"] == "approved" and (off := self._policy_voided(approval)):
+                self._audit(caller, req["action"], "run", "denied", reason=off, **extra)
+                raise Denied(f"request {request_id!r} may not run: {off}", reason=off)
             if not rec.get("counted"):  # filed outside any run: running it is this run's request
                 self._take_run(caller, req, "run", req["params"], act.spec)
             self._started(caller, act, req, args, "run")

@@ -145,6 +145,7 @@ from . import (
     check_manifest_handlers,
     decide,
     normalize_identity,
+    policy_approver_problems,
     request_digest,
     validation,
 )
@@ -508,7 +509,7 @@ def validate_manifest(
         elif a["handler"] != RECALL_STATUS_HANDLER:
             exec_actions.append(a)
     problems += check_manifest_handlers({"actions": exec_actions}, docs)
-    problems += _peer_problems(manifest)
+    problems += _peer_problems(manifest) + policy_approver_problems(manifest)
     problems += codemode_runner_problems(manifest)
     problems += run_problems(manifest, docs)
     return docs, problems
