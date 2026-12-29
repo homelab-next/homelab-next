@@ -11,13 +11,20 @@ needs the current ``lockVersion``, else 409), the collection filters the adapter
 (``type``, ``status``, ``customFieldN`` -- only on a field marked filterable, else 400 --
 ``updatedAt <>d``; ``status`` takes ``=``, ``o`` open, ``c`` closed and ``*`` all) with ``sortBy`` and
 ``offset``/``pageSize`` paging, and relations (create,
-list by ``involved``, delete).  Like OpenProject, a work-package collection requested with no
-``filters`` parameter at all applies the default ``[{"status":{"operator":"o"}}]``: open work
-packages only.  Times have second precision, like OpenProject; ``tick`` seconds
-pass per write (``tick=0`` keeps every write in one second, for cursor tests).  Requests need
-``Authorization: Basic apikey:<token>`` (401 otherwise).  ``fail_next(n, status)`` answers the
-next ``n`` requests with ``status`` (retry tests); ``fail_after_next(n, status)`` applies the next
-``n`` requests and then answers ``status`` (a write that landed before the error).
+list by ``involved``, delete).  Like OpenProject: a ``precedes`` relation is stored as ``follows``
+from the other end; deleting a work package deletes its relations; and a
+work-package collection requested with no ``filters`` parameter at all applies the default
+``[{"status":{"operator":"o"}}]``, open work packages only.  Times have second precision;
+``tick`` seconds pass per write (``tick=0`` keeps every write in one second, for cursor tests).
+As seen on a 15.5.1 server: ``lockVersion`` of a new work package is 1; a ``follows`` relation
+moves its successor's; a work package that gets a child with dates, or loses one, is scheduled
+automatically (its dates are its children's and its own ``dueDate`` is not taken unless
+``scheduleManually`` is sent) and its ``lockVersion`` moves by two; a due date on a weekend moves
+to Monday unless ``ignoreNonWorkingDays`` is sent; a ``startDate`` after the due date is refused;
+no relation joins a work package and its parent; and deleting a work package that has children
+is answered 409 (a server did so for one tree and deleted others: the stand-in always does, so
+that a caller deletes the children first).  A second relation between two work packages is
+refused as the product refuses it.
 """
 
 from __future__ import annotations
@@ -45,6 +52,7 @@ STATUSES = (
 )  # fmt: skip
 EXT_CF, STATE_CF = "customField3", "customField7"
 _EPOCH = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
+_CIRCULAR = "This relation would create a circular dependency."
 
 
 def recorded_setup() -> dict[str, Any]:
@@ -96,7 +104,13 @@ class _Error(Exception):
 
 
 class FakeOpenProject:
-    def __init__(self, *, setup: dict[str, Any] | None = None, tick: int = 1, max_page: int = 1000):
+    def __init__(
+        self,
+        *,
+        setup: dict[str, Any] | None = None,
+        tick: int = 1,
+        max_page: int = 1000,
+    ):
         self.setup = setup if setup is not None else recorded_setup()
         self.tick, self.max_page = tick, max_page
         self.wps: dict[int, dict[str, Any]] = {}
@@ -188,9 +202,14 @@ class FakeOpenProject:
         raise _Error(400, "InvalidQuery", f"unsupported filter {name} {op}")
 
     def _apply(self, wp: dict[str, Any], body: dict[str, Any]) -> None:
-        for k in ("subject", "dueDate"):
+        for k in ("subject", "scheduleManually", "ignoreNonWorkingDays"):
             if k in body:
                 wp[k] = body[k]
+        for k in ("startDate", "dueDate"):
+            if k in body and wp["scheduleManually"]:
+                wp[k] = body[k] if wp["ignoreNonWorkingDays"] else _working(body[k])
+        if wp["startDate"] and wp["dueDate"] and wp["startDate"] > wp["dueDate"]:
+            raise _Error(422, "MultipleErrors", "Multiple field constraints have been violated.")
         if "description" in body:
             wp["description"] = {"format": "markdown", "raw": (body["description"] or {}).get("raw", ""), "html": ""}  # fmt: skip
         for k, v in body.items():
@@ -273,7 +292,14 @@ class FakeOpenProject:
                 new["lockVersion"] += 1
                 new["updatedAt"] = self._now()
                 self.wps[wp["id"]] = new
+                before, after = _parent(wp), _parent(new)
+                if before != after or wp["dueDate"] != new["dueDate"]:
+                    for up in {before, after} - {None}:
+                        self._reschedule(up, moved=before != after)
                 return 200, self._view(new)
+        if parts[0] == "work_packages" and len(parts) == 2 and method == "DELETE":
+            self._destroy(int(parts[1]))
+            return 204, None
         if parts[0] == "work_packages" and len(parts) == 3 and parts[2] == "relations" and method == "POST":  # fmt: skip
             return 201, self._relate(int(parts[1]), body)
         if parts == ["relations"] and method == "GET":
@@ -286,27 +312,87 @@ class FakeOpenProject:
             return 204, None
         raise _Error(404, "NotFound", f"no route {method} {path}")
 
+    def _reschedule(self, wid: int, *, moved: bool) -> None:
+        """A parent takes its dates from its children."""
+        wp = self.wps.get(wid)
+        if wp is None:
+            return
+        kids = [w for w in self.wps.values() if _parent(w) == wid]
+        dates = sorted(d for w in kids for d in (w["startDate"], w["dueDate"]) if d)
+        derived = (dates[0], dates[-1]) if dates else (None, None)
+        if not dates and (wp["scheduleManually"] or not moved):
+            return
+        if not wp["scheduleManually"] and (wp["startDate"], wp["dueDate"]) == derived:
+            return
+        wp["scheduleManually"] = False
+        wp["startDate"], wp["dueDate"] = derived
+        wp["lockVersion"] += 2
+        wp["updatedAt"] = self._now()
+
+    def _destroy(self, wid: int) -> None:
+        if any(_parent(w) == wid for w in self.wps.values()):
+            raise _Error(
+                409,
+                "UpdateConflict",
+                "Could not update the resource because of conflicting modifications.",
+            )
+        up = _parent(self.wps.pop(wid))
+        if up in self.wps:
+            self._reschedule(up, moved=True)
+        ends = f"{API}/work_packages/{wid}"
+        for rid, rel in list(self.relations.items()):
+            if ends in (rel["_links"]["from"]["href"], rel["_links"]["to"]["href"]):
+                del self.relations[rid]
+
     def _create(self, p: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
         tid = int(str(((body.get("_links") or {}).get("type") or {}).get("href", "/0")).rsplit("/", 1)[-1])  # fmt: skip
         if self._type_names().get(tid) not in p["types"]:
             raise _Error(422, "PropertyConstraintViolation", "Type is not set to one of the allowed values.")  # fmt: skip
         now = self._now()
         wp = {
-            "_type": "WorkPackage", "id": next(self._ids), "lockVersion": 0, "subject": "",
+            "_type": "WorkPackage", "id": next(self._ids), "lockVersion": 1, "subject": "",
+            "startDate": None, "scheduleManually": True, "ignoreNonWorkingDays": False,
             "description": {"format": "markdown", "raw": "", "html": ""}, "dueDate": None,
             "createdAt": now, "updatedAt": now,
             "_links": {"project": {"href": f"{API}/projects/{p['id']}"}, "parent": {"href": None}},
         }  # fmt: skip
         self._apply(wp, body)
         self.wps[wp["id"]] = wp
+        if (up := _parent(wp)) and wp["dueDate"]:
+            self._reschedule(up, moved=True)
         return self._view(wp)
+
+    def _refuse_second(self, src: int, to: int) -> None:
+        """The product's two answers to a second relation between two work packages."""
+        ends = (f"{API}/work_packages/{src}", f"{API}/work_packages/{to}")
+        for rel in self.relations.values():
+            had = (rel["_links"]["from"]["href"], rel["_links"]["to"]["href"])
+            if had == ends:
+                raise _Error(
+                    422, "MultipleErrors", "Multiple field constraints have been violated."
+                )
+            if had == ends[::-1]:
+                raise _Error(422, "PropertyConstraintViolation", _CIRCULAR)
 
     def _relate(self, src: int, body: dict[str, Any]) -> dict[str, Any]:
         to = str(((body.get("_links") or {}).get("to") or {}).get("href", "")).rsplit("/", 1)[-1]
         if src not in self.wps or not to.isdigit() or int(to) not in self.wps or int(to) == src:
             raise _Error(422, "PropertyConstraintViolation", "Related work package is invalid.")
+        kind, to = body.get("type", "relates"), int(to)
+        if kind == "precedes":  # stored the other way round, as Relation#reverse_if_needed does
+            kind, src, to = "follows", to, src
+        if _parent(self.wps[src]) == to or _parent(self.wps[to]) == src:
+            raise _Error(
+                422,
+                "PropertyConstraintViolation",
+                "This relation would create a circular dependency.",
+            )
+        self._refuse_second(src, to)
+        if kind == "follows":  # the successor is touched
+            self.wps[src]["lockVersion"] += 1
+            self.wps[src]["updatedAt"] = self._now()
         rel = {
-            "_type": "Relation", "id": next(self._rel_ids), "type": body.get("type", "relates"),
+            "_type": "Relation", "id": next(self._rel_ids), "type": kind,
             "description": body.get("description") or "",
             "_links": {"from": {"href": f"{API}/work_packages/{src}"}, "to": {"href": f"{API}/work_packages/{to}"}},
         }  # fmt: skip
@@ -367,6 +453,21 @@ class FakeOpenProject:
                 self._do("DELETE")
 
         return Handler
+
+
+def _parent(wp: dict[str, Any]) -> int | None:
+    href = wp["_links"]["parent"].get("href")
+    return int(href.rsplit("/", 1)[-1]) if href else None
+
+
+def _working(day: str | None) -> str | None:
+    """The next weekday, as OpenProject's default working days move a date."""
+    if not day:
+        return day
+    date = dt.date.fromisoformat(day)
+    return (
+        date + dt.timedelta(days=(7 - date.weekday()) % 7 if date.weekday() > 4 else 0)
+    ).isoformat()
 
 
 def _err(status: int, ident: str, message: str) -> dict[str, Any]:

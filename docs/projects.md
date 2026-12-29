@@ -1,6 +1,6 @@
 ---
 summary: 'Projects as the sixteenth capability: the model and board rules, the Markdown reference, hub page, events, links to strategy records, the OpenProject adapter.'
-summary_of: outline:sha256:9ee268305d99cf75
+summary_of: outline:sha256:66575207ad7877f6
 ---
 # Projects: project management as a capability
 
@@ -65,8 +65,8 @@ Every item has:
    one-line result and the date.
 5. **Blocks hold.** An item does not finish while an unfinished item `blocks` it.
 6. **Links resolve.** A record link names a uid the strategy seam knows; a dependency names an
-   existing step or task; nothing links to itself; `blocks`, `precedes` and `parent` never form
-   a cycle.
+   existing step or task; nothing links to itself; `blocks` and `precedes`, taken together, form
+   no cycle, and neither do parents.
 
 Plus the feed: `changes_since(cursor)` reports every item changed after the cursor, at least at
 its latest version (`None` is a snapshot of every item); each change becomes a
@@ -179,13 +179,35 @@ viewer_roles: [Reader]
 |---|---|
 | item | a work package of type `Project`, `Step` or `Task` in `work_project` |
 | `uid` | custom field **External key** (Text, filterable) |
-| `version` | `lockVersion + 1` |
+| `version` | kept in **hnx state** (see below) |
 | project, parent | the work package parent (a step's is its project's work package) |
 | status | the status of that name (`To do`, `In progress`, `Blocked`, `Done`, `Cancelled`, `Open`, `Closed`) |
 | title, description, due | `subject`, `description`, `dueDate` |
 | external key, assignee, result, closed on, order | custom field **hnx state** (Long text, a JSON document; it also carries a digest of the links, so a link change moves `lockVersion` and `updatedAt`) |
-| `blocks`, `precedes` | relations of those types |
+| `blocks`, `precedes` | relations of those types (OpenProject stores `precedes` as `follows`, from the other end) |
 | `supports`, `serves`, `measures`, `answers` | a `relates` relation to the record's work package in the Strategy project, the label in the relation's description (there are no custom relation types) |
+
+**What OpenProject does by itself** (seen on a 15.5.1 server, the version `modules/openproject`
+pins), and what the adapter does about it:
+
+* `lockVersion` starts at 1 and moves with no change of an item (a child gives its parent dates, a
+  `precedes` link touches the other item), so it is not the version. **hnx state** holds
+  `version`, `lock` (the `lockVersion` the write started from) and `seen`, a digest of what was
+  written; a work package edited by hand no longer matches it and reads as one version more for
+  each step `lockVersion` has moved since, so a second edit is seen too. An item an earlier release
+  wrote reads as `lockVersion + 1` until it is written again.
+* A work package with children takes its dates from them: the item's own due date is read from
+  **hnx state** then, and the board in OpenProject shows the children's.
+* A date on a non-working day is moved unless the write says `ignoreNonWorkingDays`, which every
+  write does. After an update to this release, the next write of an existing item sets it to
+  manual scheduling, so its dates no longer follow its children's.
+* Deleting a parent with its descendants can answer 409 and go on answering it: the adapter
+  deletes the deepest first.
+
+**One limit of the product:** it takes **one relation between two work packages**, whatever the
+types and either way round (422, *This relation would create a circular dependency*). The contract
+lets an item `precede` and `block` the same item; on a server the second link is refused and the
+item is left as it was. No relation joins a work package and its parent either.
 
 The whole conformance suite passes against this mapping on the recorded fake: `hnx conform run
 projects --target projects-openproject` (`conformance/targets/projects-openproject.yml`, the
@@ -194,6 +216,35 @@ adapter `homelabnext.conform.adapters.openproject:make`; copy the target with `c
 packages and relations once: right for a lab (tens to hundreds of items), not for a large
 instance. A work package made by hand in the UI has no External key; `adopt()` gives it a fresh
 uid so it becomes an item.
+
+### Export and import (leaving the product)
+
+Off unless the conformance target sets `portable: true`, with `export_ceiling: red` (the contract
+shows no labels). The format is `object-tree`: `items/<uid>.json` and `meta.json`, the same tree
+the reference fake writes. Ids, links, `version`, `created` and `updated` come back as they were;
+OpenProject cannot be told the last three, so **hnx state** keeps them.
+Proved on a 15.5.1 server: export, import into an empty project and export again gave the same
+bytes, also for an import stopped halfway and run again.
+
+**Not moved:** comments, attachments, time entries, watchers, members, wiki pages, the journal,
+fields the contract does not show, and the Strategy records (run `sync-strategy` on the new
+instance first). Work packages that are not items, and relations the contract does not show, are
+left alone; `meta.json` counts them.
+
+**An import removes every item of the work project that the export does not hold**, with that work
+package's comments, attachments and time entries. Unless the target says `disposable` or
+`allow_removal`, it is refused before the first write. It is also refused, with nothing changed, for
+what OpenProject cannot hold: two links between one pair of work packages, a link between an item
+and its parent, a link to a record the Strategy project lacks, or removing an item above a work
+package that is not an item. It is not atomic: one that stops is finished by running it again. Run
+it while nobody else writes to the work project.
+
+The account that imports needs the work project's permissions of the admin setup below. After an
+import, the change feed may name a version it has named before, and a consumer that keys on
+`(item, version)` skips it.
+
+`scratch_projects: [a, b]` (with `disposable: true`) is for conformance runs on a throwaway
+instance: each subject takes one of those work projects and **deletes every work package in it**.
 
 ### Admin setup, once (no API exists for these)
 
@@ -207,15 +258,18 @@ webhooks: an administrator does this once in the UI. `hnx projects doctor --targ
    `RFI`, `MOP`, `MOE`, and the work types `Project`, `Step`, `Task`.
 3. **Statuses** (Admin > Work packages > Status): `Active`, `Open`, `To do`, `In progress`,
    `Blocked` (open), and `Achieved`, `Retired`, `Answered`, `Expired`, `No-find`, `Done`,
-   `Cancelled`, `Closed` with *closed* ticked. Workflows: only the sync role may change the status
-   of a strategy type.
+   `Cancelled`, `Closed` with *closed* ticked. Workflows: for the work types, the work project's
+   sync role may set any of the work statuses from any other (an import needs that); only the sync
+   role may change the status of a strategy type.
 4. **Custom fields** (Admin > Custom fields): `External key` (Text, *used as a filter*, for all
    projects) and `hnx state` (Long text); enable both on every type above and in both projects.
 5. **Strategy project** (identifier `strategy`): enable the ten strategy types; members other
-   than `hnx-sync` get a view-only role (`Reader`); `hnx-sync` gets *edit work packages* and
-   *manage work package relations*.
+   than `hnx-sync` get a view-only role (`Reader`); `hnx-sync` gets a role with *view*, *add* and
+   *edit work packages*, *manage work package relations* and *manage work package hierarchies*
+   (without the last, `sync-strategy` fails: *Parent was attempted to be written but is not
+   writable*).
 6. **Work project** (identifier `lab`, or a template to copy): enable `Project`, `Step`, `Task`;
-   a Status board covers the kanban view (action boards are Community edition since 17.3).
+   give `hnx-sync` the permissions of step 5 and *delete work packages*; a Status board covers the kanban view (action boards are Community edition since 17.3).
 7. Keep **"Allow cross-project work package relations"** on (the default): work relates to
    strategy records across projects.
 8. **Webhook** (optional; Admin > API and webhooks > Webhooks): work package created/updated, all
