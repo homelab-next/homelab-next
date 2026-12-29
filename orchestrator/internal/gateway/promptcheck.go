@@ -82,13 +82,14 @@ func (s *Server) logPrompt(cl *call, d promptDecision, verdict string, extra ...
 	s.log.Warn("prompt check", append(args, extra...)...)
 }
 
-// refusePrompt holds a refused call for an operator, records it and answers.
+// refusePrompt holds a refused call for an operator, records it, counts it and answers.
 func (s *Server) refusePrompt(cl *call, d promptDecision) *apiError {
 	var extra []any
 	if d.verdict.Releasable && s.prompt.HoldDir != "" {
 		extra = []any{"held", s.prompt.Hold(cl.data, d.verdict.ClassNames())}
 	}
 	s.logPrompt(cl, d, promptegress.Refused, extra...)
+	s.counters.promptRefused(cl.alias)
 	return s.promptRefused(d.verdict)
 }
 

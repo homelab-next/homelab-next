@@ -751,6 +751,21 @@ When it fires: compare the role's bound model (the site's role table) with what 
 (`GET /v1/models` on it); `hnx_gateway_upstream_attempts_total{role=...,result="failed"}` names the failing
 deployment, and the gateway's log line `deployment failed, trying the next` gives its reason.
 
+## Gateway prompt refusal alert
+
+**`GatewayPromptRefused` (warning, always rendered, group `hnx-gateway`)** fires when the gateway's
+[prompt check](../../docs/llm-gateway.md#the-prompt-check-on-model-requests) refused a call to a role that
+leaves the lab (`hnx_gateway_prompt_refused_total{role}`) within
+`prometheus_alert_gateway_prompt_refused_window` (1h). It fires at once: nothing was sent, and the job that
+asked only lacks an answer. A gateway with no such role has no series. In `observe` mode nothing is refused,
+so nothing is counted. A refusal between a gateway restart and the next scrape is not seen: it is in the
+log only.
+
+When it fires: the gateway's log line `prompt check` with `verdict=refused` names the caller, the classes
+and the digest. If the gateway holds refused prompts (`hold_dir`), `hnx prompt-check held --settings FILE`
+lists them, and an operator looks at one and releases it once (`show` and `release <sha256> --by NAME`);
+the caller then sends the same request again. If the refusal was right, nothing needs doing.
+
 ## Gateway backend probes
 
 A role-level alert cannot see one dead backend of a role that has several: the gateway routes around it,

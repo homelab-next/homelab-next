@@ -213,6 +213,8 @@ prometheus_inference_metric_prefix: ""
 prometheus_alert_gateway_role_window: 6h
 prometheus_alert_gateway_role_min_failures: 5
 prometheus_alert_gateway_role_for: 15m
+# GatewayPromptRefused (warning): the prompt check refused a call to a role that leaves the lab within this window
+prometheus_alert_gateway_prompt_refused_window: 1h
 # Gateway backend probes (README "Gateway backend probes"), off by default; needs prometheus_probes_enabled
 # (the blackbox exporter). The target list is every LOCAL deployment of every model role, read from the
 # configuration the generator renders from the site's gateway spec (the same spec and command the gateway

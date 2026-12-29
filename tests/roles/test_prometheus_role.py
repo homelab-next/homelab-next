@@ -3181,6 +3181,60 @@ def test_a_malformed_gateway_rule_setting_is_refused(tmp_path, over):
     assert render(tmp_path, **over).returncode != 0
 
 
+_PROMPT_REFUSED = """\
+          - exp_labels: {severity: warning, role: far}
+            exp_annotations:
+              summary: "model role far: the prompt check refused a call in the last 1h: nothing was sent and the job that asked got no answer"
+              runbook: "modules/prometheus/README.md#gateway-prompt-refusal-alert: the gateway's log line 'prompt check' with verdict=refused names the caller, classes and digest; a held prompt is listed by hnx prompt-check held and an operator releases it once with hnx prompt-check release; if the refusal was right, nothing needs doing"
+"""  # fmt: skip
+
+PROMPT_REFUSED_TESTS = f"""\
+rule_files: [/etc/prometheus/rules.yml]
+evaluation_interval: 1m
+tests:
+  - name: the first refusal fires at once and clears when it leaves the window
+    interval: 1m
+    input_series:
+      - {{series: 'hnx_gateway_prompt_refused_total{{job="inference", role="far"}}', values: '0x9 1x120'}}
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: GatewayPromptRefused
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: GatewayPromptRefused
+        exp_alerts:
+{_PROMPT_REFUSED}      - eval_time: 90m
+        alertname: GatewayPromptRefused
+        exp_alerts: []
+  - name: a counter that stays where it is, and a restart back to 0, stay quiet
+    interval: 1m
+    input_series:
+      - {{series: 'hnx_gateway_prompt_refused_total{{job="inference", role="quiet"}}', values: '0x120'}}
+      - {{series: 'hnx_gateway_prompt_refused_total{{job="inference", role="old"}}', values: '3x60 0x60'}}
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: GatewayPromptRefused
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: GatewayPromptRefused
+        exp_alerts: []
+"""
+
+
+def test_the_refused_prompt_rule_fires_on_the_first_refusal_and_stays_quiet_without_one(tmp_path):
+    _rule_unit_test(tmp_path, PROMPT_REFUSED_TESTS)
+
+
+def test_the_refused_prompt_window_is_a_setting(tmp_path):
+    assert render(tmp_path, prometheus_alert_gateway_prompt_refused_window="6h").returncode == 0
+    rules = (tmp_path / "data/config/rules.yml").read_text()
+    assert "increase(hnx_gateway_prompt_refused_total[6h])) > 0" in rules
+
+
+def test_a_malformed_refused_prompt_window_is_refused(tmp_path):
+    assert render(tmp_path, prometheus_alert_gateway_prompt_refused_window="soon").returncode != 0
+
+
 # ----------------------------------------------------------------------------- gateway backend probes
 # (README "Gateway backend probes"). On 2026-12-07 one of four main-reasoner backends was dead for 49 min:
 # the gateway routed around it and the role never failed a call, so only a per-backend probe sees it. The
