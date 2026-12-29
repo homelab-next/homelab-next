@@ -1,0 +1,26 @@
+{
+  "id": "profile:watcher",
+  "persona": "persona:analyst",
+  "skills": [
+    "skill:summarise"
+  ],
+  "capabilities": [],
+  "model_role": "mdl:fast-classifier",
+  "mcp": [
+    "uptime"
+  ],
+  "mcp_ceiling": [
+    "uptime"
+  ],
+  "memory_scopes": [
+    "watcher"
+  ],
+  "data_tier": "local-only",
+  "budgets": {
+    "max_input_tokens": 16000,
+    "max_output_tokens": 1000,
+    "max_runtime_s": 300,
+    "max_tool_calls": 10
+  },
+  "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+}

@@ -24,3 +24,11 @@ ceilings:
     tlp_ceiling: red
     model_role: mdl:fast-classifier
     budgets: {max_input_tokens: 32000, max_output_tokens: 2000, max_runtime_s: 600, max_tool_calls: 20}
+  profile:watcher:
+    mcp: [uptime]
+    capabilities: []
+    tier: read
+    data_tier: local-only
+    tlp_ceiling: red
+    model_role: mdl:fast-classifier
+    budgets: {max_input_tokens: 16000, max_output_tokens: 1000, max_runtime_s: 300, max_tool_calls: 10}

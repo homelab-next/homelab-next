@@ -256,7 +256,7 @@ def test_the_broker_docs_show_the_rendered_entry():
 @pytest.mark.static
 def test_orchestrator_catalog_and_grants_are_its_format():
     r = clients.render_spec(SPECS / "orchestrator.yml")
-    catalog, grants = r.outputs
+    catalog, grants, _watcher = r.outputs
     kinds = yaml.safe_load(catalog.text)["kinds"]
     assert kinds["notes"] == {
         "allowed_env": ["NOTES_MODE", "NOTES_WRITABLE_PREFIX"],
@@ -645,7 +645,10 @@ def _orch_copy(tmp_path: Path) -> Path:
 def test_the_orchestrator_refuses_a_granted_remote_server(tmp_path):
     lake = _lean(tmp_path, mcp=["notes", "records", "lake"],
                  mcp_ceiling=["notes", "records", "lake"])  # fmt: skip
-    with pytest.raises(clients.RenderError, match="a streamable-http server; orchestrator"):
+    with pytest.raises(
+        clients.RenderError,
+        match="a streamable-http server the orchestrator cannot have: it needs header",
+    ):
         clients.render_profile(CATALOG, lake, "orchestrator", lanes=["real", "shadow"], policy=WIDE)
     # one lane only: the render's own check refuses it, as the controller's loader would
     with pytest.raises(clients.RenderError, match="one lane and not the other"):
@@ -1016,3 +1019,122 @@ def test_a_tools_name_is_one_pattern_in_the_record_the_render_and_the_controller
     schema = json.loads((ROOT / "schemas" / "platform" / "mcp_server.schema.json").read_text())
     record = schema["$defs"]["tool"]["properties"]["name"]["pattern"].removesuffix("(?!\\n)")
     assert found and found.group(1) == record == clients.ORCH_TOOL_NAME.pattern
+
+
+# ---------------------------------------------- orchestrator: network kinds (ADR-0051)
+#: a lab HTTP server with no header (the example ``uptime``) and a hosted one with none
+UPTIME = CATALOG.servers["uptime"]
+HOSTED = {
+    "id": "reference",
+    "status": "active",
+    "transport": {"type": "remote", "url": "https://mcp.reference.example.com/mcp"},
+}
+#: documentation addresses (RFC 5737), the first one the committed example's
+ADDRESS, OTHER_ADDRESS = ("192.0.2." + last for last in ("21", "22"))
+SITE = {"addresses": [ADDRESS]}
+
+
+def test_a_declared_network_server_is_a_kind_and_its_grant_sets_no_env():
+    r = clients.render_spec(SPECS / "orchestrator.yml")
+    catalog, *blocks = r.outputs
+    assert yaml.safe_load(catalog.expected())["kinds"]["uptime"] == {
+        "url": f"http://{REGISTRY.alias('uptime')}:3001/mcp",
+        "addresses": [ADDRESS],
+        "timeout": 60,
+        "tools": ["list_checks", "read_check"],
+    }
+    watcher = next(o for o in blocks if o.path.name == "watcher.yaml")
+    grant = [{"name": "uptime", "kind": "uptime"}]
+    assert yaml.safe_load(watcher.expected())["grants"] == {"real": grant, "shadow": grant}
+
+
+def test_without_network_no_other_kind_changes_and_a_granted_one_names_the_key(tmp_path):
+    spec = _orch_copy(tmp_path)
+    doc = yaml.safe_load(spec.read_text())
+    del doc["network"]
+    spec.write_text(yaml.safe_dump(doc))
+    with pytest.raises(clients.RenderError, match=r"network: \{uptime: \{addresses:"):
+        clients.render_spec(spec)
+    doc["profiles"] = [p for p in doc["profiles"] if "watcher" not in p["file"]]
+    spec.write_text(yaml.safe_dump(doc))
+    (spec.parent / "orchestrator" / "profiles" / "watcher.yaml").unlink()
+    r = clients.render_spec(spec)
+    have = yaml.safe_load(r.outputs[0].expected())["kinds"]
+    committed = yaml.safe_load((SPECS / "orchestrator" / "mcp_catalog.yaml").read_text())["kinds"]
+    del committed["uptime"]
+    assert have == committed
+    assert any(n.startswith("uptime: the render spec does not say") for n in r.notes)
+
+
+def test_a_drifted_address_fails_the_check(tmp_path):
+    spec = _orch_copy(tmp_path)
+    assert clients.drift(clients.render_spec(spec)) == []
+    spec.write_text(spec.read_text().replace(ADDRESS, OTHER_ADDRESS))
+    found = clients.drift(clients.render_spec(spec))
+    assert len(found) == 1 and "mcp_catalog.yaml: differs" in found[0]
+
+
+@pytest.mark.parametrize(
+    ("network", "phrase"),
+    [
+        (["uptime"], "must map a server id"),
+        ({"uptime": {}}, "at least one address"),
+        ({"uptime": {"addresses": []}}, "at least one address"),
+        ({"uptime": {**SITE, "headers": {}}}, "no other key"),
+        ({"uptime": {**SITE, "url": "http://${HOST}/mcp"}}, "carries \\$"),
+        ({"uptime": {"addresses": [7]}}, "not a string"),
+        ({"uptime": SITE, "nowhere": SITE}, "'nowhere' is not in the catalog"),
+        ({"uptime": SITE, "notes": SITE}, "notes is a stdio server"),
+        ({"uptime": SITE, "bash": SITE}, "not grantable"),
+        ({"uptime": SITE, "lake": SITE}, "lake: it needs header 'Authorization'"),
+    ],
+)
+def test_a_network_entry_that_cannot_be_written_is_refused(tmp_path, network, phrase):
+    spec = _orch_copy(tmp_path)
+    doc = yaml.safe_load(spec.read_text())
+    doc["network"] = network
+    spec.write_text(yaml.safe_dump(doc))
+    with pytest.raises(clients.RenderError, match=phrase):
+        clients.render_spec(spec)
+
+
+def test_network_is_for_the_orchestrator_alone():
+    spec = yaml.safe_load((SPECS / "hermes.yml").read_text())
+    said = clients._spec_problems({**spec, "network": {"uptime": SITE}})
+    assert said == ["network is for the orchestrator's catalog only"]
+
+
+@pytest.mark.parametrize(
+    ("record", "site", "phrase"),
+    [
+        ({"headers": {"X-Key": "secret:mcp/x"}}, SITE, "needs header 'X-Key'"),
+        ({"env": {"X_TOKEN": "secret:mcp/x"}}, SITE, "needs env 'X_TOKEN'"),
+        ({"parameters": {"area": {"default": "a"}}}, SITE, "per-instance parameters"),
+        ({"transport": {"type": "sse", "endpoint": "svc:uptime"}}, SITE, "legacy sse"),
+        ({"transport": {**HOSTED["transport"], "protocol": "sse"}}, SITE, "legacy sse"),
+        ({"transport": HOSTED["transport"]}, {**SITE, "url": "https://x.example.com/"}, "alone"),
+        ({}, SITE, "give one under network:, or give the spec a registry"),
+    ],
+)
+def test_a_network_record_the_controller_cannot_have(record, site, phrase):
+    entry, why = clients.orch_kind("uptime", {**UPTIME, **record}, site=site)
+    assert entry is None and phrase in why[0], why
+
+
+def test_the_url_is_the_records_or_the_sites():
+    entry, why = clients.orch_kind("reference", HOSTED, site=SITE)
+    assert why == [] and entry == {"url": HOSTED["transport"]["url"], **SITE}
+    url = "http://uptime.example.com/mcp"
+    entry, why = clients.orch_kind("uptime", UPTIME, site={**SITE, "url": url}, registry=REGISTRY)
+    assert why == [] and entry["url"] == url
+
+
+def test_a_direct_acting_network_server_has_no_kind_unless_granted():
+    cat = copy.deepcopy(CATALOG)
+    cat.servers["uptime"]["tools"] = [{"name": "drop", "classes": ["exec"]}]
+    args = {"ctx": CTX, "network": {"uptime": SITE}, "registry": REGISTRY}
+    text, notes = clients.orch_catalog(cat, (), **args)
+    assert "uptime" not in yaml.safe_load(text)["kinds"]
+    assert any(n.startswith("uptime: acts other than through the broker") for n in notes)
+    text, _ = clients.orch_catalog(cat, {"uptime"}, **args)
+    assert "uptime" in yaml.safe_load(text)["kinds"]

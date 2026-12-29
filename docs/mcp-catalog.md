@@ -367,7 +367,7 @@ hnx mcp catalog render --profile build/profile.json --client claude-code \
 | `claude-desktop` | a **fragment**: the `mcpServers` to merge into `claude_desktop_config.json` (stdio only; a remote server is reported and left out). Claude Desktop does not expand `${VAR}` in that file, so a server that needs a secret is refused (start it through a wrapper that reads the secret store). Never point an output at the live file: it holds other settings the render would replace |
 | `generic` | `mcpServers` with an explicit `transport` and `timeout` |
 | `hermes` | Hermes Agent's `mcp_servers:` YAML block (`command`, `args`, `env`, `timeout`; remote: `url`, `headers`). An entry has no transport field, so a legacy `sse` server is refused rather than reached as streamable HTTP |
-| `orchestrator` (old name `llm-orchestrator`) | the controller's catalog of kinds (`kinds:` with `command`, `args`, `timeout`, fixed `env`, `allowed_env` = the parameters' env keys, each pinned in `allowed_values`) and each profile's `grants:` block (`real`/`shadow` lists of `name`, `kind`, `env`), spliced into the profile file |
+| `orchestrator` (old name `llm-orchestrator`) | the controller's catalog of kinds (`kinds:` with `command`, `args`, `timeout`, fixed `env`, `allowed_env` = the parameters' env keys, each pinned in `allowed_values`; a declared network server: `url`, `addresses`, `timeout`) and each profile's `grants:` block (`real`/`shadow` lists of `name`, `kind`, `env`), spliced into the profile file |
 
 Render trusts no profile the compiler would not have produced: a compiled profile must pass
 everything `hnx agent verify --policy [--lock]` checks (schema, a digest that is present and
@@ -420,12 +420,13 @@ The generated example that [broker](broker.md) shows is
 `--client orchestrator` (`llm-orchestrator`, the client's old name, is still accepted) emits the
 controller's catalog of kinds and each profile's `grants:` block, the files
 `orchestrator/internal/grants` loads ([the controller's core](orchestration-controller.md),
-"Grants"): one kind per grantable stdio server (a remote server, or one whose arguments or
-settings vary per instance, is reported and left out unless a rendered profile is granted it,
-when it is refused: the job would otherwise run silently without it; a server that acts other
+"Grants"): one kind per grantable stdio server and per declared network server (below). An
+undeclared network server, or a stdio one whose arguments or settings vary per instance, is
+reported and left out unless a rendered profile is granted it, when it is refused (the job would
+otherwise run silently without it; a server that acts other
 than through the broker is left out unless a rendered profile is granted it, which only a
 policy's `direct_mcp` exception allows, so the controller refuses any other profile's grant of
-it), and per profile a `grants:` block whose instances set only their parameters' env keys.
+it). Per profile a `grants:` block whose instances set only their parameters' env keys.
 How each key reaches the kind:
 
 - A parameter that picks an identity or a scope (its env key ends in `_PREFIX…`, `_SCOPE`,
@@ -443,6 +444,23 @@ How each key reaches the kind:
   rendered instances and the `check_profiles` profiles give it (each value held to the
   parameter's pattern, or the render is refused). One that none of them sets is not
   grant-settable (a note says so): render a profile granted it.
+
+**Network servers.** A record says what a server is, not where a site runs it, so the spec does:
+
+```yaml
+network:
+  uptime: {addresses: ["<an address it answers at>"]}
+```
+
+The kind holds `url`, `addresses`, the record's `timeout` and, with `tool_names`, its tools; a
+grant of it holds `name` and `kind` alone. `addresses` are declared, never resolved
+([the controller's core](orchestration-controller.md) has their rules, which its loader judges).
+`url` defaults to the one the registry gives the record's `endpoint` (the spec needs
+`registry:`); a `remote` record's is its own reviewed `url`, and the spec may not give another.
+The render refuses a `network:` entry it cannot write: an unknown, ungrantable or stdio server,
+the legacy `sse` transport, a record that needs a header (the controller passes a network server
+no credential) or has per-instance parameters. `network:` is for this client only, so
+`--profile`, which reads no spec, refuses a profile granted a network server.
 
 The render then reads its own output back (`clients.orch_render_problems`, with every
 `check_profiles` profile): every grant names a kind, sets only its `allowed_env` keys, a pinned

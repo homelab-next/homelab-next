@@ -1,20 +1,26 @@
 # SPDX-License-Identifier: Apache-2.0
-# Render spec: the orchestrator's catalog of kinds (one per catalog stdio server) and the grants:
+# Render spec: the orchestrator's catalog of kinds (one per catalog stdio server, and one per
+# network server declared below) and the grants:
 # block of each profile file, spliced in place (everything from the block's marker comment to the
 # end of the file). orchestrator/internal/grants loads both in place (its tests). Fictional, like
 # every example.
 client: orchestrator
 catalog: ..
+registry: ../../services.yml         # a network server's url, unless network: gives one
 policy: policy/ceilings.yml          # the ceilings its profiles are judged against
 npm_prefix: /var/lib/hnx/npm-prefix # an empty directory every npx launch reads its config from
 lanes: [real, shadow]
 tool_names: true                     # each kind lists its record's tools (docs/orchestration-controller.md)
+network:                             # where this site runs a network server; never resolved
+  uptime: {addresses: [192.0.2.21]}
 profiles:
   - file: profile.collector.json
     grants_file: orchestrator/profiles/collector.yaml
     params:
       notes: {writable: agents/collector/inbox/}
       notes@shadow: {mode: read, writable: agents/collector/inbox-shadow/}
+  - file: profile.watcher.json
+    grants_file: orchestrator/profiles/watcher.yaml
 owns: [orchestrator/*.yaml, orchestrator/profiles/*.yaml]
 # every orchestrator profile with a grants: block must accept the rendered catalog, rendered here
 # or not (its controller refuses to start otherwise): read here as strict YAML, judged by the

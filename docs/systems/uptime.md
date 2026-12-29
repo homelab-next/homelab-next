@@ -49,7 +49,7 @@ author: unknown
 
 <!-- hnx:gen:outputs -->
 - Metrics: none declared
-- MCP: none
+- MCP server `uptime` (streamable-http, `/mcp`): read; owner platform-team; active; catalog record `mcp/uptime.yml`
 <!-- /hnx:gen -->
 
 <!-- hnx:todo:outputs -->
