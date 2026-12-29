@@ -21,7 +21,7 @@ from .judge import Limits
 __all__ = ["Settings", "SettingsError", "load_env", "load_settings", "settings_from"]
 
 _SECTIONS = {
-    "lake": {"domain", "warehouse", "catalog", "user", "password_secret", "ca_file"},
+    "lake": {"domain", "warehouse", "catalog", "user", "password_secret", "ca_file", "engine_only"},
     "gateway": {"url", "key", "ca_file", "allow_plaintext"},
     "controller": {"url", "token", "ca_file", "allow_plaintext"},
     "events": {
@@ -89,8 +89,13 @@ def limits_from(top: Mapping[str, Any]) -> Limits:
 def settings_from(doc: Any) -> Settings:
     top = _known(doc, _TOP, "settings")
     sections = {name: _known(top.get(name), keys, name) for name, keys in _SECTIONS.items()}
+    engine_only = sections["lake"].get("engine_only", False)
+    if type(engine_only) is not bool:
+        raise SettingsError("lake.engine_only is true or false")
+    # the engine-only writer has no catalog, so no warehouse
+    warehouse = () if engine_only else ("warehouse",)
     for name, needed in (
-        ("lake", ("domain", "warehouse", "catalog", "password_secret")),
+        ("lake", ("domain", *warehouse, "catalog", "password_secret")),
         ("gateway", ("url",)),
         ("controller", ("url", "token")),
     ):

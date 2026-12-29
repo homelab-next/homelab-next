@@ -43,9 +43,38 @@ run with a cloud leg is red on what was recorded and otherwise not measured.
 
 * The guest for the `collector` role: the broker's, with `hnx_runtime` and `broker` applied first.
 * The `agent_ops_*` settings without a default (`roles/agent_ops/defaults/main.yml`): the lake,
-  gateway and controller addresses, `agent_ops_measure_from`, the controller's profile folder
+  gateway and controller addresses, the bus address (`agent_ops_events_url`, `nats://host:port` or
+  `tls://host:port`, no user in it), `agent_ops_measure_from`, the controller's profile folder
   (`agent_ops_profiles_src`) and the secret values.
-* On the bus, a durable `hnx-agent-ops` on the finished-run subject.
+* On the role `events_bus`, `agent_ops_events_api_prefix: JS.<account>.API` (a client account never
+  reaches `$JS.API`).
+* The lake's addresses come from the site's service records in `agent_ops_lake_domain`, or from
+  `agent_ops_lake_query_url` and `agent_ops_lake_catalog_url`.
+* Plain `http://` or `nats://` to another host is refused unless the site sets the one that applies:
+  `agent_ops_gateway_allow_plaintext`, `agent_ops_controller_allow_plaintext`,
+  `agent_ops_events_allow_plaintext`. The credential then crosses the network in clear. There is
+  none for the lake: its password goes over `https` only, except to loopback.
+* On the bus, a durable `hnx-agent-ops` on the finished-run subject. On the wire that is the stream's
+  subject prefix and then the whole event type: `<prefix>.homelabnext.agent.job.finished`.
+
+## The lake, two ways
+
+By default the collector writes through the engine and the lake's catalog, and the install makes the
+namespace and the table.
+
+With `agent_ops_lake_engine_only: true` it reaches the query engine only: no catalog, no warehouse.
+The install and `ensure-tables` make nothing. An administrator of the engine makes the schema
+`agent_ops` and the table `spans` once, from
+[roles/agent_ops/files/schemas/spans.v1.json](roles/agent_ops/files/schemas/spans.v1.json). This
+prints the two statements (run it in the repository; `iceberg` is the engine's name for the lake
+catalog, `agent_ops_lake_catalog`):
+
+```
+python -c 'from homelabnext.lake.ddl import trino_ddl; from homelabnext.lake.tables import load_schemas; print("CREATE SCHEMA IF NOT EXISTS iceberg.agent_ops;"); print(trino_ddl(load_schemas("modules/agent-ops/roles/agent_ops/files/schemas")["spans"], catalog="iceberg", schema_name="agent_ops"))'
+```
+
+There is then no record of a batch: a row is written once because its key is looked up first. It can
+land twice if the answer to an `INSERT` is lost and the statement commits after the retry has looked.
 
 ## Why it runs as the broker's user
 
@@ -56,11 +85,17 @@ The two checks ([checks/run-criteria.py](checks/run-criteria.py), which calls `h
 run as that user too, never as root: give the criteria units
 `--user agent-ops=<the broker's user>` (`hnx invariants units`).
 
-So **the broker's user can read this module's four secrets**, and one is wide: the controller's
-read token reads every job's task and answer (`GET /jobs/{id}`), though the module asks for the
-list alone. The other three are the gateway's telemetry reader key (usage records), and the lake
-and bus accounts. Their limits are the site's to set; nothing here enforces them:
+So **the broker's user can read this module's four secrets**. The controller's token, of scope
+`read` alone, is wide in runs: it lists every caller's jobs (`GET /jobs`: agent, state, times,
+counts, ids) and reads any run's tool calls (`GET /jobs/{id}/tool-calls`), and the queue and fleet
+state. It gets no task and no answer: `GET /jobs/{id}` is refused. A token that also holds `jobs`
+or `admin` gets more, so give it `read` only. The other three are the gateway's telemetry reader key
+(usage records), and the lake and bus accounts. Their limits are the site's to set; nothing here
+enforces them:
 
-* lake: in the namespace `agent_ops` only, create it and its table (the install), read and insert;
+* lake, by default: in the namespace `agent_ops` only, create it and its table (the install), read
+  and insert;
+* lake, engine only: `SELECT` and `INSERT` on `agent_ops.spans`, nothing else (it owns no schema and
+  no table);
 * bus: on the durable `hnx-agent-ops` only, consumer info, fetch and ack; stream info of the event
   stream and its dead-letter stream; subscribe to its own inbox. No publish and no create.

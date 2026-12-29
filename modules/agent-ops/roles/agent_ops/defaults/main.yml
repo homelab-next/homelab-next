@@ -1,5 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
-# The agent run traces (modules/agent-ops). Required, with no default: agent_ops_logical_id, agent_ops_lake_domain, agent_ops_lake_warehouse, agent_ops_lake_catalog, agent_ops_gateway_url, agent_ops_controller_url, agent_ops_events_stream, agent_ops_events_subject_prefix, agent_ops_measure_from, agent_ops_profiles_src.
+# The agent run traces (modules/agent-ops). Required, with no default: agent_ops_logical_id, agent_ops_lake_domain, agent_ops_lake_catalog, agent_ops_gateway_url, agent_ops_controller_url, agent_ops_events_stream, agent_ops_events_subject_prefix, agent_ops_events_url, agent_ops_measure_from, agent_ops_profiles_src; and agent_ops_lake_warehouse unless agent_ops_lake_engine_only.
+# Write through the query engine alone: no catalog, no warehouse, no table made. The site makes agent_ops.spans.
+agent_ops_lake_engine_only: false
+# The query engine's address, https://host[:port]; empty: found by the site's service records in agent_ops_lake_domain.
+agent_ops_lake_query_url: ''
+# The same for the lake's catalog; not used with agent_ops_lake_engine_only.
+agent_ops_lake_catalog_url: ''
+# The lake catalog's warehouse name; not used with agent_ops_lake_engine_only.
+agent_ops_lake_warehouse: ''
 # The module's lake account.
 agent_ops_lake_user: agent-ops
 # A private CA for the lake endpoints; empty for the system's.
@@ -10,12 +18,20 @@ agent_ops_lake_cred: secret:agent-ops/lake-password
 agent_ops_ensure_tables: true
 # A private CA for the gateway.
 agent_ops_gateway_ca_file: ''
+# Send the gateway's key over plain http.
+agent_ops_gateway_allow_plaintext: false
 # The gateway telemetry reader's key, by name.
 agent_ops_telemetry_cred: secret:agent-ops/telemetry-key
 # A private CA for the controller.
 agent_ops_controller_ca_file: ''
+# Send the controller's token over plain http.
+agent_ops_controller_allow_plaintext: false
 # The token of scope read on the controller, by name.
 agent_ops_read_cred: secret:agent-ops/read-token
+# Where this account reaches the JetStream API; empty for $JS.API. On the events bus role: JS.<account>.API.
+agent_ops_events_api_prefix: ''
+# Send the bus password over plain nats.
+agent_ops_events_allow_plaintext: false
 # The bus account.
 agent_ops_events_user: agent-ops
 # A private CA for the bus.
