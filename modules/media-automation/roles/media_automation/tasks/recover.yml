@@ -38,4 +38,35 @@
         (media_automation_netns.results[1:] | rejectattr('stdout', 'eq', media_automation_netns.results[0].stdout) | list | length > 0
          or media_automation_netns.results[1:] | selectattr('rc', 'ne', 0) | list | length > 0)
       changed_when: true
+    # the same comparison as the hourly tunnel check, so that a recover run repairs a client left on a rebuilt tunnel
+    - name: Compare the tunnel with the one the torrent client was started on
+      when:
+        - media_automation_helpers_enabled | bool
+        - media_automation_helper_ban_reset_enabled | bool
+        - media_automation_helper_tunnel_check_enabled | bool
+      block:
+        - name: Look for the installed ban reset script
+          ansible.builtin.stat:
+            path: "{{ media_automation_libexec_dir }}/hnx-media-qbittorrent-ban-reset"
+          register: media_automation_ban_reset_script
+        - name: Create the folder of the tunnel state
+          ansible.builtin.file:
+            path: "{{ media_automation_tunnel_state_file | dirname }}"
+            state: directory
+            mode: "0755"
+          when: media_automation_ban_reset_script.stat.exists
+        - name: Restart the torrent client when the VPN tunnel was rebuilt under it
+          ansible.builtin.command:
+            argv:
+              - "{{ media_automation_libexec_dir }}/hnx-media-qbittorrent-ban-reset"
+              - --client
+              - media-automation-qbittorrent-1
+              - --vpn
+              - media-automation-gluetun-1
+              - --state
+              - "{{ media_automation_tunnel_state_file }}"
+              - --if-tunnel-changed
+          register: media_automation_tunnel_recover
+          changed_when: "'restarted ' in media_automation_tunnel_recover.stdout"
+          when: media_automation_ban_reset_script.stat.exists
   tags: [recover]

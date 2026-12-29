@@ -51,6 +51,9 @@ allow:
   - path: tools/migrate/media_automation.py
     rule: lake
     reason: the media automation importer reads and rewrites the library managers' and the request app's own local SQLite files (series, files, indexers, download clients, requests) with the stdlib module; they are applications' config databases, not a lake, and nothing here queries the shared lake
+  - path: modules/media-automation/roles/media_automation/files/qbittorrent-ban-reset.py
+    rule: state
+    reason: a standalone stdlib script installed on the media guest, which has no homelabnext package to import; its state file is the script's own note of the tunnel number and the client's start time at the last restart, not checker state
   - path: modules/media-automation/roles/media_automation/files/stalled-torrent-repair.py
     rule: state
     reason: a standalone stdlib script installed on the media guest, which has no homelabnext package to import; its state file is the script's own memory of when each torrent last made progress (hash, progress, first-seen time), not checker state

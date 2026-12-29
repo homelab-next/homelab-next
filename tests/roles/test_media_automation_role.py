@@ -851,6 +851,55 @@ def test_recover_does_nothing_when_every_client_is_in_the_current_namespace(tmp_
     assert _recover(tmp_path, {}) == []
 
 
+@pytest.mark.parametrize("on", [True, False])
+def test_recover_makes_the_tunnel_comparison_unless_it_is_switched_off(tmp_path, on):
+    libexec, argv = tmp_path / "libexec", tmp_path / "script.argv"
+    libexec.mkdir()
+    fake(
+        libexec / "hnx-media-qbittorrent-ban-reset",
+        f"import sys\nopen({str(argv)!r}, 'w').write(' '.join(sys.argv[1:]))\n",
+    )
+    state = tmp_path / "state" / "state.json"
+    v = mv(
+        tmp_path,
+        media_automation_helpers_enabled=True,
+        media_automation_helper_tunnel_check_enabled=on,
+        media_automation_libexec_dir=str(libexec),
+        media_automation_tunnel_state_file=str(state),
+    )
+    r = run_role(tmp_path, ROLE, "recover", v, env=_env(tmp_path, ns={}))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert argv.exists() is on
+    if on:
+        assert argv.read_text() == (
+            "--client media-automation-qbittorrent-1 --vpn media-automation-gluetun-1 "
+            f"--state {state} --if-tunnel-changed"
+        )
+
+
+@pytest.mark.parametrize("switch", ["tunnel_check", "ban_reset"])
+def test_the_tunnel_check_is_taken_away_when_it_or_the_ban_reset_is_off(tmp_path, switch):
+    calls, units = _helpers(tmp_path)
+    records = tmp_path / "last-run"
+    records.mkdir()
+    old = [units / f"hnx-media-automation-tunnel-check.{k}" for k in ("service", "timer")]
+    old.append(records / "timer%3Amedia_automation%2Ftunnel-check.json")
+    for p in old:
+        p.write_text("x")
+    v = mv(
+        tmp_path,
+        media_automation_unit_dir=str(units),
+        media_automation_libexec_dir=str(tmp_path / "libexec"),
+        media_automation_last_run_dir=str(records),
+        media_automation_systemctl_cli=str(tmp_path / "bin" / "systemctl"),
+        **{f"media_automation_helper_{switch}_enabled": False},
+    )
+    r = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not any(p.exists() for p in old)
+    assert "disable --now hnx-media-automation-tunnel-check.timer" in calls.read_text()
+
+
 def test_health_fails_when_a_download_client_publishes_a_port(tmp_path):
     with Stack() as s:
         r = _health(
@@ -1178,7 +1227,13 @@ def test_the_helper_env_file_holds_the_client_password_0600_and_nothing_else_sec
     names = sorted(p.name for p in units.iterdir())
     assert names == sorted(
         f"hnx-media-automation-{h}.{k}"
-        for h in ("cleanup-downloads", "stalled-repair", "rename-cleanup", "qbittorrent-ban-reset")
+        for h in (
+            "cleanup-downloads",
+            "stalled-repair",
+            "rename-cleanup",
+            "qbittorrent-ban-reset",
+            "tunnel-check",
+        )
         for k in ("service", "timer")
     )
     svc = (units / "hnx-media-automation-cleanup-downloads.service").read_text()
@@ -1195,6 +1250,16 @@ def test_the_helper_env_file_holds_the_client_password_0600_and_nothing_else_sec
     assert "User=" not in ban  # root, for the docker command line
     assert "--client media-automation-qbittorrent-1 --vpn media-automation-gluetun-1" in ban
     assert "--job timer:media_automation/qbittorrent-ban-reset" in ban
+    state = "--state /var/lib/hnx-media-tunnel/state.json"
+    assert state in ban and "--if-tunnel-changed" not in ban
+    check = (units / "hnx-media-automation-tunnel-check.service").read_text()
+    assert f"{state} --if-tunnel-changed\n" in check and "User=" not in check
+    assert "--job timer:media_automation/tunnel-check" in check
+    for unit in (ban, check):
+        assert "StateDirectory=hnx-media-tunnel\n" in unit
+    assert "RuntimeDirectory=hnx-media-tunnel-check\n" in check
+    check_timer = (units / "hnx-media-automation-tunnel-check.timer").read_text()
+    assert "OnCalendar=*-*-* *:42:00 UTC" in check_timer
     ban_timer = (units / "hnx-media-automation-qbittorrent-ban-reset.timer").read_text()
     assert "OnCalendar=*-*-* 12:00:00 UTC" in ban_timer and "RandomizedDelaySec=300" in ban_timer
     assert str(lib) not in stalled.split("ReadWritePaths=")[1].split("\n")[0]
@@ -1211,7 +1276,7 @@ def test_the_helper_env_file_holds_the_client_password_0600_and_nothing_else_sec
         ):  # fmt: skip
             assert d in u, d
     log = calls.read_text()
-    assert "daemon-reload" in log and log.count("enable --now") == 4
+    assert "daemon-reload" in log and log.count("enable --now") == 5
 
 
 def _gap(tmp_path, on=True, check=False, enabled=False):

@@ -84,6 +84,7 @@ contributes:
     - {timer: timer:media_automation/stalled-repair, unit: hnx-media-automation-stalled-repair}
     - {timer: timer:media_automation/rename-cleanup, unit: hnx-media-automation-rename-cleanup}
     - {timer: timer:media_automation/qbittorrent-ban-reset, unit: hnx-media-automation-qbittorrent-ban-reset}
+    - {timer: timer:media_automation/tunnel-check, unit: hnx-media-automation-tunnel-check}
     - {timer: timer:media_automation/gap-search, unit: hnx-media-automation-gap-search}
   preflight:
     - {role: role:media_automation, hook: readiness}
@@ -98,6 +99,7 @@ data:
     retention: {keep: forever}
 not_state:
   - {id: restoring, path: config.restoring, reason: "a restore's staging directory, gone when the restore ends"}
+  - {id: tunnel-state, path: /var/lib/hnx-media-tunnel, reason: "the tunnel number at the torrent client's last restart: a lost one is written again, with no restart"}
 lifecycle:
   install: {playbook: playbooks/install.yml}
   upgrade: {playbook: playbooks/upgrade.yml, note: "one app's pinned image bump (tag and digest): the role's upgrade hook validates and records it, the config is exported, then it converges (the library managers migrate their own databases on first start with a newer version and cannot go back)"}

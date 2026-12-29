@@ -99,6 +99,8 @@
          enabled: "{{ media_automation_helper_rename_enabled }}"}
       - {id: qbittorrent-ban-reset, script: qbittorrent-ban-reset.py, what: restart the torrent client to clear its banned-peers list, calendar: "*-*-* 12:00:00 UTC", args: "",
          enabled: "{{ media_automation_helper_ban_reset_enabled }}"}
+      - {id: tunnel-check, script: qbittorrent-ban-reset.py, what: restart the torrent client after the VPN tunnel was rebuilt, calendar: "*-*-* *:42:00 UTC", args: "",
+         enabled: "{{ media_automation_helper_ban_reset_enabled and media_automation_helper_tunnel_check_enabled }}"}
       - {id: gap-search, script: gap-search.py, what: search for recently aired episodes that are still missing, calendar: "*-*-* 03:40:00 UTC", args: "",
          enabled: "{{ media_automation_helper_gap_search_enabled }}"}
 

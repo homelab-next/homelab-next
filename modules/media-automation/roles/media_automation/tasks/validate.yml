@@ -62,7 +62,7 @@
         [media_automation_helpers_enabled, media_automation_helper_cleanup_enabled,
          media_automation_helper_stalled_enabled, media_automation_helper_rename_enabled,
          media_automation_helper_gap_search_enabled, media_automation_helper_gap_search_name_episodes,
-         media_automation_helper_gap_search_dry_run,
+         media_automation_helper_gap_search_dry_run, media_automation_helper_tunnel_check_enabled,
          media_automation_start, media_automation_validate_with_docker, media_automation_tdarr_enabled] | map('type_debug') | unique | list == ['bool']
       - media_automation_helper_queue_max_removals | int >= 0 and media_automation_helper_stalled_dry_run | type_debug == 'bool'
       - >-
