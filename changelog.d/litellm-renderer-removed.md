@@ -1,4 +1,0 @@
----
-group: Breaking
----
-`hnx gen gateway render` no longer writes `litellm/` (`config.yaml`, `keys.json`) and `hnx gen gateway provision` is removed (ADR-0038, amendment of 2026-12-25). A site that runs LiteLLM renders this project's own gateway (`gateway/gateway.json`, docs/gateway.md) instead, or keeps the last version that had the renderer. A `litellm/` folder left from an earlier render is no longer written, checked or removed: delete it. A spec the gateway config cannot express (a `gemini` or `mistral` cloud backend, an embedding or decision role on `anthropic`, a role `max_cost` without `cost_per_1k_tokens`) is now refused instead of rendered for LiteLLM only. A spec's `database_url` is optional and unused, and `limits` no longer need a per-minute form. Render once more: the digest line of `gateway/.hnx-generated` changes, `gateway.json` does not.

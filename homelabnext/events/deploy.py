@@ -41,7 +41,8 @@ def _clip(text: str) -> str:
 def changes_from_changelog(text: str, version: str) -> list[dict[str, str]]:
     """The ``{kind, summary}`` items of ``## [version]`` in a Keep a Changelog document.
 
-    A list item continued on indented lines is joined into one summary.  Raises
+    A list item continued on indented lines is joined into one summary.  An item under
+    ``### Breaking`` is a ``changed`` item whose summary starts with ``Breaking:``.  Raises
     :class:`ChangelogError` when the section is missing or records no change.
     """
     heads = list(_SECTION.finditer(text))
@@ -54,16 +55,20 @@ def changes_from_changelog(text: str, version: str) -> list[dict[str, str]]:
         raise ChangelogError(f"no '## [{version}]' section in the changelog")
     out: list[dict[str, str]] = []
     kind: str | None = None
+    prefix = ""
     for line in body.splitlines():
         k = _KIND.match(line)
         if k:
             kind = k.group("k").lower()
+            # The event has no kind of its own for a breaking change: it is a change, and says so.
+            prefix = "Breaking: " if kind == "breaking" else ""
+            kind = "changed" if kind == "breaking" else kind
             if kind not in CHANGE_KINDS:
                 raise ChangelogError(f"[{version}]: unknown change heading {k.group('k')!r}")
             continue
         it = _ITEM.match(line)
         if it and kind:
-            out.append({"kind": kind, "summary": it.group("t")})
+            out.append({"kind": kind, "summary": prefix + it.group("t")})
         elif line.startswith((" ", "\t")) and line.strip() and out:
             out[-1]["summary"] += " " + line.strip()
     if not out:

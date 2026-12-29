@@ -1,4 +1,0 @@
----
-group: Added
----
-`hnx secrets rotate NAME` writes a secret's next version (check-and-set), keeps the old ones until `--finish`, and destroys them only when the spec's `probes` show, for every verifier, the new value accepted and the old refused (`--back` is the way back); `hnx secrets audit --metadata` reports overdue, unfinished, stale and unowned names without reading a value, and `--values` one value under two names. `hnx gen gateway render --check --registry` refuses a calling service without a key of its own; a profile slug may no longer start with `svc-` (ADR-0045 steps 6 to 8). `plan` refuses nothing new without `--strict`, but `scan` now also sees a bare `api_token_secret_name` or `ssh_key_secret_name`, and a row that only checks a `front_door` secret may list it under `verifies`.

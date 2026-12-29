@@ -1,4 +1,0 @@
----
-group: Added
----
-decision questions (ADR-0055): a share of the fast role's answers is audited. A question file may set `sample_audit_pct` (default 10); `hnx decide ask --samples DIR` writes chosen answers to a private directory without changing the answer; `hnx decide audit run` asks the fallback role about them; `hnx decide audit queue` lists the disagreements, drops one, or turns a person's label (`--by NAME`) into a gold candidate. A `live` question's `measured` block now also carries `version`, `items`, `latency_p95_ms`, `error_rate` and, with a recall floor, `label_recall`, and the whole pass bar is checked. **Installer:** only if you sample: make the directory (`install -d -m 700 DIR`), pass `--samples` to `ask` and run `audit run` on your own schedule. A registry of your own with a `measured` block needs the new keys.

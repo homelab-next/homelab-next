@@ -195,7 +195,8 @@ def test_examples_and_docs_no_longer_say_challenge():
     for base in ("examples", "docs"):
         for f in sorted((REPO / base).rglob("*")):
             rel = f.relative_to(REPO).as_posix()
-            if not f.is_file() or rel.startswith("docs/graph/"):  # docs/graph/: a local build
+            # docs/graph/: a local build; docs/changelog/: change notes of a release, kept word for word
+            if not f.is_file() or rel.startswith(("docs/graph/", "docs/changelog/")):
                 continue
             try:
                 text = f.read_text(encoding="utf-8")

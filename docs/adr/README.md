@@ -18,9 +18,9 @@ line lists it under **Amended-by**), and **Depends-on** names the decisions an A
 test refuses a one-sided pair, an unknown id, and an accepted ADR that depends on one that is not
 accepted (the status values themselves are the operator's).
 
-A number held by planned work is reserved, and later ADRs skip it; none is reserved today.
-`RESERVED` in `tools/tests/test_adr_log.py` lists the reserved numbers, and the test refuses an
-index that does not name each one.
+A number held by planned work is reserved, and later ADRs skip it. None is held now. `RESERVED` in
+`tools/tests/test_adr_log.py` lists the reserved numbers, and the test refuses an index that does
+not name each one.
 
 | ADR | Slug | One line (the ADR's `summary:`, generated) |
 |---|---|---|
@@ -93,3 +93,4 @@ index that does not name each one.
 | [0067](0067-the-hub-shows-agents-on-a-board.md) | the-hub-shows-agents-on-a-board | <!-- hnx:gen:summary:0067-the-hub-shows-agents-on-a-board.md -->The hub draws every agent on one view-only board, a page with a packaged script fed by the activity store; the sender says the engine; starting runs is out.<!-- /hnx:gen --> |
 | [0068](0068-a-run-holds-its-pack-and-hands-back-a-report.md) | a-run-holds-its-pack-and-hands-back-a-report | <!-- hnx:gen:summary:0068-a-run-holds-its-pack-and-hands-back-a-report.md -->For a profile that opts in, a run's prompt is its recorded pack, and a checked report at its end writes memory; two short helpers per run, no new service.<!-- /hnx:gen --> |
 | [0069](0069-a-written-policy-may-approve-one-kind-of-request.md) | a-written-policy-may-approve-one-kind-of-request | <!-- hnx:gen:summary:0069-a-written-policy-may-approve-one-kind-of-request.md -->A written policy may approve one kind of waiting request, vault.gate, unchanged; it is never a person, a person's word wins and it has its own off switch.<!-- /hnx:gen --> |
+| [0070](0070-memory-kept-as-markdown-files-is-read-and-tidied-by-a-person.md) | memory-kept-as-markdown-files-is-read-and-tidied-by-a-person | <!-- hnx:gen:summary:0070-memory-kept-as-markdown-files-is-read-and-tidied-by-a-person.md -->A feature module copied in part from AMNESIA reads memory kept as markdown files; it only marks, and a person approves every take-out.<!-- /hnx:gen --> |

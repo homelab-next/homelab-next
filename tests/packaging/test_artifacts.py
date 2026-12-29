@@ -200,6 +200,16 @@ def test_unpacked_artefacts_are_leak_clean(artefacts, tmp_path):
     assert (len(icons), len(fonts)) == (4, 3) and hits == [] and unread == []
 
 
+@pytest.mark.static
+def test_the_release_leak_scan_names_every_binary_the_artefacts_ship():
+    """The release fails on a file its leak scan cannot read and does not name."""
+    status = ROOT / "homelabnext" / "status"
+    binaries = [*status.glob("static/*.png"), *status.glob("agents/static/board/app/fonts/*.woff2")]
+    workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    missing = [p.name for p in binaries if f"'*/{p.relative_to(ROOT).as_posix()}'" not in workflow]
+    assert binaries and missing == []
+
+
 def test_wheel_from_the_sdist_needs_no_git_and_matches(artefacts, tmp_path):
     _work, sdist, wheel = artefacts
     with tarfile.open(sdist) as t:

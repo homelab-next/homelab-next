@@ -25,7 +25,7 @@ author: unknown
 <!-- hnx:gen:what -->
 - Capability: `orchestration`
 - Contract: [orchestration capability reference](../capabilities/orchestration.md) ([[capabilities/orchestration|orchestration capability]]): operations, data shapes, conformance checks, adapters
-- Implementation: `orchestrator` 0.1.0
+- Implementation: `orchestrator` 0.2.0
 - Owner: ml-team
 - Tags: agents, compute
 <!-- /hnx:gen -->
