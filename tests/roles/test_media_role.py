@@ -71,6 +71,35 @@ def _remove_test_libraries():
         shutil.rmtree(lib, ignore_errors=True)
 
 
+def _fake_systemctl(tmp_path: Path) -> None:
+    fake(
+        tmp_path / "systemctl",
+        "import pathlib, sys\n"
+        f"t = pathlib.Path({str(tmp_path)!r})\n"
+        "verb = sys.argv[1]\n"
+        "open(t / 'systemctl.log', 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+        "if verb == 'enable':\n"
+        "    (t / 'timer-enabled').write_text('')\n"
+        "elif verb == 'disable':\n"
+        "    (t / 'timer-enabled').unlink(missing_ok=True)\n"
+        "elif verb == 'is-enabled':\n"
+        "    on = (t / 'timer-enabled').exists()\n"
+        "    print('enabled' if on else 'disabled')\n"
+        "    sys.exit(0 if on else 1)\n",
+    )
+
+
+def _host_vars(tmp_path: Path) -> dict:
+    """What the role installs on the host (units, scripts, records), pointed into ``tmp_path``."""
+    _fake_systemctl(tmp_path)
+    return {
+        "media_libexec_dir": str(tmp_path / "libexec"),
+        "media_unit_dir": str(tmp_path / "units"),
+        "media_systemctl_cli": str(tmp_path / "systemctl"),
+        **last_run_vars(tmp_path, "media"),
+    }
+
+
 def media_vars(tmp_path: Path, **kw) -> dict:
     lib = lib_dir(tmp_path)
     lib.mkdir(exist_ok=True)
@@ -87,7 +116,9 @@ def media_vars(tmp_path: Path, **kw) -> dict:
         "media_gid": os.getgid(),
         "media_start": False,
         "media_validate_with_docker": False,
+        **_host_vars(tmp_path),
     }
+    (tmp_path / "units").mkdir(exist_ok=True)  # the host's unit directory
     v.update(kw)
     return v
 
@@ -515,21 +546,7 @@ NEW_FILES = ROOT / "modules/media/roles/media/files/hnx_media_new_files.py"
 
 def _new_files_vars(tmp_path: Path, **kw) -> dict:
     """The new-file check on, everything it installs pointed into ``tmp_path``."""
-    fake(
-        tmp_path / "systemctl",
-        "import pathlib, sys\n"
-        f"t = pathlib.Path({str(tmp_path)!r})\n"
-        "verb = sys.argv[1]\n"
-        "open(t / 'systemctl.log', 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
-        "if verb == 'enable':\n"
-        "    (t / 'timer-enabled').write_text('')\n"
-        "elif verb == 'disable':\n"
-        "    (t / 'timer-enabled').unlink(missing_ok=True)\n"
-        "elif verb == 'is-enabled':\n"
-        "    on = (t / 'timer-enabled').exists()\n"
-        "    print('enabled' if on else 'disabled')\n"
-        "    sys.exit(0 if on else 1)\n",
-    )
+    _fake_systemctl(tmp_path)
     (tmp_path / "units").mkdir(exist_ok=True)  # the host's unit directory
     return {
         "media_health_new_files_hours": 1,
@@ -631,6 +648,58 @@ def test_the_new_file_timer_is_installed_when_on_and_gone_when_off(tmp_path):
     assert "disable --now hnx-media-new-files.timer" in log.read_text()
     for gone in (unit, unit.with_suffix(".timer"), script, metrics, record):
         assert not gone.exists(), gone
+
+
+CLEANER = ROOT / "modules/media/roles/media/files/hnx_media_leftover_streams.py"
+
+
+def test_the_leftover_cleaner_is_installed_with_the_tmpfs_and_gone_without_it(tmp_path):
+    _server(tmp_path)
+    v = _realtime_vars(tmp_path, "keep")
+    unit = tmp_path / "units" / "hnx-media-leftover-streams.service"
+    timer = unit.with_suffix(".timer")
+    script = tmp_path / "libexec" / "hnx-media-leftover-streams"
+    record = tmp_path / "last-run" / "timer%3Amedia%2Fhnx-media-leftover-streams.json"
+    log = tmp_path / "systemctl.log"
+    before = _main(tmp_path, v, check=True)  # nothing installed yet
+    assert before.returncode == 0, before.stdout + before.stderr
+    assert not unit.exists() and not script.exists()
+    r = _main(tmp_path, v)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert script.read_text() == CLEANER.read_text() and script.stat().st_mode & 0o111
+    text = unit.read_text()
+    assert (
+        "ExecStart=/usr/local/libexec/homelabnext/hnx-media-leftover-streams "
+        f"--compose {tmp_path}/app/docker-compose.yml --service media --transcode /transcode "
+        "--minutes 60\n"
+    ) in text
+    assert "CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH\n" in text
+    assert "PrivateNetwork=yes\n" in text and "ProtectSystem=strict\n" in text
+    assert "OnCalendar=*-*-* *:0/5:00 UTC\n" in timer.read_text()
+    assert "enable --now hnx-media-leftover-streams.timer" in log.read_text()
+    again = _main(tmp_path, v)
+    assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
+    record.parent.mkdir(exist_ok=True)
+    record.write_text("{}")
+    for off in ({"media_transcode_leftover_minutes": 0}, {"media_transcode_tmpfs_size": 0}):
+        dry = _main(tmp_path, {**v, **off}, check=True)
+        assert dry.returncode == 0 and script.exists() and unit.exists(), dry.stdout + dry.stderr
+    gone = _main(tmp_path, {**v, "media_transcode_leftover_minutes": 0})
+    assert gone.returncode == 0, gone.stdout + gone.stderr
+    assert "disable --now hnx-media-leftover-streams.timer" in log.read_text()
+    for path in (unit, timer, script, record):
+        assert not path.exists(), path
+    assert _main(tmp_path, v).returncode == 0 and script.exists()
+    assert _main(tmp_path, {**v, "media_transcode_tmpfs_size": 0}).returncode == 0
+    assert not unit.exists() and not timer.exists() and not script.exists()
+
+
+@pytest.mark.parametrize("value", [1, 9, 1441, -10, "1h", True])
+def test_main_refuses_a_leftover_limit_outside_0_or_10_to_1440(tmp_path, value):
+    r = run_role(
+        tmp_path, ROLE, "main", media_vars(tmp_path, media_transcode_leftover_minutes=value)
+    )
+    assert r.returncode != 0 and "leftover" in r.stdout, r.stdout
 
 
 def test_health_fails_when_fewer_libraries_load_than_expected(tmp_path):

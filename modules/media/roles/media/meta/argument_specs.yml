@@ -95,6 +95,12 @@ argument_specs:
           never pauses it (with the tmpfs on, size it for a whole film); a change restarts the server. With the
           tmpfs off, true leaves the server's own setting as it is.
         default: true
+      media_transcode_leftover_minutes: &leftover_minutes
+        type: int
+        description: >-
+          Converted films in the transcode tmpfs that nothing has read for this many minutes are removed by a
+          timer (5 minutes when less than a quarter is free). 0 = off; else 10 to 1440.
+        default: 60
       media_realtime_monitor:
         type: str
         description: >-
@@ -235,6 +241,7 @@ argument_specs:
           never pauses it (with the tmpfs on, size it for a whole film); a change restarts the server. With the
           tmpfs off, true leaves the server's own setting as it is.
         default: true
+      media_transcode_leftover_minutes: *leftover_minutes
       media_realtime_monitor:
         type: str
         description: >-
@@ -364,6 +371,7 @@ argument_specs:
           never pauses it (with the tmpfs on, size it for a whole film); a change restarts the server. With the
           tmpfs off, true leaves the server's own setting as it is.
         default: true
+      media_transcode_leftover_minutes: *leftover_minutes
       media_realtime_monitor:
         type: str
         description: >-
@@ -493,6 +501,7 @@ argument_specs:
           never pauses it (with the tmpfs on, size it for a whole film); a change restarts the server. With the
           tmpfs off, true leaves the server's own setting as it is.
         default: true
+      media_transcode_leftover_minutes: *leftover_minutes
       media_realtime_monitor:
         type: str
         description: >-
@@ -622,6 +631,7 @@ argument_specs:
           never pauses it (with the tmpfs on, size it for a whole film); a change restarts the server. With the
           tmpfs off, true leaves the server's own setting as it is.
         default: true
+      media_transcode_leftover_minutes: *leftover_minutes
       media_realtime_monitor:
         type: str
         description: >-
@@ -755,6 +765,7 @@ argument_specs:
           never pauses it (with the tmpfs on, size it for a whole film); a change restarts the server. With the
           tmpfs off, true leaves the server's own setting as it is.
         default: true
+      media_transcode_leftover_minutes: *leftover_minutes
       media_realtime_monitor:
         type: str
         description: >-
@@ -888,6 +899,7 @@ argument_specs:
           never pauses it (with the tmpfs on, size it for a whole film); a change restarts the server. With the
           tmpfs off, true leaves the server's own setting as it is.
         default: true
+      media_transcode_leftover_minutes: *leftover_minutes
       media_realtime_monitor:
         type: str
         description: >-

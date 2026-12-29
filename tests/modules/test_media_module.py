@@ -10,11 +10,15 @@
   row that differs, an ungranted egress and a guest without the ``base`` baseline are refused.
 * The module's own probe reads the three anonymous endpoints from the resolved endpoint only.
 * role_lint passes the role and the lifecycle playbooks.
+* The leftover-stream cleaner (files/hnx_media_leftover_streams.py), run against a temp folder with
+  an invented /proc and docker: what counts as a stream and as in use, what is never touched.
 """
 
 from __future__ import annotations
 
 import copy
+import importlib.util
+import os
 import shutil
 import subprocess
 import sys
@@ -259,3 +263,257 @@ def test_the_declared_footprint_memory_matches_the_default_memory_limit():
     footprint = manifest["requires"]["hosts"][0]["footprint"]["memory_mb"]
     assert footprint == 14336
     assert footprint * 0.9 >= 12 * 1024
+
+
+# ------------------------------------------------- the leftover-stream cleaner (run by root)
+
+CLEANER = MODULE / "roles/media/files/hnx_media_leftover_streams.py"
+NOW = 2_000_000_000.0
+MIB = 1 << 20
+ONE, TWO, THREE = "a" * 32, "b" * 32, "0123456789abcdef" * 2
+
+
+def _cleaner():
+    spec = importlib.util.spec_from_file_location("hnx_media_leftover_streams", CLEANER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class _Host:
+    """An invented /proc with the container's process 7 and a transcode folder, and a docker."""
+
+    def __init__(self, tmp: Path, ids: str = "c0ffee", pid: int = 7):
+        self.tmp = tmp
+        self.proc = tmp / "proc"
+        self.folder = self.proc / "7" / "root" / "transcode"
+        self.folder.mkdir(parents=True)
+        (self.proc / "7" / "fd").mkdir()
+        (self.proc / "self").mkdir()  # not a process id
+        self.compose = tmp / "docker-compose.yml"
+        self.compose.write_text("services: {}")
+        self.docker = tmp / "docker"
+        self.docker.write_text(
+            f"#!{sys.executable}\nimport sys\n"
+            f"print({ids!r} if 'ps' in sys.argv else {str(pid)!r})\n"
+        )
+        self.docker.chmod(0o755)
+
+    def file(self, name: str, read: int = 120, written: int = 120, size: int = 10, at=None):
+        """A file last read and written that many minutes ago."""
+        path = (at or self.folder) / name
+        path.write_bytes(b"x" * size)
+        os.utime(path, (NOW - read * 60, NOW - written * 60))
+        return path
+
+    def open_in(self, path: Path, pid: int = 7):
+        fds = self.proc / str(pid) / "fd"
+        fds.mkdir(parents=True, exist_ok=True)
+        (fds / str(len(list(fds.iterdir())) + 3)).symlink_to(path)
+
+    def names(self) -> set:
+        return {p.name for p in self.folder.iterdir()}
+
+    def argv(self, *more, minutes: int = 60) -> list:
+        return [
+            "--compose", str(self.compose), "--service", "media", "--transcode", "/transcode",
+            "--minutes", str(minutes), "--now", str(NOW), "--proc", str(self.proc),
+            "--docker", str(self.docker), *more,
+        ]  # fmt: skip
+
+    def run(self, *more, module=None, **kw) -> int:
+        try:
+            (module or _cleaner()).main(self.argv(*more, **kw))
+        except SystemExit as e:
+            return e.code
+        return 0
+
+
+def test_an_old_stream_goes_and_a_used_one_stays(tmp_path, capsys):
+    h = _Host(tmp_path)
+    for name in (ONE + ".m3u8", ONE + "0.ts", ONE + "1.ts"):
+        h.file(name)
+    h.file(TWO + "0.ts")  # one segment of it read a moment ago keeps the whole stream
+    h.file(TWO + "1.ts", read=59)
+    h.file(THREE + "0.ts", written=59)  # the converter is still writing
+    assert h.run() == 0
+    assert h.names() == {TWO + "0.ts", TWO + "1.ts", THREE + "0.ts"}
+    out = capsys.readouterr().out
+    assert "removed 1 leftover stream(s)" in out and "MB free" in out
+    assert ONE not in out and len(out.splitlines()) == 1
+
+
+@pytest.mark.parametrize("pid", [7, 8], ids=["the-main-process", "another-process"])
+def test_a_stream_with_an_open_file_stays(tmp_path, pid):
+    h = _Host(tmp_path)
+    h.file(ONE + "0.ts")
+    h.open_in(h.file(ONE + "1.ts"), pid)
+    assert h.run() == 0
+    assert h.names() == {ONE + "0.ts", ONE + "1.ts"}
+
+
+@pytest.mark.parametrize("what", ["its list", "one of its files"])
+def test_nothing_goes_when_a_process_cannot_be_looked_into(tmp_path, capsys, what):
+    h = _Host(tmp_path)
+    h.file(ONE + "0.ts")
+    hidden = h.proc / "9" / "fd"
+    hidden.mkdir(parents=True)
+    if what == "one of its files":
+        h.open_in(tmp_path / "locked" / "file", pid=9)
+        hidden = tmp_path / "locked"
+        hidden.mkdir()
+    hidden.chmod(0)
+    try:
+        assert h.run() == 2
+    finally:
+        hidden.chmod(0o700)
+    assert h.names() == {ONE + "0.ts"}
+    assert "open files cannot be read" in capsys.readouterr().err
+
+
+def test_other_names_folders_and_links_are_never_touched(tmp_path):
+    h = _Host(tmp_path)
+    keep = [ONE[:31] + ".ts", ONE.upper() + "0.ts", "x" + ONE + ".ts", "notes.txt"]
+    for name in keep:
+        h.file(name)
+    outside = h.file(TWO + "0.ts", at=tmp_path)
+    (h.folder / (TWO + "1.ts")).symlink_to(outside)
+    os.utime(h.folder / (TWO + "1.ts"), (0, 0), follow_symlinks=False)
+    sub = h.folder / THREE
+    sub.mkdir()
+    inside = h.file(ONE + "0.ts", at=sub)
+    os.utime(sub, (0, 0))
+    h.file(ONE + "9.ts")  # the one that goes
+    assert h.run() == 0
+    assert h.names() == {*keep, TWO + "1.ts", THREE}
+    assert outside.exists() and inside.exists()
+
+
+@pytest.mark.parametrize("linked", ["transcode", "parent"])
+def test_a_link_on_the_way_to_the_folder_is_never_followed(tmp_path, linked):
+    """The container can write there, and the script is root: a link would lead into the host."""
+    h = _Host(tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "transcode").mkdir(parents=True)
+    victim = h.file(ONE + "0.ts", at=elsewhere / "transcode")
+    root = h.proc / "7" / "root"
+    h.folder.rmdir()
+    if linked == "transcode":
+        h.folder.symlink_to(elsewhere / "transcode")
+        argv = []
+    else:
+        (root / "var").symlink_to(elsewhere)
+        argv = ["--transcode", "/var/transcode"]
+    assert h.run(*argv) == 2
+    assert victim.exists()
+
+
+def _space(monkeypatch, module, folder: Path, total: int):
+    """The folder's file system holds ``total`` MiB and each of its files takes its own size."""
+
+    def fstatvfs(fd):
+        used = sum(p.lstat().st_blocks * 512 for p in folder.iterdir())
+        return os.statvfs_result((MIB, MIB, total, 0, total - used // MIB, 0, 0, 0, 0, 255))
+
+    monkeypatch.setattr(module.os, "fstatvfs", fstatvfs)
+
+
+@pytest.mark.parametrize("dry", [[], ["--dry-run"]], ids=["real", "dry-run"])
+def test_low_space_takes_the_least_recently_used_until_a_quarter_is_free(
+    tmp_path, monkeypatch, capsys, dry
+):
+    h = _Host(tmp_path)
+    h.file(ONE + "0.ts", read=20, written=30, size=MIB)
+    h.file(TWO + "0.ts", read=40, written=50, size=MIB)  # the least recently used
+    h.file(THREE + "0.ts", read=10, written=30, size=MIB)
+    before = h.names()
+    m = _cleaner()
+    _space(monkeypatch, m, h.folder, 4)  # 3 of 4 MiB used: exactly a quarter free is enough
+    assert h.run(module=m) == 0 and h.names() == before
+    _space(monkeypatch, m, h.folder, 3)  # nothing free
+    capsys.readouterr()
+    assert h.run(*dry, module=m) == 0
+    out = capsys.readouterr().out
+    assert "remove 1 " in out if dry else "removed 1 " in out, out
+    assert h.names() == (before if dry else {ONE + "0.ts", THREE + "0.ts"})
+
+
+def test_low_space_never_takes_a_stream_used_in_the_last_5_minutes(tmp_path, monkeypatch):
+    h = _Host(tmp_path)
+    h.file(ONE + "0.ts", read=4, written=30, size=MIB)
+    h.open_in(h.file(TWO + "0.ts", size=MIB))
+    h.file(THREE + "0.ts", read=6, written=30, size=MIB)
+    m = _cleaner()
+    _space(monkeypatch, m, h.folder, 3)
+    assert h.run(module=m) == 0
+    assert h.names() == {ONE + "0.ts", TWO + "0.ts"}
+
+
+@pytest.mark.parametrize("how", ["read", "opened", "written"])
+def test_a_stream_used_between_the_first_look_and_the_removal_stays(tmp_path, monkeypatch, how):
+    h = _Host(tmp_path)
+    first = h.file(ONE + "0.ts")
+    m = _cleaner()
+    real, looks = m.open_files, []
+
+    def open_files(proc):
+        looks.append(proc)
+        if len(looks) == 2:  # the second look, just before the removal
+            if how == "read":
+                os.utime(first, (NOW, first.stat().st_mtime))
+            elif how == "opened":
+                h.open_in(first)
+            else:
+                h.file(ONE + "1.ts", read=0, written=0)
+        return real(proc)
+
+    monkeypatch.setattr(m, "open_files", open_files)
+    assert h.run(module=m) == 0
+    assert first.exists() and len(looks) == 2
+
+
+def test_a_dry_run_removes_nothing(tmp_path, capsys):
+    h = _Host(tmp_path)
+    h.file(ONE + "0.ts")
+    assert h.run("--dry-run") == 0
+    assert h.names() == {ONE + "0.ts"}
+    assert "would remove 1 leftover stream(s)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "host, words",
+    [
+        ({"ids": ""}, "not running"),
+        ({"pid": 0}, "not running"),
+        ({"pid": 99}, "no transcode folder"),
+    ],
+    ids=["no-container", "stopped", "no-folder"],
+)
+def test_no_container_or_no_folder_is_said_and_nothing_is_done(tmp_path, capsys, host, words):
+    h = _Host(tmp_path, **host)
+    h.file(ONE + "0.ts")
+    assert h.run() == 0
+    out = capsys.readouterr().out
+    assert words in out and "nothing done" in out
+    assert h.names() == {ONE + "0.ts"}
+
+
+def test_a_docker_that_fails_is_not_a_stopped_container(tmp_path, capsys):
+    h = _Host(tmp_path)
+    h.docker.write_text("#!/bin/sh\nexit 1\n")
+    assert h.run() == 2
+    assert "exited 1" in capsys.readouterr().err
+
+
+def test_the_cleaner_runs_as_installed(tmp_path):
+    h = _Host(tmp_path)
+    h.file(ONE + "0.ts")
+    r = subprocess.run(
+        [sys.executable, "-I", str(CLEANER), *h.argv()],
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "removed 1 leftover stream(s)" in r.stdout and not h.names()

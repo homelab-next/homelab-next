@@ -15,6 +15,10 @@
       ansible.builtin.include_role:
         name: media
         tasks_from: new_files_remove
+    - name: Remove the leftover-stream timer and its script
+      ansible.builtin.include_role:
+        name: media
+        tasks_from: leftover_streams_remove
     - name: Stop and remove the container
       ansible.builtin.command:
         argv: [docker, compose, -f, "{{ media_dir | default('/opt/compose/media') }}/docker-compose.yml", down]
