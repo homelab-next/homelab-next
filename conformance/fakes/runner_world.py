@@ -11,7 +11,7 @@ Its refusals follow the gateway's wire format:
 - a request whose ``reasoning_effort`` is not in ``accepted_efforts`` (when that is set) is a
   ``400 upstream_rejected`` whose message names the field, as the gateway's does for a model whose
   chat template takes fewer levels than the runtime's default (LL-703); every call also records the
-  ``reasoning_effort`` it carried;
+  ``reasoning_effort`` it carried, and the text of its messages;
 - ``429 concurrency_limited`` is refused before the model call, so it writes **no** record, as
   the real gateway does;
 - ``403 run_budget_exhausted`` names ``budget``, ``limit`` and ``used`` (ADR-0047 decision 7) and
@@ -107,6 +107,15 @@ class _Server:
     def close(self) -> None:
         self.httpd.shutdown()
         self.httpd.server_close()
+
+
+def _messages(body: bytes) -> list[str]:
+    """The text of each message a chat request carries."""
+    try:
+        found = json.loads(body or b"{}").get("messages")
+        return [m["content"] for m in found if isinstance(m.get("content"), str)]
+    except (ValueError, AttributeError, TypeError, KeyError):
+        return []
 
 
 def _effort(body: bytes) -> str | None:
@@ -226,6 +235,7 @@ class FakeGateway(_Fake):
             "traceparent": tp,
             "run_token": h.headers.get(RUN_TOKEN_HEADER),
             "reasoning_effort": effort,
+            "messages": _messages(body),
         }
         with self._lock:
             self.calls.append(call)

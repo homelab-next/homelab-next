@@ -1226,10 +1226,9 @@ scopes, no keys, no retire, no schema. It is a scratch-notes lane, not a path in
 decision.
 ### Consolidation (ADR-0050): what is there
 
-Offline consolidation of memory is being built in steps. The store and the memory index file are
-built, and the controller injects the index ([A job's
-prompt](orchestration-controller.md#a-jobs-prompt)). The pack helper builds a pass's pack when
-asked for one; nothing asks yet, so no pass runs.
+Offline consolidation of memory is built and off by default. A pass runs when an operator starts
+one, or on the timer once a site switches it on (both below). The controller injects the memory
+index file into an agent's jobs ([A job's prompt](orchestration-controller.md#a-jobs-prompt)).
 
 A profile opts in with `memory_consolidation`, and may then state `memory_index`:
 
