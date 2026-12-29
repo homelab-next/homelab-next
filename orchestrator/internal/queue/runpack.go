@@ -85,6 +85,9 @@ func (sch *Scheduler) holdPack(ctx context.Context, d *dispatch) string {
 			return widerPack
 		}
 		s.Prompt, s.Toolsets, s.Servers = pack.Prompt, toolsets, servers
+		if pack.Data != nil {
+			s.Pack = &runner.PackInput{ID: pack.ID, Data: pack.Data}
+		}
 		if pass {
 			// the pass's budgets in place of the profile's, for the session, the run's limit and
 			// its token alike; the profile's own max_runtime_s still holds

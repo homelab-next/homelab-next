@@ -170,6 +170,7 @@ func renderAgentUnits(s *site, res addrResolver) (map[string]agentrunner.Rendere
 		ResolverAddrs: resolvers, InputRoot: u.InputRoot, OutputRoot: u.OutputRoot, ConfigRoot: u.ConfigRoot,
 		CredStore: u.CredStore, MemoryMax: u.MemoryMax, TasksMax: u.TasksMax, CPUQuota: u.CPUQuota,
 		RuntimeMax: ceiling + runtimeGrace, ActivityToken: u.ActivityToken,
+		PackInput: a.ContractVersion == agentrunner.SpecVersionPack,
 	}
 	if r := s.cfg.RunPack; r != nil {
 		rc.Pack = &agentrunner.PackUnit{User: r.User, Command: r.Command, RecordsDir: r.RecordsDir, Limit: r.Limit(),

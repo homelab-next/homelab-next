@@ -538,7 +538,7 @@ func newAgentRunner(cfg config.Config, tokens *runauth.Source) (runner.Runner, e
 	}
 	ac := agentrunner.Config{
 		Launcher: a.Launcher, Unisolated: a.Unisolated, Body: a.Body, ExitClasses: classes,
-		GatewayURL: a.GatewayURL, GatewayKeyFile: a.GatewayKeyFile,
+		GatewayURL: a.GatewayURL, GatewayKeyFile: a.GatewayKeyFile, ContractVersion: a.ContractVersion,
 		GatewayWait:   time.Duration(a.GatewayWaitSeconds * float64(time.Second)),
 		MaxUsageBytes: a.MaxUsageBytes, MaxResponseBytes: a.MaxResponseBytes,
 		RunDirBase: r.RunDirBase, EnvAllowlist: r.EnvAllowlist, DenyEnv: secretEnv(cfg),

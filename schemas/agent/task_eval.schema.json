@@ -371,6 +371,142 @@
         ],
         "additionalProperties": false
       }
+    },
+    "memory": {
+      "description": "The memory arms (ADR-0050 decision 7), required by the loader of an agent whose profile has memory_consolidation and refused of any other. fixture is the memory state as runs left it; each consolidated arm names a recorded pass, on the profile's own model role (own-role) and on its consolidation role (model_role). Paths are relative to the suite's directory. Quote \"off\": YAML reads it as a boolean.",
+      "type": "object",
+      "properties": {
+        "fixture": {
+          "type": "string",
+          "maxLength": 256,
+          "pattern": "^(?!/)(?!.*\\.\\.)[A-Za-z0-9_./-]+\\.ya?ml$(?!\\n)"
+        },
+        "arms": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "const": "off"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "const": "unconsolidated"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "const": "consolidated"
+                  },
+                  "pass_role": {
+                    "enum": [
+                      "own-role",
+                      "model_role"
+                    ]
+                  },
+                  "pass": {
+                    "type": "string",
+                    "maxLength": 256,
+                    "pattern": "^(?!/)(?!.*\\.\\.)[A-Za-z0-9_./-]+\\.ya?ml$(?!\\n)"
+                  }
+                },
+                "required": [
+                  "name",
+                  "pass_role",
+                  "pass"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "allOf": [
+            {
+              "contains": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "const": "off"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            },
+            {
+              "contains": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "const": "unconsolidated"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            },
+            {
+              "contains": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "const": "consolidated"
+                  },
+                  "pass_role": {
+                    "const": "own-role"
+                  }
+                },
+                "required": [
+                  "name",
+                  "pass_role"
+                ]
+              }
+            },
+            {
+              "contains": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "const": "consolidated"
+                  },
+                  "pass_role": {
+                    "const": "model_role"
+                  }
+                },
+                "required": [
+                  "name",
+                  "pass_role"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "required": [
+        "fixture",
+        "arms"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [

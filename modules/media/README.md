@@ -87,8 +87,9 @@ library's real source; those live in the private overlay.
   Collections library has none and is left alone); a link, or a file that is not well-formed
   `LibraryOptions`, refuses the run before anything is stopped or written. **A changed setting
   restarts the server once, which interrupts whoever is watching:** the role stops it, writes the
-  files, and starts it with the rest of the converge. A run that fails in between leaves it
-  stopped; the next run starts it. An unchanged run stops nothing. With `media_start` false the
+  files, and starts it with the rest of the converge. A step that fails in between starts it
+  again (one that was not running before stays stopped); after a run that is cut off, the next
+  run starts it. An unchanged run stops nothing. With `media_start` false the
   libraries are not touched. A library added later is set on the next run. The limit: watching sees only changes made through this guest's own
   kernel; files written from another machine into a network share still wait for the scan.
 - **New files: the check.** `media_health_new_files_hours` (default `0`, off; at most 99) installs
