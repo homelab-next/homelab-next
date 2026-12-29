@@ -37,7 +37,9 @@ import (
 //     run id is a 404.
 //   - read: a read-only view of the fleet for dashboards: GET /jobs over every caller's jobs
 //     (summaries only) and GET /admin/queue-summary.
-//   - status: GET /admin/queue-summary only: the counts, no job's summary.
+//   - status: GET /admin/queue-summary only: the counts and the oldest queued job's age, no
+//     job's summary. The summary names that job's run id only to a request GET /jobs would list
+//     it to (mayListJob).
 //   - metrics: GET /metrics.
 //   - stop: POST /admin/fleet/stop and GET /admin/fleet, never POST /admin/fleet/start: it can
 //     be given to automation that must not restart the fleet (ADR-0047 decision 11).
@@ -448,6 +450,15 @@ func listFilter(ctx context.Context, f *store.ListFilter) bool {
 	}
 	f.SubmittedBy, f.OnBehalfOf = p.caller, &p.actor
 	return true
+}
+
+// mayListJob reports whether GET /jobs would list j to this request: listFilter's rule.
+func mayListJob(ctx context.Context, j *store.Job) bool {
+	p, ok := principalFrom(ctx)
+	if !ok || p.passesOnly || (p.actor != "" && p.actor != j.OnBehalfOf) {
+		return false
+	}
+	return p.authOff || p.admin || p.read || mayAccessJob(ctx, j.SubmittedBy, j.OnBehalfOf)
 }
 
 // authOffPrincipal is every request's principal when the API is served without authentication.

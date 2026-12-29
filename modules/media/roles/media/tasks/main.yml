@@ -12,9 +12,23 @@
 - name: Create the data directories
   ansible.builtin.include_tasks: dirs.yml
 
+# before anything stops the server (the copy below does too)
+- name: Check the libraries' options (options.xml)
+  ansible.builtin.include_tasks: libraries_check.yml
+  when: media_start | bool and media_realtime_monitor != 'keep'
+
 # before anything edits the config or the new image starts
 - name: Copy the config before a newer server first opens it
   ansible.builtin.include_tasks: before_newer.yml
+
+# what a failed step below starts again; after the copy above the server does not run here
+- name: Note whether the server runs before it is configured
+  ansible.builtin.command:
+    argv: [docker, compose, -f, "{{ media_dir }}/docker-compose.yml", ps, --status, running, --quiet, media]
+  register: media_ran_before_configure
+  changed_when: false
+  failed_when: false
+  when: media_start | bool and not ansible_check_mode and media_running_file.stat.exists
 
 - name: Configure, render and start
   block:

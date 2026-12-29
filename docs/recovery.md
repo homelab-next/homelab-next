@@ -390,6 +390,10 @@ real host does. Its record is `services.<row>.service` in the drill records, jud
 
 A drill restores with the image digest the dump's manifest says wrote it. Given the current pins
 that differ, it then restores again with those (`rto` and `duration` are of the first restore).
+The first restore's record is saved before the second starts, with `current_pin: pending`
+(`writing_verified`, not `last_verified`, when it passed). One left that way belongs to a drill
+that is still running or did not finish: the status source and `drills check` do not show it as
+passed (a warning, or what an earlier record already makes it).
 Two outcomes are neither a plain pass nor a plain failure (`outcome` in the record):
 
 - `not-proven`: the manifest records no digest (the export runner records one for database engine
