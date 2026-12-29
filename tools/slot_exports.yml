@@ -6,7 +6,7 @@
 # A stateful slot with neither export and import nor a `reference:` line here is missing (X-14 fails).
 slots:
   automation: 'reference: the slot is provisional (no contract), so nothing can add export/import_'
-  backup: 'reference: the backup protocol has no export/import_ yet'
+  backup: 'reference: the backup server is the copy; an export of it was dropped (ADR-0040, step 8)'
   broker: 'reference: the broker protocol has no export/import_ yet'
   cases: 'adapter: PortableCaseStore (conformance.fakes.portable) — IRIS-aligned JSONL'
   chat: 'reference: the slot is provisional (no contract), so nothing can add export/import_'
