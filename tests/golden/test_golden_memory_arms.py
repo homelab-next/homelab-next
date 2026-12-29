@@ -102,7 +102,9 @@ def test_a_consolidated_profile_without_arms_fails_the_check(plain, tmp_path, ca
 def test_the_report_records_each_arm_per_model_role(tree, tmp_path, capsys):
     report = tmp_path / "r.json"
     assert _cli(tree, report, "run") == 0, capsys.readouterr()
-    assert "consolidated/model_role  score 1.0" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "consolidated/model_role  score 1.0" in out
+    assert "(model=fake-scripted ok=True)" in out
     assert _cli(tree, report, "check") == 0, capsys.readouterr().err
     doc = json.loads(report.read_text(encoding="utf-8"))
     memory = doc["agents"][KEY]["memory"]
@@ -210,6 +212,8 @@ def _memory(doc):
         (lambda d: _arms(d)["arms"]["off"].update(score=0.5), "do not add up"),
         (lambda d: _arms(d)["arms"]["off"]["tasks"][0].update(passed=False), "do not add up"),
         (lambda d: _arms(d)["arms"]["off"].update(unmeasured=["weekly-scorecard"]), "not measured"),
+        (lambda d: _arms(d)["arms"]["off"].update(score=True), "do not add up"),
+        (lambda d: _arms(d)["arms"]["off"]["tasks"][0].update(backend_failed=True), "not measured"),
         (lambda d: _arms(d)["gains"].update({"own-role-over-off": 0.5}), "gains are not"),
         (lambda d: d["agents"]["external-collector-analyst"].update(memory={}), "does not"),
     ],
@@ -240,6 +244,32 @@ def test_a_backend_failure_in_an_arm_is_not_a_measurement(tree):
     assert got["gains"]["own-role-over-off"] is None
     assert report["ok"] is False
     assert any("not measured" in p for p in _check(tree, report))
+
+
+@pytest.mark.parametrize(
+    "arms",
+    [
+        "[off]",
+        "off",
+        "{consolidated/own-role: [a]}",
+        "{consolidated/own-role: {weekly-scorecard: done}}",
+    ],
+)
+def test_a_malformed_script_arm_is_refused(tree, arms):
+    _append(tree / (AGENT + ".evals.script.yml"), f"arms: {arms}\n")
+    with pytest.raises(evals.EvalError, match="arms are not"):
+        _run(tree)
+
+
+def test_a_table_without_the_consolidation_role_is_reported(tree):
+    doc = json.loads(paths.example_file("model_roles.json").read_text(encoding="utf-8"))
+    del doc["roles"]["fast-classifier"]
+    for role in doc["roles"].values():
+        if role.get("fallback") == "fast-classifier":
+            del role["fallback"]
+    agents = _agents(tree)
+    with pytest.raises(evals.EvalError, match="has no 'fast-classifier'"):
+        evals.inputs_of(agents, RoleTable.from_dict(doc), evals.default_corpus(), fake=True)
 
 
 def test_a_misspelt_script_arm_is_refused(tree):

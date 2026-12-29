@@ -138,8 +138,8 @@ def _run(args: argparse.Namespace) -> int:
             for arm, r in m["arms"].items():
                 lost = f"  NOT MEASURED: {', '.join(r['unmeasured'])}" if r["unmeasured"] else ""
                 print(f"  memory {key} on {role}: {arm}  score {r['score']}{lost}")
-            for name, gain in m["gains"].items():
-                print(f"  memory {key} on {role}: gain {name} {gain}")
+            for what, gain in m["gains"].items():
+                print(f"  memory {key} on {role}: gain {what} {gain}")
     print(f"hnx evals: wrote {out} (model={name} ok={report['ok']})")
     return 0 if report["ok"] else 1
 

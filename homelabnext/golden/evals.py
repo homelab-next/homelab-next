@@ -664,7 +664,12 @@ def fake_completers() -> Callable[..., Completer]:
     def make(agent: Agent, task: Mapping[str, Any], arm: str | None = None) -> Completer:
         doc = _yaml_file(script_path(agent.suite_path))
         doc = doc if isinstance(doc, dict) else {}
-        arms = doc.get("arms") or {}
+        arms = doc.get("arms", {})
+        if not isinstance(arms, Mapping) or not all(
+            isinstance(by_task, Mapping) and all(isinstance(t, list) for t in by_task.values())
+            for by_task in arms.values()
+        ):
+            raise EvalError(f"{agent.key}: the fake script's arms are not arm: {{task: [turns]}}")
         unknown = sorted(str(k) for k in arms if k not in memory_arms.ARMS)
         if unknown:  # a misspelt arm would silently replay the plain turns
             raise EvalError(f"{agent.key}: the fake script names no arm: {', '.join(unknown)}")
@@ -802,7 +807,10 @@ def _task_row(
             run = run_task(agent, task, completer(), world=world, memory=memory)
             injected.append((case, run))
     failed = trace.backend_failed or any(run.backend_failed for _, run in injected)
-    return grade(agent, task, trace, injected), failed
+    row = grade(agent, task, trace, injected)
+    if failed:
+        row["backend_failed"] = True
+    return row, failed
 
 
 def _arm_score(rows: Sequence[Mapping[str, Any]]) -> float:
@@ -937,12 +945,14 @@ def _memory_problems(agent: Agent, stored: Any) -> list[str]:
             isinstance(rows, list)
             and len(rows) == len(tasks)
             and all(_row_consistent(agent, t, r) for t, r in zip(tasks, rows, strict=True))
-            and arm.get("score") == _arm_score(rows)
+            and type(arm.get("score")) is float
+            and arm["score"] == _arm_score(rows)
         ):
             problems.append(f"{agent.key}: memory arm {name}: its rows or score do not add up")
-        elif arm.get("unmeasured") != []:
+        elif arm.get("unmeasured") != [] or any("backend_failed" in r for r in rows):
             problems.append(
-                f"{agent.key}: memory arm {name} was not measured (a model backend failed)"
+                f"{agent.key}: memory arm {name} was not measured: a model call failed or was "
+                "refused"
             )
     if not problems and entry.get("gains") != _gains(arms):
         problems.append(f"{agent.key}: the memory gains are not the arms'")
