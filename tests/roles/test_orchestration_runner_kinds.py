@@ -1017,7 +1017,7 @@ def test_a_malformed_recall_setting_is_refused(tmp_path):
 
 @pytest.mark.parametrize("claim", ["1.0", "1.1", "1.2"])
 def test_the_contract_version_is_written_only_when_the_site_claims_more_than_1_0(tmp_path, claim):
-    over = {"orchestration_agent_contract_version": claim}
+    over = {"orchestration_agent_contract": claim}
     r = run_role(tmp_path, ROLE, "main", profile_vars(tmp_path, **over), env=agent_env())
     config = tmp_path / "etc" / "orchestration" / "controller.yaml"
     if claim == "1.2":

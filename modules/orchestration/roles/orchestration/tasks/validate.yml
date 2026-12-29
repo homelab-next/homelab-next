@@ -585,7 +585,7 @@
       - orchestration_agent_body | length >= 1
       - orchestration_agent_body | reject('string') | list | length == 0
       - orchestration_agent_body[0] is match('^/') and '..' not in orchestration_agent_body[0].split('/')
-      - orchestration_agent_contract_version in ['1.0', '1.1']
+      - orchestration_agent_contract in ['1.0', '1.1']
       - orchestration_agent_exit_classes is mapping
       - >-
         orchestration_agent_exit_classes.keys() | map('string') | reject('match', '^[1-9][0-9]{0,2}\Z')
@@ -624,7 +624,7 @@
       profile's own (never a caller's token, the events token or orchestration_gateway_key_ref).
       orchestration_agent_body is the runner body's command, an absolute program and its arguments,
       naming no address or workstation path; orchestration_agent_exit_classes maps an exit status
-      (1 to 999) to backend-fault, concurrency-limited or turn-failed; orchestration_agent_contract_version
+      (1 to 999) to backend-fault, concurrency-limited or turn-failed; orchestration_agent_contract
       is "1.0" or "1.1"; the output root, the
       configuration root and the credential store are canonical absolute paths of three components
       or more that differ from each other and from the controller's own; the units root is / or

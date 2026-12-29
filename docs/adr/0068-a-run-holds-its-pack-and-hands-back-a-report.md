@@ -577,7 +577,7 @@ Where step 5 differs from the text above:
 Where step 6 differs from the text above:
 
 - **The claim is a setting of the site.** The controller reads no manifest. `runner.agent.contract_version` (the
-  role's `orchestration_agent_contract_version`, default `1.0`) says which version the provider claims.
+  role's `orchestration_agent_contract`, default `1.0`) says which version the provider claims.
 - **When the pack is left out.** A run gets the pack, in a credential named `pack` that holds `pack.json`, only when
   it has the digest the result names and fits one unit's 1 MiB with the prompt, 64 KiB to spare. Otherwise the run
   has spec 1.0 and its prompt.

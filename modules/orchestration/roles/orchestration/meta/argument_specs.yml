@@ -238,7 +238,7 @@ argument_specs:
         type: dict
         description: A body's non-zero exit status to backend-fault, concurrency-limited or turn-failed; an unmapped status is internal.
         default: {}
-      orchestration_agent_contract_version:
+      orchestration_agent_contract:
         type: str
         description: 'The agent-runner contract version the provider''s manifest claims, 1.0 or 1.1. Under 1.1 a run with a run pack is given the pack (session spec 1.1).'
         default: "1.0"
