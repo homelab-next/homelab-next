@@ -497,7 +497,8 @@ def _svg(layout: Layout, board: Board) -> str:
                 f'<path class="cell" d="{_ring(r, r + _ROW - 3, c0, a0 + (col + 1) * width)}"/>'
             )
         left = math.cos(mid) < 0
-        x, y = _polar(top + 35, mid)
+        # a red or yellow light has a rim: its name begins behind it
+        x, y = _polar(top + (45 if level in ("alert", "warning") else 35), mid)
         turn = math.degrees(mid) + (180 if left else 0)
         anchor = "end" if left else "start"
         for look, words in (("wide", m.name), ("narrow", m.short)):
@@ -774,6 +775,10 @@ footer p{margin:4px 0;overflow-wrap:anywhere}.keys{display:flex;flex-wrap:wrap;g
 .readings{padding:8px 16px 24px;max-width:70rem}
 .readings h2{display:flex;align-items:center;gap:8px}.readings p{margin:2px 0;color:var(--mute);font-size:14px}
 .reading{display:flex;gap:8px;align-items:center;padding:4px 0;border-bottom:1px solid var(--line);font-size:14px}
+@media (min-width:1100px){
+body{display:flex;flex-direction:column;min-height:100vh}
+main{flex:1 0 auto;display:flex;flex-direction:column}.stage{flex:1 0 620px;position:relative}
+.map{position:absolute;inset:0;height:100%;max-width:none}}
 @media (max-width:1699px){#wrong{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media (max-width:1099px){
 main{display:flex;flex-direction:column}.stage{order:1}#wrong{order:2;grid-template-columns:minmax(0,1fr);padding-top:8px}

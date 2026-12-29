@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import html
 import json
+import math
 import re
 import threading
 
@@ -296,6 +297,18 @@ def test_every_light_has_its_own_shape():
     shapes = {level: L.lamp(level) for level in ("alert", "warning", "silent", "fine")}
     assert len({re.sub(r' class="[^"]*"', "", s) for s in shapes.values()}) == 4
     assert "?" in shapes["silent"] and "?" in L.lamp("never")
+
+
+def test_a_light_never_covers_the_name_of_its_machine(lab):
+    """A red light has a glow of 20 units around its middle; the name begins behind it."""
+    lab.healthy()
+    lab.rec("alerts", d("t", "fail", "Test alert", details={"host": "data-b"}))
+    wedge = re.search(r'<a class="wedge[^>]*data-machine="data-b".*?</a>', lab.page(), re.S)[0]
+    spot = r"translate\((-?[\d.]+) (-?[\d.]+)\)"
+    name = re.search(r'class="name wide"[^>]*' + spot, wedge)
+    light = re.search(r'class="lamp alert[^>]*' + spot, wedge)
+    gap = math.dist([float(x) for x in name.groups()], [float(x) for x in light.groups()])
+    assert gap > 20
 
 
 def test_a_new_red_pulses_for_one_minute_and_not_for_reduced_motion(lab):
