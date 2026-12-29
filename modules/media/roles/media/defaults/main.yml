@@ -47,6 +47,10 @@ media_mem_limit: 12g
 # the cache volume (/cache/transcodes) as before. The size is memory the guest must have and
 # playback fails when it fills: see the README's sizing rule.
 media_transcode_tmpfs_size: 8589934592
+# whether the server pauses its encoder once it is well ahead of the player (EnableThrottling). false
+# never pauses it: with the tmpfs on, the tmpfs must then hold a whole film. A change restarts the
+# server. With the tmpfs off, true leaves the server's own setting as it is.
+media_transcode_throttling: true
 # Jellyfin's per-library realtime monitor (EnableRealtimeMonitor in each library's options.xml): the
 # server sees new files at once instead of at its 12-hourly scan. "keep" (default) touches nothing;
 # "on" or "off" sets every library that has a media folder; when something differs the server is

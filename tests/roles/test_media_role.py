@@ -870,7 +870,7 @@ def test_restore_with_another_server_id_leaves_the_server_running_and_the_config
 def test_restore_starts_the_server_only_after_the_swap(tmp_path):
     v, src, log, env = _export_for_restore(tmp_path)
     (tmp_path / "app").mkdir(exist_ok=True)
-    (tmp_path / "app" / "docker-compose.yml").write_text("services: {}\n")
+    (tmp_path / "app" / "docker-compose.yml").write_text("services:\n  media:\n    image: ''\n")
     ok = run_role(
         tmp_path, ROLE, "restore",
         {**v, "media_restore_source": str(src), "media_expected_server_id": SERVER_ID, "media_start": True}, env=env,
@@ -1618,3 +1618,50 @@ def test_a_dry_run_of_a_restore_checks_the_archive_and_changes_nothing(tmp_path)
     assert "nothing was extracted" in r.stdout
     assert tree(tmp_path / "data") == before
     assert not log.exists()
+
+
+# ----------------------------------------------------------------------------- throttling
+
+
+@pytest.mark.parametrize("size", [8 * GIB, 0])
+def test_a_change_of_throttling_alone_restarts_the_server_once(tmp_path, size):
+    _server(tmp_path)
+    cfg = tmp_path / "data" / "config" / "config"
+    cfg.mkdir(parents=True)
+    (cfg / "encoding.xml").write_text(
+        EXISTING_ENCODING.replace("false</EnableThr", "true</EnableThr")
+    )
+    v = _realtime_vars(tmp_path, "keep", media_transcode_tmpfs_size=size)
+    assert _main(tmp_path, v).returncode == 0
+    _events(tmp_path)
+    off = {**v, "media_transcode_throttling": False}
+    look = _main(tmp_path, off, check=True)
+    assert look.returncode == 0 and "would stop the server" in look.stdout, look.stdout
+    assert _events(tmp_path) == [] and "true</EnableThrottling>" in _encoding(tmp_path)
+    r = _main(tmp_path, off)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert [e[0] for e in _events(tmp_path)] == ["stop", "up"]
+    assert "<EnableThrottling>false</EnableThrottling>" in _encoding(tmp_path)
+    again = _main(tmp_path, off)
+    assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
+    assert [e[0] for e in _events(tmp_path)] == ["up"]
+
+
+def test_throttling_is_left_to_the_next_start_when_the_role_starts_nothing(tmp_path):
+    cfg = tmp_path / "data" / "config" / "config"
+    cfg.mkdir(parents=True)
+    (cfg / "encoding.xml").write_text(EXISTING_ENCODING)
+    _server(tmp_path)
+    v = media_vars(tmp_path)
+    assert _main(tmp_path, v).returncode == 0  # renders the compose file, starts nothing
+    (tmp_path / "state").write_text("running")
+    r = _main(tmp_path, {**v, "media_transcode_throttling": False})
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert _events(tmp_path) == []
+    assert "<EnableThrottling>false</EnableThrottling>" in _encoding(tmp_path)
+
+
+@pytest.mark.parametrize("value", ["false", 0, "no"])
+def test_main_refuses_a_throttling_value_that_is_not_a_boolean(tmp_path, value):
+    r = run_role(tmp_path, ROLE, "main", media_vars(tmp_path, media_transcode_throttling=value))
+    assert r.returncode != 0

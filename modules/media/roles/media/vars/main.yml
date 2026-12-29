@@ -36,15 +36,18 @@ media_encoding_xml_seed: |
   </EncodingOptions>
 # what the export leaves out: rebuilt by the server, or logs
 media_export_excludes: [./log, ./cache, ./transcodes]
-# Edits encoding.xml (python3 -I -c SCRIPT PATH on|off TEMP_PATH THROTTLE KEEP). The file must parse as
+# Edits encoding.xml (python3 -I -c SCRIPT PATH on|off TEMP_PATH THROTTLE KEEP true|false write|check;
+# true|false is media_transcode_throttling). The file must parse as
 # XML with an EncodingOptions root and a closing </EncodingOptions> tag (any indentation), or it is
 # refused (exit 3) and left alone. On: each element is replaced where it stands (one per line, as the
 # server writes them) or inserted before the closing tag. Off: only a TranscodingTempPath equal to
-# TEMP_PATH is emptied. Prints "changed" when it wrote, "ok" when nothing was to do.
+# TEMP_PATH is emptied and, when throttling is false, EnableThrottling is set to false. write prints
+# "changed" when it wrote, "ok" when nothing was to do. check writes nothing and prints "restart" when
+# write would change the EnableThrottling value (an absent element counts as different), else "ok".
 media_encoding_script: |
   import os, re, secrets, stat, sys
   import xml.etree.ElementTree as ET
-  path, mode, temp, throttle, keep = sys.argv[1:6]
+  path, mode, temp, throttle, keep, throttling, action = sys.argv[1:8]
   def refuse(why):
       sys.stderr.write("media: " + path + " " + why + "; left unchanged. Repair or remove it (the server rewrites it) and run again.\n")
       sys.exit(3)
@@ -81,14 +84,20 @@ media_encoding_script: |
           return text[:ls] + line + "\n" + text[ls:]
       return text[:c.start()] + "\n" + line + "\n" + text[c.start():]
   new = text
+  if action == "check":
+      want = throttling if mode == "on" or throttling == "false" else None
+      print("restart" if want is not None and root.findtext("EnableThrottling") != want else "ok")
+      sys.exit(0)
   if mode == "on":
-      for tag, value in (("TranscodingTempPath", temp), ("EnableThrottling", "true"),
+      for tag, value in (("TranscodingTempPath", temp), ("EnableThrottling", throttling),
                          ("ThrottleDelaySeconds", throttle), ("EnableSegmentDeletion", "true"),
                          ("SegmentKeepSeconds", keep)):
           new = put(new, tag, value)
   else:
       pat = re.compile(r"^([ \t]*)<TranscodingTempPath>%s</TranscodingTempPath>[ \t]*$" % re.escape(temp), re.M)
       new = pat.sub(lambda m: m.group(1) + "<TranscodingTempPath />", new)
+      if throttling == "false":
+          new = put(new, "EnableThrottling", "false")
   if new == text:
       print("ok")
   else:

@@ -88,6 +88,13 @@ argument_specs:
           (encoding.xml) names, with throttling and segment deletion on. 0 turns it off: transcodes go to the
           cache volume. Otherwise 1 GiB to 1 TiB; playback fails when it fills.
         default: 8589934592
+      media_transcode_throttling:
+        type: bool
+        description: >-
+          Whether the server pauses its encoder once it is well ahead of the player (EnableThrottling). false
+          never pauses it (with the tmpfs on, size it for a whole film); a change restarts the server. With the
+          tmpfs off, true leaves the server's own setting as it is.
+        default: true
       media_realtime_monitor:
         type: str
         description: >-
@@ -221,6 +228,13 @@ argument_specs:
           (encoding.xml) names, with throttling and segment deletion on. 0 turns it off: transcodes go to the
           cache volume. Otherwise 1 GiB to 1 TiB; playback fails when it fills.
         default: 8589934592
+      media_transcode_throttling:
+        type: bool
+        description: >-
+          Whether the server pauses its encoder once it is well ahead of the player (EnableThrottling). false
+          never pauses it (with the tmpfs on, size it for a whole film); a change restarts the server. With the
+          tmpfs off, true leaves the server's own setting as it is.
+        default: true
       media_realtime_monitor:
         type: str
         description: >-
@@ -343,6 +357,13 @@ argument_specs:
           (encoding.xml) names, with throttling and segment deletion on. 0 turns it off: transcodes go to the
           cache volume. Otherwise 1 GiB to 1 TiB; playback fails when it fills.
         default: 8589934592
+      media_transcode_throttling:
+        type: bool
+        description: >-
+          Whether the server pauses its encoder once it is well ahead of the player (EnableThrottling). false
+          never pauses it (with the tmpfs on, size it for a whole film); a change restarts the server. With the
+          tmpfs off, true leaves the server's own setting as it is.
+        default: true
       media_realtime_monitor:
         type: str
         description: >-
@@ -465,6 +486,13 @@ argument_specs:
           (encoding.xml) names, with throttling and segment deletion on. 0 turns it off: transcodes go to the
           cache volume. Otherwise 1 GiB to 1 TiB; playback fails when it fills.
         default: 8589934592
+      media_transcode_throttling:
+        type: bool
+        description: >-
+          Whether the server pauses its encoder once it is well ahead of the player (EnableThrottling). false
+          never pauses it (with the tmpfs on, size it for a whole film); a change restarts the server. With the
+          tmpfs off, true leaves the server's own setting as it is.
+        default: true
       media_realtime_monitor:
         type: str
         description: >-
@@ -587,6 +615,13 @@ argument_specs:
           (encoding.xml) names, with throttling and segment deletion on. 0 turns it off: transcodes go to the
           cache volume. Otherwise 1 GiB to 1 TiB; playback fails when it fills.
         default: 8589934592
+      media_transcode_throttling:
+        type: bool
+        description: >-
+          Whether the server pauses its encoder once it is well ahead of the player (EnableThrottling). false
+          never pauses it (with the tmpfs on, size it for a whole film); a change restarts the server. With the
+          tmpfs off, true leaves the server's own setting as it is.
+        default: true
       media_realtime_monitor:
         type: str
         description: >-
@@ -713,6 +748,13 @@ argument_specs:
           (encoding.xml) names, with throttling and segment deletion on. 0 turns it off: transcodes go to the
           cache volume. Otherwise 1 GiB to 1 TiB; playback fails when it fills.
         default: 8589934592
+      media_transcode_throttling:
+        type: bool
+        description: >-
+          Whether the server pauses its encoder once it is well ahead of the player (EnableThrottling). false
+          never pauses it (with the tmpfs on, size it for a whole film); a change restarts the server. With the
+          tmpfs off, true leaves the server's own setting as it is.
+        default: true
       media_realtime_monitor:
         type: str
         description: >-
@@ -839,6 +881,13 @@ argument_specs:
           (encoding.xml) names, with throttling and segment deletion on. 0 turns it off: transcodes go to the
           cache volume. Otherwise 1 GiB to 1 TiB; playback fails when it fills.
         default: 8589934592
+      media_transcode_throttling:
+        type: bool
+        description: >-
+          Whether the server pauses its encoder once it is well ahead of the player (EnableThrottling). false
+          never pauses it (with the tmpfs on, size it for a whole film); a change restarts the server. With the
+          tmpfs off, true leaves the server's own setting as it is.
+        default: true
       media_realtime_monitor:
         type: str
         description: >-
