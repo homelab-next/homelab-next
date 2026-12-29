@@ -32,8 +32,7 @@ Exit 0: done. Exit 2: misconfigured, something cannot be read, or a model call f
 | `skills` | `*/SKILL.md` | the front matter |
 | `markdown_dir` | what `glob` matches | nothing |
 
-A source may set `loaded` (`always`, `on_demand`, `never`), `exclude`, and `managed_by` for a
-deployed copy.
+A source may set `loaded` (`always`, `on_demand`, `never`), `exclude`, `managed_by` (deployed copy).
 
 **What it keeps.** The state folder is 0700 and its files 0600, outside everything scanned, or the
 run is refused. The index holds ids, hashes, kinds, line ranges, sizes and marks: no text, title or path.
@@ -46,6 +45,7 @@ copied first: `belongs`, or why not (`procedure`, `copied`, `instruction`). No c
 It needs `role_table` (the site's model roles) and `gateway_url` (the gateway that serves them;
 `allow_plaintext: true` if it listens without TLS) in the configuration, starts only when both roles
 stay inside the site, and follows no redirect. The key is read from `HNX_DECIDE_KEY` or `--key-file`.
+`screen` sends at most `calls_per_minute` requests (20) in 60 seconds and waits out an HTTP 429.
 
 **Where the text goes.** For such a role the gateway runs no prompt check, holds nothing and writes
 no text to its usage log (`orchestrator/internal/gateway/call.go`), but when a backend answers with

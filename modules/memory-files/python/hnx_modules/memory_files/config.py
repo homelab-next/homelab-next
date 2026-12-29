@@ -31,6 +31,7 @@ from homelabnext._yaml import UniqueKeyLoader
 from .sources import DEFAULT_EXCLUDE, KINDS, LOADED, SourceConfig, check_outside_roots
 
 DEFAULT_MAX_FILE_BYTES = 2 * 1024 * 1024
+DEFAULT_CALLS_PER_MINUTE = 20
 MAX_FILE_BYTES = 64 * 1024 * 1024
 _MAX_CONFIG_BYTES = 1024 * 1024
 _SOURCE_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
@@ -41,6 +42,7 @@ _KEYS = {
     "role_table",
     "gateway_url",
     "allow_plaintext",
+    "calls_per_minute",
     "sources",
 }
 _SOURCE_KEYS = {"id", "kind", "path", "paths", "glob", "loaded", "managed_by", "exclude"}
@@ -62,6 +64,8 @@ class Config:
     gateway_url: str | None = None
     #: send over plain http to another host (a gateway listening without TLS)
     allow_plaintext: bool = False
+    #: the most requests ``screen`` sends in any 60 seconds
+    calls_per_minute: int = DEFAULT_CALLS_PER_MINUTE
 
     @property
     def index_file(self) -> Path:
@@ -164,4 +168,7 @@ def load_config(file: str | Path) -> Config:
         raise ConfigError("gateway_url is a URL")
     if type(plain) is not bool:
         raise ConfigError("allow_plaintext is true or false")
-    return Config(sources, state_dir, key_file, limit, table, url, plain)
+    rate = raw.get("calls_per_minute", DEFAULT_CALLS_PER_MINUTE)
+    if type(rate) is not int or rate < 1:
+        raise ConfigError("calls_per_minute is a whole number from 1")
+    return Config(sources, state_dir, key_file, limit, table, url, plain, rate)

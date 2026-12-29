@@ -25,6 +25,7 @@ from hnx_modules.memory_files.cli import main
 from hnx_modules.memory_files.screen import NOT_CALIBRATED, load_screen_question
 
 from homelabnext.decide.adapter import LOOPBACK
+from homelabnext.registry.models import ModelError
 from homelabnext.state.store import directory_lock
 from tests.modules.memory_files_tree import NIGHTLY, NOW, STEPS, make_config, make_tree, write
 
@@ -101,9 +102,25 @@ def role_table(base: Path, **changes) -> Path:
     return p
 
 
+class Time:
+    """A clock that only ``sleep`` moves."""
+
+    def __init__(self):
+        self.now = 1000.0
+        self.slept: list[float] = []
+
+    def clock(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.now += seconds
+
+
 class Lab:
     def __init__(self, base: Path, fake: Fake):
         self.base, self.fake = base, fake
+        self.time = Time()
         make_tree(base)
         self.tree = base / "tree"
         write(self.tree, "session/planted.md", f"# Planted\n\n{PLANTED}\n")
@@ -116,6 +133,7 @@ class Lab:
         self.config = make_config(self.base, role_table=self.table, **keys)
 
     def run(self, *argv, **kw) -> int:
+        kw = {"clock": self.time.clock, "sleep": self.time.sleep} | kw
         return main([argv[0], "--config", str(self.config), *argv[1:]], now=NOW, **kw)
 
     def screen(self, *argv, **kw) -> int:
@@ -502,6 +520,101 @@ def test_two_screens_at_once_are_refused(lab, capsys):
 
 def test_marks_before_any_screen_lists_nothing(lab, capsys):
     assert lab.marks(capsys) == []
+
+
+def many(lab, count=45):
+    """``count`` more distinct entries, always loaded so that they are asked first."""
+    body = "\n\n".join(f"Invented note number {n:02d} about the test site." for n in range(count))
+    write(lab.tree, "session/MEMORY.md", body + "\n")
+    assert lab.run("scan") == 0
+
+
+class Timed:
+    """A transport that notes when each request went; ``reply(text, n)`` answers the n-th."""
+
+    def __init__(self, lab, reply=lambda text, n: answer()):
+        self.lab, self.reply = lab, reply
+        self.times: list[float] = []
+        self.texts: list[str] = []
+
+    def __call__(self, method, url, body, timeout, **kw):
+        fast = url.endswith("/v1/systemone")
+        self.times.append(self.lab.time.now)
+        self.texts.append(body["state"] if fast else entry_of(body))
+        return self.reply(self.texts[-1], len(self.texts))
+
+
+def most_in_a_minute(times):
+    return max(sum(start <= t < start + 60 for t in times) for start in times)
+
+
+def test_no_minute_holds_more_calls_than_the_default(lab, capsys):
+    many(lab)
+    sent = Timed(lab)
+    assert lab.screen("--limit", "45", transport=sent) == 0
+    out = capsys.readouterr().out
+    assert "asking 45 entries, at least 2 minutes" in out
+    assert len(sent.times) == 45 and most_in_a_minute(sent.times) == 20
+    assert sent.times[-1] - sent.times[0] == 120 == sum(lab.time.slept)
+
+
+def test_a_live_question_counts_both_requests_of_an_entry(lab, capsys):
+    many(lab, 6)
+    lab.configure(gateway_url=lab.fake.url, calls_per_minute=5)
+    live = replace(QUESTION, status="live", measured={"headline": 0.0, "macro_f1": 1.0})
+    unsure = {"answers": {QUESTION.id: {"choice": "belongs", "confidence": 0.1}}}
+    sent = Timed(lab)
+    sent.reply = lambda text, n: (200, unsure) if n % 2 else answer()
+    assert lab.screen("--limit", "6", question=live, transport=sent) == 0
+    assert len(sent.times) == 12 and most_in_a_minute(sent.times) <= 5
+    lab.configure(gateway_url=lab.fake.url, calls_per_minute=1)
+    assert lab.screen(question=live, transport=sent) == 2
+    assert "at least 2" in capsys.readouterr().err and len(sent.times) == 12
+
+
+def limited(shape):
+    if shape == "json":
+        return 429, {"error": {"code": "rate_limit_exceeded"}}
+    raise ModelError("malformed", "non-JSON body", 429)
+
+
+@pytest.mark.parametrize("shape", ["json", "not-json"])
+def test_a_429_is_waited_out_and_the_same_entry_asked_again(lab, capsys, shape):
+    sent = Timed(lab, lambda text, n: limited(shape) if n in (2, 3) else answer())
+    assert lab.screen("--limit", "3", transport=sent) == 0
+    assert sent.texts[1] == sent.texts[2] == sent.texts[3] and len(sent.texts) == 5
+    assert [b - a for a, b in zip(sent.times[1:3], sent.times[2:4], strict=True)] == [60, 60]
+    assert "calls that failed: 0" in capsys.readouterr().out
+    assert [m["label"] for m in lab.marks(capsys)] == ["belongs"] * 3
+
+
+@pytest.mark.parametrize("shape", ["json", "not-json"])
+def test_a_429_that_stays_is_a_failed_call_and_never_a_mark(lab, capsys, shape):
+    sent = Timed(lab, lambda text, n: limited(shape))
+    assert lab.screen(transport=sent) == 2
+    assert len(sent.texts) == 12 and len(set(sent.texts)) == 3, "once and three times again"
+    assert all(b - a == 60 for a, b in zip(sent.times[:3], sent.times[1:4], strict=True))
+    assert "calls that failed: 3" in capsys.readouterr().out
+    assert lab.marks(capsys) == []
+
+
+def test_a_stop_during_a_wait_keeps_the_marks(lab, capsys):
+    lab.configure(gateway_url=lab.fake.url, calls_per_minute=2)
+
+    def stop(seconds):
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        lab.screen(sleep=stop)
+    assert len(lab.marks(capsys)) == 2 == len(lab.fake.bodies)
+
+
+@pytest.mark.parametrize("value", [0, -1, 2.5, "20", True, None])
+def test_a_bad_calls_per_minute_starts_nothing(lab, capsys, value):
+    lab.configure(gateway_url=lab.fake.url, calls_per_minute=value)
+    assert lab.screen() == 2
+    assert "calls_per_minute is a whole number from 1" in capsys.readouterr().err
+    assert lab.fake.bodies == []
 
 
 def test_the_question_is_a_fail_closed_draft_with_a_fixture_of_every_reason():

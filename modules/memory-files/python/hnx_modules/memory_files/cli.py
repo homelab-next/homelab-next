@@ -19,6 +19,8 @@ import argparse
 import json
 import os
 import sys
+import time
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -117,6 +119,7 @@ def _screen(
     question: Question,
     now: datetime | None,
     transport: Transport | None,
+    timing: Mapping[str, Callable[..., Any]],
 ) -> int:
     settings = Settings(
         metrics=Path(args.metrics),
@@ -125,7 +128,15 @@ def _screen(
         limit=args.limit,
     )
     print(NOT_CALIBRATED)
-    done = screen(config, question, settings, now=now, transport=transport)
+    done = screen(
+        config,
+        question,
+        settings,
+        now=now,
+        transport=transport,
+        say=lambda line: print(line, flush=True),
+        **timing,
+    )
     labels = [*question.label_ids, PERSON]
     print(f"asked {done.asked} entries, marked {sum(done.marked.values())}")
     print("marks: " + ", ".join(f"{label} {done.marked.get(label, 0)}" for label in labels))
@@ -183,6 +194,8 @@ def main(
     now: datetime | None = None,
     question: Question | None = None,
     transport: Transport | None = None,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> int:
     parser = argparse.ArgumentParser(
         prog=PROG, description="A read-only index of memory kept as markdown files."
@@ -224,7 +237,8 @@ def main(
         question = question or load_screen_question()
         if args.command == "marks":
             return _marks(config, question, args.json)
-        return _screen(config, args, question, now, transport)
+        timing = {"clock": clock, "sleep": sleep}
+        return _screen(config, args, question, now, transport, timing)
     except (ConfigError, StateError, CouldNotAsk) as exc:
         print(f"memory-files: {exc}", file=sys.stderr)
     except QuestionError:

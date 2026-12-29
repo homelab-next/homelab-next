@@ -8,6 +8,7 @@ state_dir: /home/example/.local/state/memory-files
 role_table: /etc/example/model_roles.json
 gateway_url: https://gateway.example.com
 # allow_plaintext: true   # a gateway without TLS
+# calls_per_minute: 20    # the most requests in any 60 seconds
 sources:
   - id: session
     kind: claude_memory_dir
