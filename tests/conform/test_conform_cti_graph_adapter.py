@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The ``cti-graph`` adapter on its hand-made stand-in: what it sends, the read-only proof, the
+"""The ``cti-graph`` adapter on its stand-in: what it sends, the read-only proof, the
 labels read from tags and what it refuses.  Synthetic values only."""
 
 from __future__ import annotations
@@ -133,6 +133,37 @@ def test_an_error_after_nodes_is_never_an_answer(graph, message):
     with pytest.raises(CtiGraphError) as err:
         g.query("inet:fqdn")
     assert "secretvalue" not in str(err.value)
+
+
+def test_a_domain_is_the_stored_one_not_its_unicode_display(graph):
+    g = graph()
+    g.api.put("inet:fqdn", "xn--fa-hia.example.test")  # shown as a sharp s, which encodes to "ss"
+    (node,) = g.query("inet:fqdn").nodes
+    assert (node.value, node.type) == ("xn--fa-hia.example.test", "domain")
+
+
+@pytest.mark.parametrize(
+    ("held", "want"),
+    [
+        ({"tagprops": {"rep.vendor": {"tlp": "red"}}}, "red"),
+        ({"props": {"_tlp": "amber"}}, "amber"),
+        ({"props": {"_tlp": "amber_strict"}}, "amber+strict"),
+        ({"props": {"_tlp": 3}}, "red"),
+        ({"tagprops": {"rep.vendor": {"risk": 5}}}, "clear"),
+    ],
+)
+def test_a_label_held_in_a_property_counts(graph, held, want):
+    g = graph(declared_tlp="clear", honour_item_labels=True)
+    g.api.put("inet:fqdn", "a.example.com", **held)
+    assert [n.tlp for n in g.query("inet:fqdn").nodes] == [want]
+
+
+def test_an_account_that_may_not_read_is_an_error_not_an_empty_answer(graph):
+    g = graph()
+    g.api.put("inet:fqdn", "a.example.com")
+    g.api.may_read = False
+    with pytest.raises(CtiGraphError, match="HTTP 403"):
+        g.query("inet:fqdn")
 
 
 def test_a_repeated_node_up_to_the_limit_does_not_read_as_whole(graph):

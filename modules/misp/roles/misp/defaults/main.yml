@@ -135,7 +135,7 @@ misp_indicators_lake_warehouse: ""
 misp_indicators_lake_user: misp-indicators
 misp_indicators_lake_query_id: lake-query
 misp_indicators_lake_catalog_id: lake-catalog
-# secrets by name: a platform key of its own (a read-only account), the lake login, and a catalog
+# secrets by name: a platform key of its own (a read only role with perm_sync), the lake login, and a catalog
 # token when the catalog wants one ("" none)
 misp_indicators_key_ref: secret:misp/indicator-key
 misp_indicators_lake_login_ref: secret:misp/lake-password

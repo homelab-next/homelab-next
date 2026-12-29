@@ -3,8 +3,8 @@
 
 ``make(**config)`` returns a :class:`PlatformEnrichment`, a
 :class:`conformance.protocols.ioc_enrichment.IocEnrichment`.  Built from the product's public API
-source (release 6.7.0); ``conformance/fakes/ioc_enrichment_api.py`` is the hand-made stand-in of
-it.  Four paths are used: one analyzer's configuration, the request for analysis, one job, and
+source and run against a real IntelOwl v6.7.0 (2026-12-29);
+``conformance/fakes/ioc_enrichment_api.py`` is its stand-in.  Four paths are used: one analyzer's configuration, the request for analysis, one job, and
 the list of jobs.
 
 **What is asked for** is the ``analyzers`` setting's names for the observable's kind (the product
@@ -410,7 +410,7 @@ def make(
 
 
 def make_recorded(**settings: Any) -> PlatformEnrichment:
-    """The adapter on a fresh loopback instance of the hand-made API
+    """The adapter on a fresh loopback instance of the stand-in API
     (``conformance.fakes.ioc_enrichment_api``), with that stand-in's seeding hooks, stopped when
     the harness closes the subject."""
     try:
