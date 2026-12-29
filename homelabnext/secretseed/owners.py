@@ -57,6 +57,7 @@ class Owners:
     admin: set[str] = field(
         default_factory=lambda: {secret_env_name(r) for r in GATEWAY_ADMIN_REFS}
     )
+    specs_admin: set[str] = field(default_factory=set)  # those a scanned gateway spec declares
     computed: dict[str, list[str]] = field(default_factory=dict)  # a generator's, always listed
     declared: dict[str, list[str]] = field(default_factory=dict)  # the registry's, if not found
 
@@ -65,6 +66,10 @@ class Owners:
 
     def is_admin(self, name: str) -> bool:
         return secret_env_name(name) in self.admin
+
+    def declared_admin(self, name: str) -> bool:
+        """Whether a gateway spec among the files declares ``name`` its admin key."""
+        return secret_env_name(name) in self.specs_admin
 
     def of(self, name: str) -> list[str]:
         """The owners of ``name``: none, one, or several (two principals, which is a finding)."""
@@ -169,6 +174,7 @@ def _documents(owners: Owners, paths: Iterable[str]) -> None:
         key = doc.get("admin_key")
         if "roles" in doc and isinstance(key, str) and key.startswith("secret:"):
             owners.admin.add(secret_env_name(key))
+            owners.specs_admin.add(secret_env_name(key))
 
 
 def collect(

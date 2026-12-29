@@ -187,12 +187,17 @@ class Spec:
     drill_rows: tuple[str, ...] = ()  # registry rows that are a drill's own, by their say-so here
     probes: tuple[Probe, ...] = ()
     unverified: tuple[tuple[str, str], ...] = ()  # (match, why): no service checks callers on it
+    mentioned: tuple[tuple[str, str], ...] = ()  # (match, why): written down, read by nothing
 
     def probes_for(self, name: str) -> list[Probe]:
         return [p for p in self.probes if fnmatch.fnmatchcase(name, p.match)]
 
     def declared_unverified(self, name: str) -> bool:
         return any(fnmatch.fnmatchcase(name, m) for m, _ in self.unverified)
+
+    def mention(self, name: str) -> str | None:
+        """Why ``name`` is said to be only mentioned (:mod:`.mentioned` says whether it may be)."""
+        return next((w for m, w in self.mentioned if fnmatch.fnmatchcase(name, m)), None)
 
     def expired(self, today: date) -> list[StandingException]:
         return [e for e in self.exceptions if e.expires is not None and e.expires < today]
@@ -232,13 +237,17 @@ class Spec:
         """True when a rule names it (not only the default)."""
         return any(fnmatch.fnmatchcase(name, r.match) for r in self.rules)
 
-    def copied(self, name: str) -> bool:
-        """Whether the spec's globs ask for a copy of ``name`` for people."""
+    def copied(self, name: str, *, own: bool = False) -> bool:
+        """Whether the spec's globs ask for a copy of ``name`` for people; with ``own``, by a
+        glob other than ``*``."""
 
         def hit(globs: Iterable[str]) -> bool:
             return any(fnmatch.fnmatchcase(name, g) for g in globs)
 
-        return hit(self.vaultwarden_include) and not hit(self.vaultwarden_exclude)
+        globs = self.vaultwarden_include
+        if own:
+            globs = tuple(g for g in globs if g != "*")
+        return hit(globs) and not hit(self.vaultwarden_exclude)
 
 
 def _rule(where: str, raw: Any, *, default: bool = False) -> Rule:
@@ -361,6 +370,7 @@ def load_spec(path: str | Path) -> Spec:
         "drill_rows",
         "probes",
         "unverified",
+        "mentioned",
     }
     extra = set(doc) - known
     if extra:
@@ -394,6 +404,7 @@ def load_spec(path: str | Path) -> Spec:
         drill_rows=_drill_rows(p, doc),
         probes=_probes(p, doc),
         unverified=_unverified(p, doc),
+        mentioned=_mentioned(p, doc),
     )
 
 
@@ -438,6 +449,24 @@ def _unverified(p: Path, doc: dict) -> tuple[tuple[str, str], ...]:
             raise SeedError(f"{where}: match is a glob over secret names (without 'secret:')")
         if not isinstance(why, str) or not why.strip():
             raise SeedError(f"{where}: why says why no service checks callers on these names")
+        out.append((match, why))
+    return tuple(out)
+
+
+def _mentioned(p: Path, doc: dict) -> tuple[tuple[str, str], ...]:
+    raw = doc.get("mentioned", [])
+    if not isinstance(raw, list):
+        raise SeedError(f"{p}: mentioned is a list")
+    out = []
+    for i, entry in enumerate(raw):
+        where = f"{p}: mentioned[{i}]"
+        if not isinstance(entry, dict) or set(entry) != {"match", "why"}:
+            raise SeedError(f"{where}: a mapping of match and why")
+        match, why = entry["match"], entry["why"]
+        if not isinstance(match, str) or not match.strip("*"):
+            raise SeedError(f"{where}: match is a glob over secret names, never '*' alone")
+        if not isinstance(why, str) or not why.strip():
+            raise SeedError(f"{where}: why says why nothing reads these names")
         out.append((match, why))
     return tuple(out)
 
