@@ -100,6 +100,18 @@ def test_403_is_could_not_measure(gh, capsys):
     assert "could not measure" in err and "403" in err
 
 
+@pytest.mark.parametrize("in_git", [True, False])
+def test_live_answer_without_bypass_actors_is_could_not_measure(gh, capsys, tmp_path, in_git):
+    hidden = _queue_ruleset()
+    del hidden["bypass_actors"]
+    git = _two_rulesets(gh, tmp_path, hidden)
+    if not in_git:
+        (git / "merge-queue.json").unlink()
+    code, lines, err = run(capsys, directory=git)
+    assert code == 2 and lines == []
+    assert "could not measure" in err and "Merge queue: this login may not see" in err
+
+
 def test_missing_git_files_is_could_not_measure(gh, capsys, tmp_path):
     gh(live="live_equal.json")
     code, _, err = run(capsys, directory=tmp_path)

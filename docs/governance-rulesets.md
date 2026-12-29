@@ -35,5 +35,7 @@ every bypass actor, live or in git.
 | 1 | at least one difference (one line each) |
 | 2 | could not measure: an API error such as a 403, an unreadable or empty `--dir` (never green) |
 
+GitHub leaves `bypass_actors` out of its answer for a login that may not see it; that is exit 2, never "no bypass actor".
+
 Files named `org-*.json` are not repository rulesets and are skipped. Tests run it against recorded
 responses (`tests/fixtures/rulesets/`) through a fake `gh`.
