@@ -17,7 +17,8 @@ reader gets a block's text from its file at the moment it needs it, and only whi
 fits (:func:`block_text`). The plain content hash stays in the index; what leaves it is keyed with
 the site's key, the ids included.
 
-A scan rebuilds the index in one transaction.
+A scan rebuilds the index in one transaction. It keeps the marks of a screen (``screen.py``): a
+label per plain hash, no text.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ from __future__ import annotations
 import os
 import stat
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -44,6 +45,10 @@ from .state import StateError, check_private, keyed, load_key, make_private_dir
 REASONS = ("too-large", "binary", "not-utf-8", "changed-during-scan", "unreadable")
 #: a shorter block stands in many places by chance; headings do too
 MIN_COPY_CHARS = 20
+#: left out, but maybe readable at the next scan
+_NOT_SEEN = ("unreadable", "changed-during-scan")
+#: the entries a screen asks about: no heading, nothing too short to be compared
+_ENTRIES = "kind != 'heading' AND chars >= ?"
 
 _TABLES = {
     "meta": "name TEXT PRIMARY KEY, value TEXT NOT NULL",
@@ -55,6 +60,9 @@ _TABLES = {
     " always INTEGER NOT NULL, deployed INTEGER NOT NULL",
     "skipped": "file_id TEXT PRIMARY KEY, source TEXT NOT NULL, reason TEXT NOT NULL",
     "unreadable_sources": "source TEXT PRIMARY KEY",
+    # what a screen said, by plain hash: a scan keeps it while the entry is there
+    "marks": "hash TEXT PRIMARY KEY, question TEXT NOT NULL, version INTEGER NOT NULL,"
+    " label TEXT NOT NULL, tier TEXT NOT NULL, marked_at TEXT NOT NULL",
 }
 
 
@@ -189,8 +197,11 @@ def scan(config: Config, now: datetime) -> ScanResult:
             for table, values in rows.items():
                 db.execute(f"DELETE FROM {table}")
                 if values:
-                    marks = ",".join("?" * len(values[0]))
-                    db.executemany(f"INSERT INTO {table} VALUES ({marks})", values)
+                    holes = ",".join("?" * len(values[0]))
+                    db.executemany(f"INSERT INTO {table} VALUES ({holes})", values)
+            # a file that could not be read may still hold its entries: then no mark goes
+            if not unreadable and not any(r in _NOT_SEEN for _, _, r in skipped):
+                db.execute("DELETE FROM marks WHERE hash NOT IN (SELECT hash FROM blocks)")
     except DatabaseError as exc:
         raise StateError(f"the index cannot be written ({type(exc).__name__})") from None
     return ScanResult(len(files), len(blocks), walk.links, tuple(skipped), unreadable)
@@ -260,10 +271,9 @@ class Index:
 
     def copies(self) -> list[dict[str, Any]]:
         """The entries that stand in two or more files, most files first: every copy by id."""
-        where = "kind != 'heading' AND chars >= ?"
         rows = self._all(
             f"SELECT hash, kind, chars, file_id, id, start_line, end_line FROM blocks"
-            f" WHERE {where} AND hash IN (SELECT hash FROM blocks WHERE {where}"
+            f" WHERE {_ENTRIES} AND hash IN (SELECT hash FROM blocks WHERE {_ENTRIES}"
             f" GROUP BY hash HAVING COUNT(DISTINCT file_id) >= 2)"
             f" ORDER BY file_id, ord",
             (MIN_COPY_CHARS, MIN_COPY_CHARS),
@@ -279,10 +289,93 @@ class Index:
             group["files"] = len({b["file"] for b in group["blocks"]})
         return sorted(groups.values(), key=lambda g: (-g["files"], -g["chars"], g["group"]))
 
+    def _marked(self, question: str) -> dict[str, tuple[int, str, str]]:
+        """hash -> (question version, label, tier). An index made before the screen has none."""
+        if not self._all("SELECT 1 FROM sqlite_master WHERE name = 'marks'"):
+            return {}
+        sql = "SELECT hash, version, label, tier FROM marks WHERE question = ?"
+        return {h: (v, label, tier) for h, v, label, tier in self._all(sql, (question,))}
+
+    def unmarked(self, question: str, version: int) -> list[tuple[str, list[str]]]:
+        """Each distinct entry without a mark of this version, as (plain hash, its block ids):
+        always-loaded first, then those in most files. The hashes stay with the caller."""
+        rows = self._all(
+            f"SELECT hash, id FROM blocks WHERE {_ENTRIES} ORDER BY file_id, ord",
+            (MIN_COPY_CHARS,),
+        )
+        ids: dict[str, list[str]] = {}
+        for h, bid in rows:
+            ids.setdefault(h, []).append(bid)
+        order = self._all(
+            f"SELECT hash FROM blocks WHERE {_ENTRIES} GROUP BY hash ORDER BY MAX(always) DESC,"
+            f" COUNT(DISTINCT file_id) DESC, MIN(file_id), MIN(ord), hash",
+            (MIN_COPY_CHARS,),
+        )
+        marked = self._marked(question)
+        return [(h, ids[h]) for (h,) in order if marked.get(h, (None,))[0] != version]
+
+    def marks(self, question: str, version: int) -> tuple[list[dict[str, Any]], int]:
+        """The marked entries of this question version with every place by id, and how many
+        entries have a mark of another version only."""
+        marked = self._marked(question)
+        found: dict[str, dict[str, Any]] = {}
+        rows = self._all(
+            f"SELECT hash, kind, chars, always, file_id, id, start_line, end_line FROM blocks"
+            f" WHERE {_ENTRIES} ORDER BY file_id, ord",
+            (MIN_COPY_CHARS,),
+        )
+        other = set()
+        for h, kind, chars, always, fid, bid, start, end in rows:
+            if h not in marked:
+                continue
+            of, label, tier = marked[h]
+            if of != version:
+                other.add(h)
+                continue
+            entry = found.setdefault(
+                h,
+                {
+                    "entry": public_hash(self.key, h),
+                    "label": label,
+                    "tier": tier,
+                    "kind": kind,
+                    "chars": chars,
+                    "always_loaded": False,
+                    "blocks": [],
+                },
+            )
+            entry["always_loaded"] = entry["always_loaded"] or bool(always)
+            entry["blocks"].append({"file": fid, "block": bid, "start": start, "end": end})
+        for entry in found.values():
+            entry["files"] = len({b["file"] for b in entry["blocks"]})
+        return list(found.values()), len(other)
+
     def block(self, block_id: str) -> tuple[str, str, int] | None:
         """(file id, plain hash, occurrence) of a block, for :func:`block_text`."""
         found = self._all("SELECT file_id, hash, occ FROM blocks WHERE id = ?", (block_id,))
         return found[0] if found else None
+
+
+def save_mark(
+    config: Config,
+    block_hash: str,
+    question: str,
+    version: int,
+    label: str,
+    tier: str,
+    now: datetime,
+) -> None:
+    """One mark, committed at once: a screen that stops keeps what it was told."""
+    check_private(config.index_file, "the index")
+    try:
+        with transaction(config.index_file, secure_delete=True, journal_mode="DELETE") as db:
+            db.execute(f"CREATE TABLE IF NOT EXISTS marks ({_TABLES['marks']})")
+            db.execute(
+                "INSERT OR REPLACE INTO marks VALUES (?, ?, ?, ?, ?, ?)",
+                (block_hash, question, version, label, tier, now.isoformat()),
+            )
+    except DatabaseError as exc:
+        raise StateError(f"the index cannot be written ({type(exc).__name__})") from None
 
 
 @contextmanager
@@ -303,21 +396,26 @@ def open_index(config: Config) -> Iterator[Index]:
         raise StateError(f"the index cannot be read ({type(exc).__name__}): run scan") from None
 
 
-def block_text(config: Config, block_id: str) -> str | None:
+def block_text(
+    config: Config, block_id: str, files: Mapping[str, MemoryFile] | None = None
+) -> str | None:
     """The block's text as its file holds it now; None when the block is not in the index or the
-    file no longer holds it. For a caller that shows or judges one block; nothing here prints it."""
+    file no longer holds it. For a caller that shows or judges one block; nothing here prints it.
+
+    ``files`` (``dict(files_by_id(...))``) saves a caller with many blocks a walk of the sources
+    for each; the file is read and checked here and now all the same."""
     with open_index(config) as index:
         found = index.block(block_id)
         key = index.key
     if found is None:
         return None
     fid, want, occ = found
-    for other, mf in files_by_id(config, key, Walk()):
-        if other != fid:
-            continue
-        try:
-            text, _ = read_file(mf, config.max_file_bytes)
-        except Skip:
-            return None
-        return next((b.text for b in split_blocks(text) if (b.hash, b.occ) == (want, occ)), None)
-    return None
+    if files is None:
+        files = dict(files_by_id(config, key, Walk()))
+    if fid not in files:
+        return None
+    try:
+        text, _ = read_file(files[fid], config.max_file_bytes)
+    except Skip:
+        return None
+    return next((b.text for b in split_blocks(text) if (b.hash, b.occ) == (want, occ)), None)

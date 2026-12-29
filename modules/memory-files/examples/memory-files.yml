@@ -4,6 +4,10 @@
 state_dir: /home/example/.local/state/memory-files
 # key_file: /home/example/.config/memory-files/site.key   # default: <state_dir>/site.key
 # max_file_bytes: 2097152
+# only for screen: the site's model role table and the gateway that serves it
+role_table: /etc/example/model_roles.json
+gateway_url: https://gateway.example.com
+# allow_plaintext: true   # a gateway without TLS
 sources:
   - id: session
     kind: claude_memory_dir
