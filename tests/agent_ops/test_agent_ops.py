@@ -12,8 +12,13 @@ from pathlib import Path
 import pytest
 
 from homelabnext.agent_ops import cli, collect, judge, settings, spans, spend
+from homelabnext.agent_ops.sources import Sources as Live
+from homelabnext.agent_ops.sources import open_lake
+from homelabnext.conform.adapters import nats_jetstream
+from homelabnext.conform.adapters.lake import make_lake
 from homelabnext.lake.fake import FakeLake
 from homelabnext.lake.tables import load_schemas
+from tests.lake.fake_lab import FakeLab
 
 ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "modules" / "agent-ops"
@@ -693,8 +698,12 @@ def test_the_snapshot_reads_a_judged_runs_whole_life_and_the_logs_state(tmp_path
 
 def test_the_readme_says_what_the_brokers_user_can_read():
     text = " ".join((MODULE / "README.md").read_text().split())
-    assert "reads every job's task and answer" in text
-    for right in ("lake: in the namespace `agent_ops` only", "bus: on the durable `hnx-agent-ops`"):
+    assert "It gets no task and no answer" in text
+    for right in (
+        "lake, by default: in the namespace `agent_ops` only",
+        "lake, engine only: `SELECT` and `INSERT` on `agent_ops.spans`",
+        "bus: on the durable `hnx-agent-ops`",
+    ):
         assert right in text
 
 
@@ -1012,3 +1021,95 @@ def test_the_root_span_of_a_recall_run_names_the_recall():
     assert spans.run_span(event, "amber")["name"] == "recall:2026-01-15-person-patch-now.md"
     del event["data"]["recall"]
     assert spans.run_span(event, "amber")["name"] is None
+
+
+# -- the writer through the engine alone ----------------------------------------------------------
+
+
+@pytest.fixture
+def engine(tmp_path, monkeypatch):
+    """The engine and catalog stand-in with the table made by an administrator, the sources as
+    records, and a config of ``lake.engine_only``. Any call of the catalog's is seen."""
+    with FakeLab() as lab:
+        lab.schemas = load_schemas(SCHEMAS)
+        monkeypatch.setenv("HNX_ENDPOINT_LAKE_QUERY", lab.url)
+        monkeypatch.setenv("HNX_ENDPOINT_LAKE_CATALOG", lab.url)
+        make_lake(
+            namespace="agent_ops",
+            user="admin",
+            warehouse="w",
+            domain="example.invalid",
+            schemas=list(load_schemas(SCHEMAS).values()),
+            ensure=False,
+        ).ensure_tables()
+        lab.statements.clear()
+        lab.auth.clear()
+        doc = document(tmp_path)
+        doc["lake"] = {
+            "domain": "example.invalid",
+            "catalog": "c",
+            "password_secret": "secret:agent-ops/lake-password",
+            "engine_only": True,
+        }
+        doc["events"] = {"api_prefix": "JS.HNX.API", "allow_plaintext": True}
+        config = tmp_path / "config.json"
+        config.write_text(json.dumps(doc))
+        monkeypatch.setenv("HNX_SECRET_AGENT_OPS_LAKE_PASSWORD", "word" * 4)
+        records = Sources([call()])
+        monkeypatch.setattr(Live, "usage", lambda _self, *a: records.usage(*a))
+        monkeypatch.setattr(Live, "audit", lambda _self, since: [])
+        monkeypatch.setattr(Live, "jobs", lambda _self, since: records.jobs(since))
+        monkeypatch.setattr(Live, "profiles", lambda _self: PROFILES)
+        monkeypatch.setattr(
+            Live,
+            "health",
+            lambda _self: {"dropped": 0, "dropped_at": None, "written_through": NOW},
+        )
+        lab.config = str(config)
+        yield lab
+        assert all(path.startswith("/v1/statement") for _, path, _ in lab.auth), "the catalog"
+
+
+def passed_through(monkeypatch, config):
+    delivery = Delivery(json.dumps(event()).encode())
+    asked = {}
+    bus = Bus([delivery])
+    bus.close = lambda: None
+    monkeypatch.setattr(nats_jetstream, "make", lambda **kw: asked.update(kw) or bus)
+    code = cli.main(["collect", "--config", config], clock=lambda: NOW)
+    return code, delivery.done, asked
+
+
+def test_with_the_engine_alone_a_window_read_twice_writes_a_row_once(engine, monkeypatch, capsys):
+    code, done, asked = passed_through(monkeypatch, engine.config)
+    assert (code, done) == (0, ["ack"])
+    assert asked["api_prefix"] == "JS.HNX.API" and asked["allow_plaintext"] is True
+    assert "1 runs, 1 calls" in capsys.readouterr().out
+    assert passed_through(monkeypatch, engine.config)[:2] == (0, ["ack"])
+    assert "0 runs, 0 calls" in capsys.readouterr().out
+    rows = open_lake(settings.load_settings(engine.config)).query("SELECT kind FROM spans")
+    assert Counter(r["kind"] for r in rows) == {"model-call": 1, "run": 1}
+    assert cli.main(["check", "--config", engine.config], clock=lambda: NOW) == 0
+    assert capsys.readouterr().out.count(": pass:") == 2
+
+
+def test_with_the_engine_alone_a_missing_table_costs_no_record(engine, monkeypatch, capsys):
+    engine.tables.clear()
+    code, done, _ = passed_through(monkeypatch, engine.config)
+    assert (code, done) == (100, [])  # not fetched
+    assert cli.main(["check", "--config", engine.config], clock=lambda: NOW) == 100
+
+
+def test_with_the_engine_alone_ensure_tables_says_who_makes_the_table(engine, capsys):
+    assert cli.main(["ensure-tables", "--config", engine.config]) == 2
+    said = capsys.readouterr().err
+    assert "an administrator of the query engine" in said and "spans.v1.json" in said
+    assert not engine.statements
+
+
+@pytest.mark.parametrize("value", ["yes", 1, None])
+def test_engine_only_is_true_or_false(tmp_path, value):
+    doc = document(tmp_path)
+    doc["lake"]["engine_only"] = value
+    with pytest.raises(settings.SettingsError, match="true or false"):
+        settings.settings_from(doc)

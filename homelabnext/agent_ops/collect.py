@@ -41,7 +41,8 @@ class _Runs:
         self.lake, self.tlp, self.written = lake, tlp, 0
 
     def check_writable(self) -> None:
-        self.lake.describe(TABLE)
+        # the engine-only writer has no catalog to describe the table from: it reads the columns
+        getattr(self.lake, "check_columns", self.lake.describe)(TABLE)
 
     def consume(self, body: bytes) -> Delivery:
         event = decode_event(body, types=[FINISHED_EVENT])

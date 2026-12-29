@@ -13,8 +13,12 @@ argument_specs:
         required: true
       agent_ops_lake_warehouse:
         type: str
-        description: The lake catalog's warehouse name.
-        required: true
+        description: The lake catalog's warehouse name; not used with agent_ops_lake_engine_only.
+        default: ''
+      agent_ops_lake_engine_only:
+        type: bool
+        description: 'Write through the query engine alone: no catalog, no warehouse, no table made. The site makes agent_ops.spans.'
+        default: false
       agent_ops_lake_catalog:
         type: str
         description: The query engine's catalog name.
@@ -23,6 +27,14 @@ argument_specs:
         type: str
         description: The module's lake account.
         default: agent-ops
+      agent_ops_lake_query_url:
+        type: str
+        description: The query engine's address; empty finds it by the site's service records in agent_ops_lake_domain.
+        default: ''
+      agent_ops_lake_catalog_url:
+        type: str
+        description: The lake catalog's address, as agent_ops_lake_query_url; not used with agent_ops_lake_engine_only.
+        default: ''
       agent_ops_lake_ca_file:
         type: str
         description: A private CA for the lake endpoints; empty for the system's.
@@ -43,6 +55,10 @@ argument_specs:
         type: str
         description: A private CA for the gateway.
         default: ''
+      agent_ops_gateway_allow_plaintext:
+        type: bool
+        description: Send the gateway's key over plain http.
+        default: false
       agent_ops_telemetry_cred:
         type: str
         description: The gateway telemetry reader's key, by name.
@@ -55,6 +71,10 @@ argument_specs:
         type: str
         description: A private CA for the controller.
         default: ''
+      agent_ops_controller_allow_plaintext:
+        type: bool
+        description: Send the controller's token over plain http.
+        default: false
       agent_ops_read_cred:
         type: str
         description: The token of scope read on the controller, by name.
@@ -67,6 +87,18 @@ argument_specs:
         type: str
         description: The bus subject prefix.
         required: true
+      agent_ops_events_url:
+        type: str
+        description: The bus address, nats://host:port or tls://host:port, with no user in it.
+        required: true
+      agent_ops_events_api_prefix:
+        type: str
+        description: 'Where this account reaches the JetStream API; empty for $JS.API. On the events bus role: JS.<account>.API.'
+        default: ''
+      agent_ops_events_allow_plaintext:
+        type: bool
+        description: Send the bus password over plain nats.
+        default: false
       agent_ops_events_user:
         type: str
         description: The bus account.

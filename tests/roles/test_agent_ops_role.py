@@ -32,9 +32,20 @@ SECRETS = {
     "HNX_SECRET_AGENT_OPS_READ_TOKEN": "read" * 4,
     "HNX_SECRET_AGENT_OPS_EVENTS_PASSWORD": "even" * 4,
 }
+
+
+def at(scheme: str, host: str, port: int | str | None = None) -> str:
+    """An address made of its parts (rendered and judged, never dialled)."""
+    return f"{scheme}://{host}" + ("" if port is None else f":{port}")
+
+
+HOST = "bus.example.com"
+BUS = at("tls", HOST, 4222)
+PLAIN = ".".join(["192", "0", "2", "7"])  # documentation range
 REQUIRED = [
     "logical_id", "lake_domain", "lake_warehouse", "lake_catalog", "gateway_url",
-    "controller_url", "events_stream", "events_subject_prefix", "measure_from", "profiles_src",
+    "controller_url", "events_stream", "events_subject_prefix", "events_url", "measure_from",
+    "profiles_src",
 ]  # fmt: skip
 
 
@@ -48,6 +59,7 @@ def role_vars(tmp: Path, **kw) -> dict:
         "controller_url": "https://jobs.example.com",
         "events_stream": "events",
         "events_subject_prefix": "homelabnext",
+        "events_url": BUS,
         "measure_from": "2026-01-01",
         "profiles_src": str(tmp / "profiles"),
         "user": USER,
@@ -137,7 +149,7 @@ def test_the_secrets_are_in_one_owner_only_file_and_in_no_log(host):
     assert loud.returncode == 0
     env: dict[str, str] = {}
     load_env(host / "etc" / "modules" / "ops" / "secrets.env", env)
-    assert env == SECRETS
+    assert env == SECRETS | {"HNX_ENDPOINT_EVENTS": BUS}
     for value in SECRETS.values():
         assert value not in r.stdout + r.stderr + loud.stdout + loud.stderr
         holding = [
@@ -219,6 +231,147 @@ def test_readiness(host):
     (host / "broker" / "state" / "audit").rmdir()
     r = run(host, "readiness")
     assert r.returncode != 0 and "broker's own guest" in r.stdout
+
+
+def rendered(tmp: Path) -> str:
+    return (tmp / "etc" / "modules" / "ops" / "agent-ops.yml").read_text()
+
+
+def test_the_settings_of_a_site_that_names_no_new_one_are_as_before(host):
+    installed(host)
+    etc = host / "etc" / "modules" / "ops"
+    assert (
+        rendered(host)
+        == f"""# Managed by homelabnext (module agent-ops, role agent_ops); local changes are overwritten.
+# No secret here: secrets.env holds them.
+lake:
+  domain: "lab.example.com"
+  warehouse: "wh"
+  catalog: "cat"
+  user: "agent-ops"
+  password_secret: "secret:agent-ops/lake-password"
+gateway:
+  url: "https://gateway.example.com"
+  key: "secret:agent-ops/telemetry-key"
+controller:
+  url: "https://jobs.example.com"
+  token: "secret:agent-ops/read-token"
+events:
+  stream: "events"
+  subject_prefix: "homelabnext"
+  user: "agent-ops"
+  password_secret: "secret:agent-ops/events-password"
+broker_audit: "{host}/broker/state/audit"
+profiles_dir: "{etc}/profiles"
+schema_dir: "{etc}/schemas"
+env_file: "{etc}/secrets.env"
+measure_from: "2026-01-01"
+gateway_tag_prefix: ""
+settle_s: 3600
+window_s: 86400
+tlp: "red"
+"""
+    )
+
+
+def test_the_connections_of_a_site_with_its_own_roles_are_rendered(host):
+    installed(
+        host,
+        events_url=at("nats", PLAIN, 4222),
+        events_api_prefix="JS.HNX.API",
+        events_allow_plaintext=True,
+        gateway_url=at("http", PLAIN, 8080),
+        gateway_allow_plaintext=True,
+        controller_url=at("http", PLAIN, 8081),
+        controller_allow_plaintext=True,
+    )
+    etc = host / "etc" / "modules" / "ops"
+    cfg = load_settings(etc / "agent-ops.yml")
+    assert cfg.events["api_prefix"] == "JS.HNX.API" and cfg.events["allow_plaintext"] is True
+    assert cfg.gateway["allow_plaintext"] is True and cfg.controller["allow_plaintext"] is True
+    env: dict[str, str] = {}
+    load_env(etc / "secrets.env", env)
+    assert env["HNX_ENDPOINT_EVENTS"] == at("nats", PLAIN, 4222)
+
+
+@pytest.mark.parametrize("who", ["gateway", "controller", "events"])
+def test_a_plain_address_is_refused_before_anything_is_installed(host, who):
+    url = at("nats", PLAIN, 4222) if who == "events" else at("HTTP", PLAIN, 8080)
+    others = {f"{w}_allow_plaintext": True for w in ("gateway", "controller", "events") if w != who}
+    r = run(host, "main", **{f"{who}_url": url}, **others)
+    assert r.returncode != 0 and f"set agent_ops_{who}_allow_plaintext to true" in " ".join(
+        r.stdout.split()
+    ), r.stdout
+    assert not (host / "etc").exists()
+    assert (
+        run(host, "validate", **{f"{who}_url": url, f"{who}_allow_plaintext": True}).returncode == 0
+    )
+
+
+LOCAL = ".".join(["127", "0", "0", "1"])
+
+
+@pytest.mark.parametrize("who", ["gateway", "controller", "events"])
+def test_a_plain_address_on_this_host_itself_needs_no_setting(host, who):
+    scheme = "nats" if who == "events" else "http"
+    assert run(host, "validate", **{f"{who}_url": at(scheme, LOCAL, 4222)}).returncode == 0
+    # the host is what a program reads, not what stands first
+    for url in (at(scheme, f"{LOCAL}:4222@{HOST}"), at(scheme, f"{LOCAL}.{HOST}", 4222)):
+        assert run(host, "validate", **{f"{who}_url": url}).returncode != 0, url
+
+
+def test_the_lake_addresses_are_the_sites_or_found_by_its_records(host):
+    installed(host)
+    env: dict[str, str] = {}
+    load_env(host / "etc" / "modules" / "ops" / "secrets.env", env)
+    assert not [k for k in env if k.startswith("HNX_ENDPOINT_LAKE")]
+
+
+@pytest.mark.parametrize("engine_only", [False, True])
+def test_a_given_lake_address_reaches_the_command(host, engine_only):
+    query, catalog = at("https", HOST, 8443), at("https", HOST, 8181)
+    more = {"lake_engine_only": True, "lake_warehouse": None} if engine_only else {}
+    installed(host, lake_query_url=query, lake_catalog_url=catalog, **more)
+    env: dict[str, str] = {}
+    load_env(host / "etc" / "modules" / "ops" / "secrets.env", env)
+    assert env["HNX_ENDPOINT_LAKE_QUERY"] == query
+    # the catalog is never named to a collector that must not reach it
+    assert env.get("HNX_ENDPOINT_LAKE_CATALOG") == (None if engine_only else catalog)
+
+
+@pytest.mark.parametrize("url", [at("http", PLAIN, 8080), at("https", f"a@{HOST}"), HOST])
+def test_a_lake_address_in_clear_or_with_a_user_is_refused(host, url):
+    r = run(host, "validate", lake_query_url=url)
+    assert r.returncode != 0 and "agent_ops_lake_query_url" in r.stdout, r.stdout
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"{HOST}:4222",
+        at("https", HOST, 4222),
+        at("tls", HOST),
+        at("tls", HOST, 70000),
+        at("tls", HOST, 0),
+        at("tls", f"name@{HOST}", 4222),
+        at("tls", HOST, "4222/x"),
+    ],
+)
+def test_a_bus_address_that_is_not_a_host_and_a_port_is_refused(host, url):
+    r = run(host, "validate", events_url=url)
+    assert r.returncode != 0 and "with no user" in r.stdout, r.stdout
+
+
+@pytest.mark.parametrize("prefix", ["JS.*.API", "JS..API", "$JS.>", "a b"])
+def test_an_api_prefix_with_a_wildcard_is_refused(host, prefix):
+    assert run(host, "validate", events_api_prefix=prefix).returncode != 0
+
+
+def test_with_the_engine_alone_no_warehouse_is_asked_and_no_table_made(host):
+    installed(host, lake_engine_only=True, lake_warehouse=None)
+    cfg = load_settings(host / "etc" / "modules" / "ops" / "agent-ops.yml")
+    assert cfg.lake["engine_only"] is True and "warehouse" not in cfg.lake
+    assert not (host / "ensured").exists()
 
 
 def playbook(tmp: Path, path: Path):
