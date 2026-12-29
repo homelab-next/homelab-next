@@ -238,7 +238,9 @@ form nobody listed, and every name, path, public key and command. Treat the tabl
 3. makes a lake login `module:velociraptor` (at the engine `module.velociraptor`) with access to the
    engine's catalog and SELECT and INSERT on `endpoint_forensics.hunts`, nothing else (it owns no schema and no
    table, and needs no way to the lake's catalog), and stores its password as the secret
-   `velociraptor/lake-password`;
+   `velociraptor/lake-password`. On an engine that maps no login names to reader ids
+   ([TLP](../../docs/modules/tlp.md)), also set `velociraptor_server_lake_user: module.velociraptor`;
+   without it every statement is refused and the sender says `not sent (TrinoError PERMISSION_DENIED)`;
 4. adds these rules to the engine's access rules file, before any broader rule that matches the login
    (the first match wins), and deploys the file. Do **not** list this login in `tlp_readers`: a writer
    there gets `SELECT`, `INSERT` and `DELETE` on every table. A file rendered from `tlp_readers` is
