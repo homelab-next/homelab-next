@@ -500,6 +500,7 @@ def make_server(
     file_results: Any = None,
     maps: Any = None,
     hud: Any = None,
+    lab_map: Any = None,
     app: Any = None,
     app_names: webapp.AppNames | None = None,
     settings: Any = None,
@@ -532,6 +533,9 @@ def make_server(
     ``work``: a :class:`homelabnext.status.work_page.WorkSite` adds who works on what;
     ``file_results``: a :class:`homelabnext.status.file_results_page.FileResultsSite` adds the
     malware sandbox's submissions.
+
+    ``lab_map``: a :class:`homelabnext.status.lab_map.LabMapSite` adds the lab map (a withheld
+    route).
 
     ``hud``: a :class:`homelabnext.status.hud.HudSite`: the signed-in home page at ``/`` and its
     lists under ``/hud`` (a withheld route).  ``/`` answers by the viewer's grant: a request that
@@ -595,6 +599,7 @@ def make_server(
         hud.docs_base = docs_base  # the named view (/hud/panels) links its items like /index.html
 
     from . import door  # here: the door uses this module's guard and limiter
+    from .lab_map import ROUTES as lab_map_routes
 
     #: route to (a refusal before the form is read, the write): only routes of the closed list
     writers: dict[str, tuple[Callable[..., Any], Callable[..., Any]]] = {}
@@ -857,6 +862,11 @@ def make_server(
                         log=log,
                     ):
                         return hit
+                if lab_map is not None and route in lab_map_routes:
+                    hit = lab_map.handle(route, query, document())
+                    if agents.access_log is not None:  # it reloads itself: one line an hour
+                        agents.access_log.append_throttled(decision.user or "", "lab-map")
+                    return hit
                 # packaged files: no site and no document
                 if app is None:
                     hit = appshell.gone(route) or webapp.response(route, names=app_names)

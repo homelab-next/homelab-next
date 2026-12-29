@@ -1220,6 +1220,42 @@ the role variable, and add the menu entry to `views.yml`:
 `{id: work, title: Who works on what, panel: work, group: private, tlp: red}` or
 `{id: file-results, title: Files handed in, panel: file-results, group: private, tlp: red}`.
 
+### Lab map page
+
+`/lab-map` shows every machine in a fixed place around a circle, each with one light, and a list of
+what is wrong, the worst first. It is for a glance: it is served signed in only (in the private
+group), reloads itself every 30 seconds, and has no form, button or script. It is served with
+`hnx status serve --lab-map FILE` (role: `status_hub_lab_map_src`); without the setting there is no
+page. It needs the signed-in home page (below), whose readings it shows. Nothing new is collected.
+
+`FILE` is the site's own layout (`schemas/status/lab_map`, example `examples/status/lab_map.yml`): the groups and their machines in the
+order they stand around the circle, what each machine runs (drawn as cells that carry no state), the
+machines that are only planned, and notes on what the hub does not see of a machine.
+
+| Light | When | Shape |
+|---|---|---|
+| red | a reading is `fail` | a disc with an exclamation mark, a ring around the machine |
+| question mark | a reading is `stale` or `unknown`, or nothing measures the machine | a dashed circle with `?` |
+| yellow | a reading is `warn` | a triangle |
+| no light to speak of | every reading is `ok` | a small grey dot |
+
+A machine shows its worst light, in that order. `measured_by` names the sources that say a machine
+is measured at all (the one that asks whether it answers); a machine with no reading from them shows
+the question mark even when other readings of it are fine. A red light that is new pulses for one
+minute, except for a reader who asks for reduced motion. A machine that is switched off is `fail` for
+a source that reports it down, so it shows red; the question mark is for a reading that stopped
+coming.
+
+**Nothing is dropped.** A reading names no machine, so `homelabnext.status.lab_map_places` works it
+out from the registry, the guest directory and the reading; the layout's `places` says the rest.
+What belongs to no single machine stands under "Whole lab" in the middle, and the page says how many
+readings are on machines and how many under "Whole lab". `?readings=all` lists every one of them, and
+`?machine=NAME` those of one machine.
+
+The list says "... was sent" only when the ledger of "Send an agent" (below) shows a job for that
+failure, and "No agent on record there" otherwise. It never says that something was repaired. Agents
+started any other way are not seen.
+
 ### Baselines page
 
 `hnx status serve --guests DIR --guests-site SITE` adds the Baselines page, menu entry `panel:
