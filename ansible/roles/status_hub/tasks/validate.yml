@@ -43,6 +43,29 @@
       collector (status_hub_collect) and the lab's views (status_hub_views_file)
   when: status_hub_sender | bool
 
+- name: Validate the memory reader's settings
+  ansible.builtin.assert:
+    that:
+      - status_hub_memory_reader_user is match('^[a-z_][a-z0-9_-]{0,31}\Z')
+      - status_hub_memory_reader_user not in ['root', status_hub_user, status_hub_group, status_hub_sender_user]
+      - status_hub_memory_reader_config_dir is match('^/[A-Za-z0-9._/-]+\Z')
+      - status_hub_memory_reader_config_dir not in [status_hub_config_dir, status_hub_sender_config_dir]
+      - status_hub_memory_reader_host | string in status_hub_registry_hosts
+      # the unit's IPAddressAllow takes an address, not a name
+      - >-
+        (status_hub_registry_hosts[status_hub_memory_reader_host | string] | default({})).address | default('') | string
+        is match('^([0-9]{1,3}([.][0-9]{1,3}){3}|[0-9a-f]*:[0-9a-f:.]+)\Z')
+      - status_hub_memory_reader_port | int > 0 and status_hub_memory_reader_port | int < 65536
+      - status_hub_memory_reader_ssh_user is match('^[a-z_][a-z0-9_-]{0,31}\Z') and status_hub_memory_reader_ssh_user != 'root'
+      - status_hub_memory_reader_host_key is match('^(ssh-ed25519|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ssh-rsa) [A-Za-z0-9+/]{40,}={0,3}\Z')
+      - status_hub_memory_reader_key_ref is match('^secret:[a-z0-9][a-z0-9/_.-]*\Z')
+      - status_hub_memory_reader_key_ref not in status_hub_secret_refs + [status_hub_pull_key_ref]
+    fail_msg: >-
+      status_hub: the memory reader needs a user of its own (not the hub's, not the sender's), an absolute folder of
+      its own, a registry host with an IP address, a port, the account there (never root), that machine's SSH host key
+      ("<type> <base64>") and a key of its own as a secret: reference not also in status_hub_secret_refs
+  when: status_hub_memory_reader | bool
+
 - name: Validate the guest directory and the site model
   ansible.builtin.assert:
     that:

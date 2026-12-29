@@ -80,6 +80,18 @@ status_hub_sender_hold_s: 3600
 # The broker action the sender asks for. A site can name a narrower action of its own that runs the same
 # handler, so that the sender's grant says which agents it may send.
 status_hub_sender_action: agent.job.submit
+# The memory reader (docs/status.md "The memory reader"; ADR-0070): `hnx status memory-reader` under a user of its
+# own, on a socket only the hub may open. It signs in to one other machine with a key whose line there runs one forced
+# command (modules/memory-files/docs/page.md) and hands the text on without storing it. Whoever holds the key can read
+# every entry of the sources that command is configured with.
+status_hub_memory_reader: false
+status_hub_memory_reader_user: hnx-hub-memory
+status_hub_memory_reader_config_dir: /etc/hnx-hub-memory
+status_hub_memory_reader_host: ""  # a registry host; its registry address must be an IP address
+status_hub_memory_reader_port: 22
+status_hub_memory_reader_ssh_user: ""  # the folders' owner there
+status_hub_memory_reader_host_key: ""  # "<type> <base64>", that machine's SSH host key, pinned
+status_hub_memory_reader_key_ref: ""  # secret:<name>, the private key: a key of its own
 # the folder the record of what the sent agent found is delivered into (agent-answers.json,
 # schemas/status/agent_answers, written by `hnx orchestration agent-answers`; a status_hub_pulls entry can
 # fetch it): the page of an item shows the answer of the run it was sent on; empty: no word of it
