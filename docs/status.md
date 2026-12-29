@@ -1,6 +1,6 @@
 ---
-summary: 'The status hub, read-only but for a few writes: sources, collector, mTLS edge, Approvals, messages, registers, phone app, send an agent, memory reader.'
-summary_of: outline:sha256:cc15e9cbacadfbf9
+summary: 'The status hub, read-only but for a few writes: sources, collector, mTLS edge, Approvals, messages, registers, phone app, send an agent, memory page.'
+summary_of: outline:sha256:f329eacb711d108b
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Status hub: one read-only place for activity and status
@@ -1942,6 +1942,23 @@ judges the person. The notes count as waiting, in the page's head, the menu and 
 requests and notes apart. The phone app's number counts requests only; a line on *Now* and on
 *Approvals* says the notes and leads to the website, where they are decided.
 
+### The memory page
+
+ADR-0070 step 4c (proposed). `hnx status serve --memory-reader-socket PATH` adds `/memory`: the entries of
+a memory index, read only. It needs `approvals:` in `agents.yml`. Without the option there is no
+route and no menu entry. Only the approver group gets the page or its menu entry.
+
+- **Tabs**, by URL: *Worth a look* (entries with a mark, or in more than one place), *All notes*
+  (with a search and two filters that run in the browser) and *Taken out* (empty: not built).
+- **Where the text comes from:** when the page opens, the hub asks a reader on the socket, one line
+  of JSON each way: `{"want": "all"}`, answered by `{"ok": true, "asked_at": ..., "page": ...}` with
+  `page` as [memory_page.schema.json](../schemas/status/memory_page.schema.json), or by `{"ok":
+  false, "code": ..., "last": ...}` with the times and counts of the last good answer. The hub takes
+  at most 5 MiB and waits at most 25 s. The reader is [the memory reader](#the-memory-reader).
+- **Where the text goes:** to that page only. The hub writes it to no file, log or `status.json`.
+  The access log gets the view's name. Text is drawn escaped, with unseen characters marked.
+- A reader that cannot answer is a sentence on the page with the last counts, not an alarm.
+
 ### The closed list of writes and their door
 
 `homelabnext.status.door.WRITES` is every `POST` the hub may answer: `/approvals/decide`,
@@ -2259,7 +2276,7 @@ Off by default (`status_hub_memory_reader`). `hnx status memory-reader` asks one
 page of the memory entries it keeps as markdown files
 ([ADR-0070](adr/0070-memory-kept-as-markdown-files-is-read-and-tidied-by-a-person.md)). It runs as a
 user of its own on a Unix socket that answers the hub's user alone (`SO_PEERCRED`); another peer gets
-nothing. No hub page asks it yet.
+nothing. [The memory page](#the-memory-page) asks it.
 
 **What it may read.** It signs in to `status_hub_memory_reader_host` as
 `status_hub_memory_reader_ssh_user` with a key of its own. That key's line in `authorized_keys` there

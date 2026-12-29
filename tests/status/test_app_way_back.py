@@ -25,6 +25,7 @@ from homelabnext.status.changes import ChangesSite
 from homelabnext.status.file_results_page import FileResultsSite
 from homelabnext.status.maps import MapSite
 from homelabnext.status.maps.pages import MAP_ROUTES
+from homelabnext.status.memory_page import MemorySite
 from homelabnext.status.person_store import PersonStore
 from homelabnext.status.render import render_html, style_hash, write
 from homelabnext.status.serve import make_server
@@ -91,6 +92,7 @@ def _rig(tmp_path_factory, **kw):
             settings=SettingsSite(
                 approvals, PersonStore(tmp / "p.sqlite", clock=clock), views, mode="off"
             ),
+            memory=MemorySite(approvals, tmp / "no-reader.sock"),
             **sites,
         )
 
