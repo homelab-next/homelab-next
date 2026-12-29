@@ -674,8 +674,9 @@ def errors_section(*lines):
     return {"title_text": "Analysis Errors", "body": "\n".join((EVERY_RUN, *lines))}
 
 
-def ask(monkeypatch, capsys, files, service="default", sids=("s1",)):
-    """Run QUERY_SANDBOX on a small datastore. ``files``: {sha: (type, sections, error)}."""
+def ask(monkeypatch, capsys, files, service="default", sids=("s1",), reports=None):
+    """Run QUERY_SANDBOX on a small datastore. ``files``: {sha: (type, sections, error)}; ``reports``:
+    {sha: the bytes of the CAPE report its result names; None: named but not in the file store}."""
     if service == "default":
         service = {"enabled": True, "accepts": "executable/.*|document/.*", "rejects": ""}
     results, errors, docs, types_ = [], [], {}, {}
@@ -691,6 +692,15 @@ def ask(monkeypatch, capsys, files, service="default", sids=("s1",)):
             )
         if error:
             errors.append(f"{sha}.CAPE.v1.c0.e30")
+    stored = {}
+    for sha, report in (reports or {}).items():
+        extra = [
+            {"name": "7_console_output.txt", "sha256": "no"},
+            {"name": "7_report.json", "sha256": f"r{sha}"},
+        ]
+        docs[f"{sha}.CAPE.v1.c0"]["response"] = {"supplementary": extra}
+        stored[f"r{sha}"] = report
+        types_[f"r{sha}"] = None if report is None else {"size": len(report)}
     sub = {"files": [{"sha256": next(iter(files))}], "results": results, "errors": errors}
 
     def table(rows):
@@ -707,7 +717,9 @@ def ask(monkeypatch, capsys, files, service="default", sids=("s1",)):
         get_service_with_delta=get_service,
     )  # fmt: skip
     common = types.ModuleType("assemblyline.common")
-    common.forge = types.SimpleNamespace(get_datastore=lambda: ds)
+    common.forge = types.SimpleNamespace(
+        get_datastore=lambda: ds, get_filestore=lambda: types.SimpleNamespace(get=stored.get)
+    )
     monkeypatch.setitem(sys.modules, "assemblyline", types.ModuleType("assemblyline"))
     monkeypatch.setitem(sys.modules, "assemblyline.common", common)
     monkeypatch.setenv("HNX_SIDS", json.dumps(list(sids)))
@@ -936,3 +948,100 @@ def test_an_old_state_logs_the_finished_once_more_and_only_once(triage):
     # the script before this form reads these two lists and nothing else
     assert all(isinstance(s, str) for s in kept["running"] + kept["finished"])
     assert len(kept["finished"]) == 120
+
+
+# ---------------------------------------------------------------- opened, not monitored
+YES = "2027-01-15 08:00:25,104 [hnx] INFO: hnx-open: window=yes from=25s"
+
+
+def report(log: str) -> bytes:
+    return json.dumps({"debug": {"log": log, "errors": []}}).encode()
+
+
+def one_not_run(monkeypatch, capsys, data, sections=(DID_NOT,)):
+    files = {"a": ("document/office/word", list(sections), False)}
+    return ask(monkeypatch, capsys, files, reports={"a": data})
+
+
+@pytest.mark.parametrize(
+    "log",
+    [
+        YES,
+        f"first\r\n{YES} to=190s\r\nhnx-events: started=none connections=0 defender=0\r\n",
+        "hnx-open: window=yes from=25s",
+        f"hnx-open: window=no\n{YES}\n",
+    ],
+    ids=["from", "from-to", "bare", "no-then-yes"],
+)
+def test_a_document_that_a_window_showed_is_counted_as_opened(monkeypatch, capsys, log):
+    got = one_not_run(monkeypatch, capsys, report(log))
+    assert got == block(not_run=1, opened=1)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        report("2027-01-15 08:00:25,104 [hnx] INFO: hnx-open: window=no"),
+        report("2027-01-15 08:00:25,104 [hnx] INFO: hnx-open: window=unknown"),
+        report("nothing of it here"),
+        report("x hnx-open: window=yes from=25s"),
+        report(YES + " and more"),
+        report(YES.replace("[hnx]", "[root]")),
+        report("hnx-open: window=yes"),
+        report(YES + "\n" + "a" * (33 * 1024 * 1024)),
+        b"{not json " + YES.encode(),
+        b"[" * 100000,
+        json.dumps({"debug": {"log": [YES]}}).encode(),
+        json.dumps({"log": YES}).encode(),
+        None,
+    ],
+    ids=[
+        "no", "unknown", "none", "inside-a-line", "tail", "another-logger", "no-time", "huge",
+        "bad-json", "deep-json", "not-text", "no-debug", "not-stored",
+    ],
+)  # fmt: skip
+def test_without_a_clear_mark_it_stays_not_run(monkeypatch, capsys, data):
+    assert one_not_run(monkeypatch, capsys, data) == block(not_run=1)
+
+
+def test_a_result_without_the_report_stays_not_run(monkeypatch, capsys):
+    files = {"a": ("document/x", [DID_NOT], False)}
+    assert ask(monkeypatch, capsys, files) == block(not_run=1)
+
+
+def test_an_opened_file_is_not_one_without_a_program(monkeypatch, capsys):
+    lines = errors_section("Unable to find any winword.exe executable")
+    got = one_not_run(monkeypatch, capsys, report(YES), (lines, DID_NOT))
+    assert got == block(not_run=1, opened=1)
+
+
+def test_the_mark_changes_nothing_where_the_file_ran_or_did_not_say_so(monkeypatch, capsys):
+    assert one_not_run(monkeypatch, capsys, report(YES), (RAN,)) == block(ran=1)
+    # not run, but not for "did not execute": the log is not looked at
+    assert one_not_run(monkeypatch, capsys, report(YES), ()) == block(not_run=1)
+
+
+def test_a_malicious_submission_stays_malicious_with_the_mark(triage, box):
+    tmp, cfg, _ = box
+    go, lines, _, _ = triage
+    answers(tmp, {"sid": sid_of(1), "sandbox": block(not_run=1, opened=1)})
+    go(finished=[done(1)])
+    (line,) = lines()
+    assert (line["score"], line["verdict"]) == (1200, "malicious")
+    assert line["sandbox"] == block(not_run=1, opened=1)
+    doc = json.loads((Path(cfg["results_dir"]) / f"{sid_of(1)}.json").read_text())
+    assert (doc["max_score"], doc["verdict"]) == (1200, "malicious")
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        block(not_run=1, opened=True),
+        block(not_run=1, opened=-1),
+        block(not_run=1, opened="HOSTILE"),
+        block(not_run=1, opened=2),
+        block(not_run=1, no_program=1, missing=["word"], opened=1),
+    ],
+)
+def test_an_opened_count_that_cannot_be_is_refused(bad):
+    assert not load_script().sandbox_ok(bad)
