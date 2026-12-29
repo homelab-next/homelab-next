@@ -1,15 +1,37 @@
 # SPDX-License-Identifier: Apache-2.0
-# A step after the copy failed (main.yml). Where this run took a copy the server is stopped: start
-# the old one again if the compose file still names it, then fail with the first error.
+# A step that configures or starts the server failed (main.yml). Where this run took a copy the
+# server is stopped: start the old one again if the compose file still names it, then fail with the
+# first error. Without a copy, a server that ran before and does not now is started again.
 - name: Keep the error
   ansible.builtin.set_fact:
     media_converge_error: >-
       {{ ansible_failed_task.name }}:
       {{ ansible_failed_result.stderr | default('', true) or ansible_failed_result.msg | default('') }}
 
+- name: Start the server again that ran before (one a person had stopped stays stopped)
+  when: not ansible_check_mode and media_copy_taken == '' and media_ran_before_configure.stdout | default('') | trim | length > 0
+  block:
+    - name: Ask whether it still runs
+      ansible.builtin.command:
+        argv: [docker, compose, -f, "{{ media_dir }}/docker-compose.yml", ps, --status, running, --quiet, media]
+      register: media_still_running
+      changed_when: false
+      failed_when: false
+
+    - name: Start it again
+      ansible.builtin.command:
+        argv: [docker, compose, -f, "{{ media_dir }}/docker-compose.yml", up, -d]
+      register: media_started_again
+      changed_when: true
+      failed_when: false
+      when: media_still_running.stdout | default('') | trim | length == 0
+
 - name: Say what failed (no copy was taken, nothing to put back)
   ansible.builtin.fail:
-    msg: "media: {{ media_converge_error }}"
+    msg: >-
+      media: {{ media_converge_error }}
+      {{ 'The server is DOWN: starting it again failed too (' ~ media_started_again.stderr | default('') ~ ').'
+         if media_started_again.rc | default(0) != 0 else '' }}
   when: media_copy_taken == ''
 
 - name: Read what the compose file names now

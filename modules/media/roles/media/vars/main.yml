@@ -122,6 +122,7 @@ media_encoding_script: |
               pass
           raise
       print("changed")
+media_realtime_value: "{{ 'true' if media_realtime_monitor == 'on' else 'false' }}"
 # Sets EnableRealtimeMonitor (python3 -I -c SCRIPT DATA_ROOT true|false write|check) in
 # config/root/default/<library>/options.xml of every library with a media folder (a PathInfos path
 # that does not start with %AppDataPath%). Every file is read and checked before any is written: a
