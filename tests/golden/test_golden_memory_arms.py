@@ -265,7 +265,7 @@ def test_a_table_without_the_consolidation_role_is_reported(tree):
     doc = json.loads(paths.example_file("model_roles.json").read_text(encoding="utf-8"))
     del doc["roles"]["fast-classifier"]
     for role in doc["roles"].values():
-        if role.get("fallback") == "fast-classifier":
+        if role.get("fallback") == "mdl:fast-classifier":
             del role["fallback"]
     agents = _agents(tree)
     with pytest.raises(evals.EvalError, match="has no 'fast-classifier'"):
