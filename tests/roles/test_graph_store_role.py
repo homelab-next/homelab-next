@@ -418,7 +418,7 @@ def test_export_live_asks_the_service_for_its_own_backup_counts_before_and_after
     assert b.name.startswith("hnx-") and (b / "hnx-manifest.json").is_file()
     m = json.loads((b / "hnx-manifest.json").read_text())
     assert m["counts_before"] == m["counts_after"] == COUNTS
-    assert m["mode"] == "live" and m["version"] == "v2.247.0" and m["image"] == DEFAULT_IMAGE
+    assert m["mode"] == "live" and m["version"] == "v2.260.0" and m["image"] == DEFAULT_IMAGE
     assert _tool("check", str(b)).returncode == 0  # what the export sealed is what restore accepts
     calls = _calls(tmp_path)
     live = [c for c in calls if "synapse.tools.service.livebackup" in c]
@@ -657,7 +657,7 @@ def _upgrade(tmp_path, target):
 
 
 def test_upgrade_records_a_newer_pinned_target(tmp_path):
-    target = REPO + ":v2.248.0@sha256:" + "b" * 64
+    target = REPO + ":v2.261.0@sha256:" + "b" * 64
     r = _upgrade(tmp_path, target)
     assert r.returncode == 0, r.stdout + r.stderr
 
@@ -665,9 +665,9 @@ def test_upgrade_records_a_newer_pinned_target(tmp_path):
 @pytest.mark.parametrize(
     "target",
     [
-        REPO + ":v2.248.0",  # no digest
-        "docker.io/other/graphstore:v2.248.0@sha256:" + "b" * 64,  # another repository
-        REPO + ":v2.246.9@sha256:" + "b" * 64,  # older
+        REPO + ":v2.261.0",  # no digest
+        "docker.io/other/graphstore:v2.261.0@sha256:" + "b" * 64,  # another repository
+        REPO + ":v2.259.9@sha256:" + "b" * 64,  # older
         REPO + ":latest@sha256:" + "b" * 64,
     ],
 )

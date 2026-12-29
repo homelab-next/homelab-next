@@ -10,8 +10,8 @@ argument_specs:
         required: true
       nifi_image: &id001
         type: str
-        description: repository:tag@sha256:<digest> of the NiFi image (2.12.0, published 2026-09-14).
-        default: docker.io/apache/nifi:2.12.0@sha256:6f7f2840dbf178c6dd3fa13435b9b358f3be3c6fb7417de467a35a267f4d28ad
+        description: repository:tag@sha256:<digest> of the NiFi image (2.13.0, published 2026-11-26).
+        default: docker.io/apache/nifi:2.13.0@sha256:bc4f695c6ae29c51b68062a16463fb4f6c93ccac8609e774d5097af0be034672
       nifi_bind: &id002
         type: str
         description: The guest's own IPv4 address the port is published on (never all interfaces).

@@ -6,7 +6,7 @@
 # nowhere else; the service's own self-signed certificate lives in the data, so a restored graph
 # keeps the certificate its consumers pinned.
 # Required, with no default (the site's): synapse_cortex_logical_id (the instance's registry id).
-synapse_cortex_image: "docker.io/vertexproject/synapse-cortex:v2.247.0@sha256:8fffe67bfb88dcaece63f175e4d254ca685eb3749e301aabaf725349f4d22bd8"
+synapse_cortex_image: "docker.io/vertexproject/synapse-cortex:v2.260.0@sha256:f5437472d6d99bb0617c68eae0b40f68051bab723f8e895595e39cbce74e48e7"
 # published on the guest's own address (the inventory's ansible_host), never all interfaces; the
 # hypervisor's per-VM firewall admits only the named consumers on these ports
 synapse_cortex_bind: "{{ ansible_host }}"

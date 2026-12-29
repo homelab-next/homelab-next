@@ -23,7 +23,7 @@ version: 0.1.0
 origin: {kind: in-tree}
 product:
   name: openwebui
-  version: 0.12.5
+  version: 0.14.3
 licence:
   kind: open-source
   # Open WebUI's licence carries a branding clause (its BSD-3 terms plus a requirement to keep the

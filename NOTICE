@@ -28,7 +28,7 @@ Third-party material
   apps/orchestrator/core/audit/external.py under the same terms.
 
 - modules/nifi/roles/nifi/files/common.sh is a changed copy of a start-up script of Apache NiFi's
-  container image (scripts/common.sh of apache/nifi 2.12.0), licensed under the Apache License,
+  container image (scripts/common.sh of apache/nifi 2.12.0, unchanged in 2.13.0), licensed under the Apache License,
   Version 2.0; the change is described in the file. This product includes software developed at The
   Apache Software Foundation (https://www.apache.org/).
 - homelabnext/status/agents/static/board/ is a changed copy of the page of wave-viewer, part of

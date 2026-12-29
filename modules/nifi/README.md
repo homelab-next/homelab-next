@@ -17,7 +17,7 @@ directory names a real host, address, VM id or secret value.
 |---|---|
 | Slot | `dataflow` (provisional: no contract yet), stateful, export format `json` |
 | Adapter | `homelabnext.conform.adapters.dataflow:make` (read-only probe: version, single-node cluster summary, controller status, bulletins) |
-| Product | NiFi 2.12.0 (published 2026-09-14), `docker.io/apache/nifi` pinned by tag and digest |
+| Product | NiFi 2.13.0 (published 2026-11-26), `docker.io/apache/nifi` pinned by tag and digest |
 | Host role | `server`: kind `vm`, baseline `base`, 2 vCPU, 5 GB, 40 GB (the footprint is a floor: raise the heap with the flows) |
 | Role | `nifi` (role interface v1), a wrapper of the core `compose_app` |
 | Requires | `cap:secrets`, `cap:object-store`, `cap:lake-catalog`, `cap:lake-query`, `cap:events` |

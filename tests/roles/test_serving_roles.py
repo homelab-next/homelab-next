@@ -1150,19 +1150,23 @@ def test_open_webui_points_at_the_gateway_with_its_own_key(first):
     doc = yaml.safe_load((tmp_path / "app" / "docker-compose.yml").read_text())
     svc = doc["services"]["open-webui"]
     assert svc["image"] == (
-        "ghcr.io/open-webui/open-webui:v0.12.5@sha256:"
-        "03443b8de6b617da9d900edd09b4bf1cb0ddbfdcba6afb42c548336a0b821ded"
+        "ghcr.io/open-webui/open-webui:v0.14.3@sha256:"
+        "49abb55aed2a250949a39c37078a997b8ab3df6a4dee1affc3e52f706349d076"
     )
     env = svc["environment"]
     gateway = "https://gateway-01.example.internal:4000"  # no-raw-endpoint: allow the stub registry
     assert env["OPENAI_API_BASE_URLS"] == gateway + "/v1"
-    assert env["ENABLE_OLLAMA_API"] == "false" and env["ENABLE_DIRECT_CONNECTIONS"] == "false"
+    assert env["ENABLE_OLLAMA_API"] == "false"
     assert env["ENABLE_SIGNUP"] == "false" and env["OFFLINE_MODE"] == "true"
     assert env["ENABLE_PERSISTENT_CONFIG"] == "false"  # the environment wins on every start
     assert env["ENABLE_APPS"] == "false"  # 0.12.1's external apps keep a live connection out
     # tool servers, Tools and Functions (admin-supplied Python) are off; nothing is pip-installed
     off = ("PLUGINS", "TOOLS", "FUNCTIONS", "TOOL_SERVERS", "PIP_INSTALL_FRONTMATTER_REQUIREMENTS")
     assert {n: env["ENABLE_" + n] for n in off} == dict.fromkeys(off, "false")
+    # 0.13 and 0.14 features that reach outside, or join other computers to the app: off
+    new = ("TETHER", "RUNTIMES", "AUTOMATION_WEBHOOKS", "VIDEO_GENERATION")
+    new += tuple("CALENDAR_" + n for n in ("SUBSCRIPTIONS", "PUBLISHING", "CALDAV"))
+    assert {n: env["ENABLE_" + n] for n in new} == dict.fromkeys(new, "false")
     assert "WEBUI_URL" not in env and "CORS_ALLOW_ORIGIN" not in env  # no public URL given
     assert not any("KEY" in k for k in env)  # the keys are only in the env_file
     published = "127.0.0.1:3000:8080"  # no-raw-endpoint: allow the published loopback port

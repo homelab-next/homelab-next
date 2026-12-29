@@ -97,11 +97,11 @@ engines:
     looked_up: "2026-12-27"
     note: No dates; fixes go to the two newest release series.
   - product: nifi
-    line: "2.12"
+    line: "2.13"
     images: [docker.io/apache/nifi]
-    end_of_support: "2026-11-26"
+    end_of_support: none-published
     source: https://endoflife.date/apache-nifi
-    looked_up: "2026-12-27"
+    looked_up: "2026-12-29"
     rolling: true
   - product: openbao
     line: "2.7"
