@@ -11,7 +11,9 @@ the page answers it only where somebody wrote it down in the front matter::
 ``build`` is ``null`` for every other page: it is never read out of the text, so an accepted
 decision that nobody looked at cannot pass for a built one.  Where a page has the table, the two
 numbers must agree with it (a row counts as built when its state starts with "Built" and not with
-"Built, with gaps"), so a table that is updated without its numbers fails the check.  What does
+"Built, with gaps"), so a table that is updated without its numbers fails the check.  A row whose
+state starts with "Dropped" is not one of the rows: it is neither built nor part of the total, and
+a table in which every row is dropped is a problem, not a built decision.  What does
 not fit is a problem **and** leaves ``build`` null.
 
 ``--pull N=DIR`` adds the decisions an open pull request brings in: the pages in ``DIR`` whose
@@ -76,8 +78,9 @@ def _date(text: str) -> str | None:
     return None
 
 
-def _table(body: str) -> tuple[int, int, str | None] | None:
-    """``(rows built, rows, the date in its heading)`` of the "Status of the build" table."""
+def _table(body: str) -> tuple[int, int, str | None] | str | None:
+    """``(rows built, rows, the date in its heading)`` of the "Status of the build" table, without
+    its dropped rows; what is wrong with the table; or ``None`` for a page without one."""
     lines = body.splitlines()
     at = next((i for i, line in enumerate(lines) if _TABLE.match(line)), None)
     if at is None:
@@ -89,8 +92,11 @@ def _table(body: str) -> tuple[int, int, str | None] | None:
         elif rows or line.startswith("#"):
             break
     if len(rows) < 3 or "State" not in rows[0]:
-        return (0, 0, None)
-    col, states = rows[0].index("State"), rows[2:]
+        return '"Status of the build" has no table with a column "State"'
+    col = rows[0].index("State")
+    states = [r for r in rows[2:] if not (len(r) > col and re.match(r"Dropped\b", r[col]))]
+    if not states:
+        return 'every row of the "Status of the build" table is dropped'
     done = sum(
         1
         for r in states
@@ -112,8 +118,8 @@ def _build(front: dict[str, Any], body: str) -> tuple[dict[str, Any], str | None
         wrong = f"build_done and build_total are two whole numbers up to {MAX_ROWS}, or neither"
     elif counted and (build is None or total == 0 or done > total):
         wrong = "build_done needs a build, and is at most build_total"
-    elif table is not None and table[1] == 0:
-        wrong = '"Status of the build" has no table with a column "State"'
+    elif isinstance(table, str):
+        wrong = table
     elif table is not None and (done, total) != table[:2]:
         wrong = (
             f"the table has {table[0]} of {table[1]} rows built, build_done and build_total say "

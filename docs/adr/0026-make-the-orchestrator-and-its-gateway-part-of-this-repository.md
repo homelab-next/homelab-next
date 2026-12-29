@@ -5,9 +5,10 @@ build: partly
 ---
 # ADR-0026: Make the orchestrator and its gateway part of this repository
 
-- **Status:** accepted (by the operator, 2026-12-08; stages 1 and 2 are in, and of stage 3
-  the steps 2 to 7, 9 and 10 of ADR-0051, the runner and the Hermes provider among them; stages 4
-  to 6 are not built yet)
+- **Status:** accepted (by the operator, 2026-12-08; stages 1 to 3 are in (ADR-0051 step 8 is a
+  site's); stage 4's Sigma and ATT&CK modules are dropped; the Go tool-server library of decision 7
+  comes with the first module that needs it; none does; stages 5 and 6 are site work, not recorded
+  here)
 - **Date:** 2026-11-07
 - **Amended:** 2026-11-07, with the operator's stage-2 decisions: the controller cuts over after
   stage 3, behind a runner seam proven first in the private repository; neutral wire names with a
@@ -20,7 +21,8 @@ build: partly
   (decision 13): decision 6's vault, tasking-queue and deconfliction MCP servers are not ported,
   the broker's records actions replace them (decision 20 here); and 2026-11-09 by ADR-0051
   (decision 17): `Session.Trace` and `Session.RunTokens`, which PR 2.4 did not deliver, move to
-  ADR-0051's step 3
+  ADR-0051's step 3; and 2026-12-29, decided by the operator: the two Sigma and ATT&CK tool
+  modules of stage 4 (decision 12, plan step 11) are dropped
 - **Related:** ADR-0005, ADR-0017, ADR-0021, ADR-0022, ADR-0024, ADR-0027, ADR-0030, ADR-0033,
   ADR-0039 to ADR-0049,
   [LLM gateway](../llm-gateway.md), [the lab's own gateway](../gateway.md),
@@ -405,6 +407,9 @@ release" is the release at which the controller cuts over, and "cutover+1" the r
     - The IdP's server is **not ported**. Its ledger row is `retire`, tied to the IdP's own row:
       it is stopped no later than the IdP it fronts, and its credential is on the revocation
       ledger (ADR-0043 decision 8). No server for the remaining IdP is added by this amendment.
+    - *Dropped (2026-12-29, decided by the operator):* the Sigma rule tool and the ATT&CK lookup
+      server are not brought in, since the answer check already holds a pinned ATT&CK table. This
+      can come back as two modules on the terms above. The IdP server's line stands.
 13. **The agent runtime's patch is upstreamed, and carried by the provider module until then.** The
     private repository applies one patch to the agent runtime so that its usage file sizes each
     model call. Dropping it silently changes the usage report the controller reads (ADR-0025's
@@ -681,6 +686,8 @@ the order follows the stage-2 series it rides on.
     tier and record. Proves: `hnx mcp catalog check` passes with pinned origins and `egress: []`,
     and fails the imported wrapper-script form (`kind: unknown`) and a record listing run-time
     egress; the module's data artifact is refused when its digest differs.
+    **Dropped (2026-12-29, decided by the operator):** neither module is built; the gateway's answer
+    check already holds a pinned ATT&CK table. They can come back as modules under decision 12.
 12. **Stage 5, in the overlay (operator-merged):** the lab's records with `binds` (decision 18),
     the controller's row and unit (decision 16), the per-agent tests classified into compiler
     rules, invariant criteria or dropped rows (decision 14), the checks job running `controller

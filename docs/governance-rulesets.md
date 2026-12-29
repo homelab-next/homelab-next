@@ -16,7 +16,8 @@ REST API's own format, and a read-only check compares it with what GitHub holds.
 - `.github/rulesets/org-required-workflows.json`: the desired organisation ruleset that requires
   `pr-guard.yml` from `main`. A file only, never applied by the check. It is unverified whether the
   organisation's plan offers the "require workflows" rule; the file says so in its `_comment`.
-  Remove that field and set `repository_id` before applying it (the operator does).
+  Remove that field and set `repository_id` before applying it (the operator does). Organisation-wide
+  rule sets were dropped on 2026-12-29 (ADR-0046); the file stays for whoever wants them.
 
 ## The check
 

@@ -3,6 +3,7 @@
 summary: One line, at most 160 characters - what this ADR decides (ADR-0032; the lint fails an ADR without one).
 # Once it is accepted, say how much is built: `build: none | partly | built | not_needed`; with a table "Status of the build"
 # (columns Step and State) also `build_done:` and `build_total:`, its rows. `hnx registers adr docs/adr --check` compares them.
+# A row whose State starts with "Dropped" (say the date and reason) counts neither as built nor in the total.
 ---
 # ADR-NNNN: Title in the imperative
 

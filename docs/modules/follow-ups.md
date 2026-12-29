@@ -210,7 +210,7 @@ Still open:
   writable catalog) is open, with the writers and the maintenance user keeping `iceberg`.
 - **ADR-0049, accepted with parts not built** (2026-12-19): decision 7's criterion mechanism
   (the criteria in `tools/criterion_observable.allow.yml` move to `hnx scripts run` or an own plugin); positive controls for the module criteria in `tools/positive_control.allow.yml`; the three intel
-  contracts of step 11; the family-by-family port of step 14; a criterion that runs the manager
+  contracts of step 11; a criterion that runs the manager
   error burst clusterer; criteria from the sensor modules; the move of the SIEM agent role, the
   sensor enroll role and the SIEM backend out of the core into their modules (steps 6a and 10);
   and, for endpoint forensics (step 12), the broker handlers of the three acting actions, the
