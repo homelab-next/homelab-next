@@ -117,13 +117,16 @@ Runs (ADR-0068).  ``run=`` records the dispatch a pack was built for as its ``ru
 ``{run_id, lane, purpose?, grants, report_mark}``, so a pack id then belongs to one dispatch of one
 run; a pack assembled without it hashes as before.  Only such a pack may have a section of
 ``source: dispatch``: the text the platform built for this run.  It is fenced and escaped like
-every session section (it may not be ``tier: stable``), is not screened, declares no item and is
-labelled ``red``.
+every session section (it may not be ``tier: stable``), is not screened and is labelled ``red``.
+It may declare items, as an input section does (context manifest 1.6): they are recorded in
+``provenance.inputs``, so a report may cite them and a retraction of one leaves the whole section
+out.
 
 ``inputs`` shape::
 
     {"sections": {<section name>: <text>}, "pregates": {<gate id>: <pregate_output dict>},
-     "items": {<input section name>: [{"uid": <UUIDv7>, "digest": "sha256:...", "tlp": <label>}]}}
+     "items": {<input or dispatch section name>:
+               [{"uid": <UUIDv7>, "digest": "sha256:...", "tlp": <label>}]}}
 """
 
 from __future__ import annotations
@@ -263,7 +266,7 @@ def _input_items(
     if raw is None:
         return {}
     if not isinstance(raw, Mapping):
-        raise SpecError("inputs.items must map input section names to lists of items")
+        raise SpecError("inputs.items must map section names to lists of items")
     if type(resolved) is not ResolvedUids:  # the exact sealed type, never a subclass
         raise SpecError(
             "input items need resolved_uids, a ResolvedUids made by resolve_input_uids from the "
@@ -279,8 +282,11 @@ def _input_items(
             owner.update(dict.fromkeys(pairs[uid], uid))
     out: dict[str, list[dict[str, str]]] = {}
     for name in sorted(raw):
-        if kinds.get(name) != "input":
-            raise SpecError(f"inputs.items: {name!r} is not an input section of the manifest")
+        if kinds.get(name) not in ("input", DISPATCH_SOURCE):
+            raise SpecError(
+                f"inputs.items: {name!r} is not an input section or a dispatch section "
+                "of the manifest"
+            )
         group = raw[name]
         if not isinstance(group, list):
             raise SpecError(f"inputs.items.{name}: expected a list of items")
@@ -1006,6 +1012,9 @@ def _provenance(
             if found:  # markers in the text can only raise it (decision 8)
                 found += tlp.markers(supplied.get(name) or "")
             label = str(max(found)) if found else _RED
+        elif source == DISPATCH_SOURCE:  # lab data whatever its items say
+            inputs += [{"section": name, **it} for it in input_items.get(name, [])]
+            label = _RED
         elif source in ("static", "memory-index"):
             label = static_labels[name]
         else:  # a pre-gate verdict and a run's dispatch text are lab data (ADR-0033 decision 2)

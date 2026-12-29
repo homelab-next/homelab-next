@@ -1,0 +1,6 @@
+{
+  "agent_key": "watcher",
+  "toolsets": {"real": "notes-watcher", "shadow": "notes-watcher"},
+  "local_only": true,
+  "prompt_context": {"run_pack_parts": true}
+}

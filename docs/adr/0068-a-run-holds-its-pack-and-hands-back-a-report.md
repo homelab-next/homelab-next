@@ -1,8 +1,8 @@
 ---
 summary: For a profile that opts in, a run's prompt is its recorded pack, and a checked report at its end writes memory; two short helpers per run, no new service.
 summary_of: outline:sha256:8580e8ac9c133734
-build: partly
-build_done: 6
+build: built
+build_done: 8
 build_total: 8
 ---
 # ADR-0068: A run holds its pack and hands back a report
@@ -549,8 +549,8 @@ release. Steps 6 and 7 wait until something needs them.
 | 4. The report | Built |
 | 5. Grants and the pass at dispatch | Built. Only an operator's request starts a pass; the timer is ADR-0050's step 6, part c |
 | 6. Contract 1.1 | Built. The provider in this repository stays at 1.0 |
-| 7. `dispatch` in parts | Not built |
-| 8. Docs | Not built: each step brings its own part |
+| 7. `dispatch` in parts | Built. Off unless a profile sets `prompt_context.run_pack_parts` |
+| 8. Docs | Built: docs/agent.md ("Session start", "The pack of a run", "The report of a run"), docs/orchestration-controller.md ("A job's prompt", "The run queue") and `schemas/runner/README.md`, each with its step |
 
 Where steps 3 and 4 differ from the text above:
 
@@ -585,6 +585,21 @@ Where step 6 differs from the text above:
 - **The suite's report.** The protocol has `report(handle, mark)`, so a check can see which report a launcher takes.
   `end-says-whether-a-report-was-written` holds `end.report` to whether the file is there, not to what it says.
 - **The sibling check** is in the unit launcher's suite, which needs systemd.
+
+Where step 7 differs from the text above:
+
+- **Six parts.** `dispatch-1-task`, `-2-registers`, `-3-facts`, `-4-state`, `-5-live` and `-6-rules`, only with
+  `prompt_context.run_pack_parts`. The blocks keep their bytes; the state blocks move together and the contracts to the
+  end. Without the setting the request and the pack are as before.
+- **Items for lessons and runbooks only.** Each is named by its uid and the digest of its record file as the
+  controller read it at its start. The digest covers the record file, not its events folder. A fact's id is a slug,
+  which a source cannot be.
+- **A state block has no digest,** where decision 3 says it would. It is what an earlier run of the same agent wrote.
+  As a source it would let an agent verify a fact on its own earlier words, and it has no uid, which an item needs.
+- **The controller resolves a register uid.** The helper has no register access, and checks that the uid stands in the
+  text. The controller already decides every byte of that text.
+- **A retraction** of a lesson or runbook leaves the whole register part out of later packs while the record still
+  matches, and the result names it. No single record can be cut out of a section.
 
 ### Operator decisions
 

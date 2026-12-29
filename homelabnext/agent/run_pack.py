@@ -51,7 +51,7 @@ from .compiler import VerifiedProfile, verified_profile
 from .consolidate import _activity, build_pass, check_ttl
 from .deny import DenySet
 from .digest import canonical_json, sha256_text
-from .errors import AgentError
+from .errors import AgentError, SpecError
 from .memory import DenyFileProblem, FileBackend, MemoryStore, denied, read_ceiling
 from .pack import (
     DISPATCH_SOURCE,
@@ -61,6 +61,7 @@ from .pack import (
     _index_problem,
 )
 from .report import report_form_section
+from .resolved import ResolvedUids, resolve_input_uids
 from .schemas import schema_error_shapes
 from .transcripts import MAX_FILE
 
@@ -79,6 +80,17 @@ MAX_SOURCES = 64 * 1024
 DIR_MODE, FILE_MODE = 0o750, 0o640
 PACK, PROMPT, RESULT = "pack.json", "prompt", "result.json"
 _RUN_ID = re.compile(r"[0-9a-f]{32}")
+#: the parts a dispatch text may be cut into, in the order they are sent (ADR-0068 step 7)
+PARTS = (
+    "dispatch-1-task",
+    "dispatch-2-registers",
+    "dispatch-3-facts",
+    "dispatch-4-state",
+    "dispatch-5-live",
+    "dispatch-6-rules",
+)
+#: the one part that declares items: the lessons and runbooks it shows
+REGISTERS = "dispatch-2-registers"
 #: what a killed write of one of a run's own files leaves (``atomic_write_text``'s names)
 _LEFTOVER = re.compile(
     r"\.(pack\.json|prompt|result\.json|report\.json|outcome\.json)\.[0-9]+\.[0-9a-f]{8}\.tmp"
@@ -159,6 +171,53 @@ def _index(path: Path, profile: VerifiedProfile) -> tuple[dict[str, Any] | None,
     return index, None
 
 
+def _parts(
+    dispatch: Mapping[str, Any],
+) -> tuple[dict[str, str], dict[str, list[dict[str, str]]], ResolvedUids | None]:
+    """``({section: text}, {section: items}, their resolved uids)`` of ``dispatch``.  Without
+    ``parts`` the text is the one section ``dispatch``.  With them, each part is ``bytes`` bytes of
+    the text and the text is the parts joined by a blank line; an item's uid stands in its part, on
+    the line of the record it names (``internal/lessons/dispatch.go``)."""
+    text = dispatch["text"]
+    if "parts" not in dispatch:
+        return {"dispatch": text}, {}, None
+    parts = dispatch["parts"]
+    names = [p["name"] for p in parts]
+    if names != sorted(set(names), key=PARTS.index):
+        raise Refused("mismatch", "dispatch.parts are not the parts in order, each once")
+    data, at = text.encode("utf-8"), 0
+    sections: dict[str, str] = {}
+    items: dict[str, list[dict[str, str]]] = {}
+    for n, part in enumerate(parts):
+        if n:
+            if data[at : at + 2] != b"\n\n":
+                raise Refused("mismatch", "dispatch.parts are not divided by a blank line")
+            at += 2
+        chunk, at = data[at : at + part["bytes"]], at + part["bytes"]
+        try:
+            sections[part["name"]] = chunk.decode("utf-8")
+        except UnicodeDecodeError:
+            raise Refused("mismatch", "a dispatch part ends inside a character") from None
+        if part.get("items"):
+            items[part["name"]] = [dict(i) for i in part["items"]]
+    if at != len(data):
+        raise Refused("mismatch", "the lengths of dispatch.parts are not dispatch.text's")
+    if not items:
+        return sections, {}, None
+    rows = items.get(REGISTERS, [])
+    for row in rows:  # the schema holds items to this part, and a uid to its form
+        line = rf"^- (lesson|runbook) {re.escape(row['uid'])} \(score "
+        if not re.search(line, sections[REGISTERS], re.MULTILINE):
+            raise Refused("mismatch", "an item's uid does not stand in its part")
+    if len({r["uid"] for r in rows}) != len(rows):
+        raise Refused("mismatch", "a uid is listed twice")
+    try:
+        resolved = resolve_input_uids(rows, source="the run pack request")
+    except SpecError as exc:  # one digest under two uids
+        raise Refused("mismatch", str(exc)) from None
+    return sections, items, resolved
+
+
 def _ordinary(
     request: Mapping[str, Any],
     profile: VerifiedProfile,
@@ -180,6 +239,7 @@ def _ordinary(
         if why:
             left_out.append({"section": INDEX_SECTION, "class": why})
     form = report_form_section(run["report_mark"])
+    sections, items, resolved = _parts(request["dispatch"])
     manifest = {
         "id": "agent-run",
         "persona": profile["persona"],
@@ -190,8 +250,9 @@ def _ordinary(
         "must_cite": [],
         "budget_chars": UNCUT,
         "sections": [
-            {"name": "dispatch", "tier": "session", "source": DISPATCH_SOURCE,
-             "required": True, "max_chars": UNCUT},
+            # the part with items is not required: a retracted one is left out, not quarantined
+            *({"name": name, "tier": "session", "source": DISPATCH_SOURCE,
+               "required": name not in items, "max_chars": UNCUT} for name in sections),
             form,
         ],
     }  # fmt: skip
@@ -201,16 +262,19 @@ def _ordinary(
         raise AgentError(str(exc)) from None
     pack, _ = start_session(
         manifest,
-        {"sections": {"dispatch": request["dispatch"]["text"]}},
+        {"sections": sections, **({"items": items} if items else {})},
         profile,
         load_registry(registry),
         runs_on=runs_on,
         broker=broker_doc,
         retracted=deny,
         memory_index=index,
+        resolved_uids=resolved,
         run=run,
         now=now,
     )
+    for name in sorted({i["section"] for i in pack.get("retracted", {}).get("inputs", ())}):
+        left_out.append({"section": name, "class": "retracted"})
     if index and index["text"] and all(s["name"] != INDEX_SECTION for s in pack["sections"]):
         # the assembler leaves an index out for its own reasons or for a retracted revision
         why = _index_problem(index, profile)

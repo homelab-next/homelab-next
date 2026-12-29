@@ -247,6 +247,7 @@ orchestration_memory_index_uid: 0
 # built and nothing changes. The command is `hnx agent run pack` with the files it reads (--records and the request are added), and the
 # user is the platform's memory user, already on the host. The command names the memory's files as two arguments each, `--state PATH`
 # and `--deny PATH`: the role starts both with `hnx agent memory init` when neither exists.
+# A profile that also sets prompt_context.run_pack_parts has its run's text in named parts, the matched records by uid.
 orchestration_run_pack_records_dir: ""
 orchestration_run_pack_command: []
 orchestration_run_pack_user: ""

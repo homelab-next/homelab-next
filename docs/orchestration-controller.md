@@ -1335,6 +1335,14 @@ facts command that fails, leaves its block out and never fails a dispatch.
   `timeout`, `deferred`, `profile`, `deny-file`, `grants`, `over-bound`, `mismatch`) and
   `run_pack_left_out_total{agent,reason}` counts it; a memory pass fails before any attempt
   instead. A cancel or a stop while the pack is built ends the job as any other cancel does.
+- **The pack's text in parts** (ADR-0068 step 7; off unless the profile also has
+  `prompt_context.run_pack_parts`, which the loader refuses without `run_pack`). The request then
+  cuts the text into six named sections, and names each matched lesson and runbook by its uid and
+  the sha256 of its record file as read at the controller's start (not its events folder), so a
+  report may cite it ([agent.md](agent.md), "The pack of a run"). The blocks are the same bytes in
+  another order: the state blocks stand together and the contracts at the end. The fallback
+  prompt is unchanged. A helper that does not know parts refuses the request (`unit-failed`), so
+  install the helper before turning the setting on.
 - **Run report** (ADR-0068; the `run_pack` block's `report_command` and `report_timeout_s` 30).
   When a run that had a pack is finished, its state written, its backend released and its event
   out, the controller starts `hnx-run-report@<run id>.service` with 0600 copies of the run's state,

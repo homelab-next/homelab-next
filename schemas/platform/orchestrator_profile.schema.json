@@ -68,6 +68,8 @@
       "type": "object",
       "additionalProperties": false,
       "description": "Prompt blocks beyond the task text, each off unless turned on, each naming only what the controller's config lists.",
+      "if": {"properties": {"run_pack_parts": {"const": true}}, "required": ["run_pack_parts"]},
+      "then": {"properties": {"run_pack": {"const": true}}, "required": ["run_pack"]},
       "properties": {
         "state_file": {
           "type": "string",
@@ -129,6 +131,10 @@
         "run_pack": {
           "type": "boolean",
           "description": "The run's prompt is the pack the platform's helper records (ADR-0068). Needs the config's run_pack block, local_only and the agent runner."
+        },
+        "run_pack_parts": {
+          "type": "boolean",
+          "description": "The pack holds the run's text in six named parts instead of one section, and the matched lessons and runbooks are items a report may cite (ADR-0068 step 7). Only with run_pack."
         },
         "memory_index": {
           "type": "object",
