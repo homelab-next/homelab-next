@@ -17,11 +17,14 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import threading
+import types
 from pathlib import Path
 
 import pytest
@@ -510,3 +513,100 @@ def test_the_signature_set_is_one_commit_and_an_empty_one_is_refused():
     assert "cape_community_ref" in argv and "--proxy" in argv
     main = _text("tasks/main.yml")
     assert main.index("install.yml") < main.index("community.yml") < main.index("services.yml")
+
+
+def test_documents_that_deadlock_the_monitor_have_their_own_settings_and_upstream_is_the_default():
+    jinja2 = pytest.importorskip("jinja2")
+    assert DEFAULTS["cape_analysis_office_exclude_apis"] == ""
+    assert DEFAULTS["cape_analysis_pdf_unmonitored"] is False
+    tasks = (ROLE / "tasks" / "config.yml").read_text()
+    # off means removed, not left behind
+    assert "when: cape_analysis_office_exclude_apis | length == 0" in tasks
+    assert "when: not (cape_analysis_pdf_unmonitored | bool)" in tasks
+    env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(ROLE / "templates")))
+    env.filters["to_json"] = __import__("json").dumps
+    office = env.get_template("package-office.py.j2").render(
+        cape_analysis_office_exclude_apis="A,B"
+    )
+    pdf = env.get_template("package-pdf.py.j2").render()
+    # the hooks only call into the guest, so here they are compiled and read; their counting is run below
+    for source in (office, pdf):
+        compile(source, "hook", "exec")
+        assert (
+            "keep_events(package, target)" in source
+            and 'upload_to_host(out, "aux/hnx-events.xml")' in source
+        )
+    assert 'package.options.setdefault("exclude-apis", "A,B")' in office
+    # Office dies some seconds in when sleeps are fast-forwarded, which clients ask for on every task: overruled
+    assert 'package.options["force-sleepskip"] = "0"' in office and "force-sleepskip" not in pdf
+    assert "    stop_simulated_user()\n" in office and "stop_simulated_user" not in pdf
+    assert "    open_whatever_the_extension()\n" in office
+    assert (
+        'package.options["free"] = "yes"' in pdf and "free" not in office.split("def configure")[1]
+    )
+
+
+def _hook(monkeypatch, template="package-events.j2", **values):
+    """A package's hook (by default the part both share), loaded outside a guest."""
+    jinja2 = pytest.importorskip("jinja2")
+    results = types.ModuleType("lib.common.results")
+    results.upload_to_host = lambda *a: None
+    for name in ("lib", "lib.common"):
+        monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
+    monkeypatch.setitem(sys.modules, "lib.common.results", results)
+    env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(ROLE / "templates")))
+    env.filters["to_json"] = json.dumps
+    space = {}
+    exec(compile(env.get_template(template).render(**values), "hook", "exec"), space)
+    return space
+
+
+def test_a_document_counts_as_opened_only_when_a_reader_names_it_in_a_window(monkeypatch):
+    shows = _hook(monkeypatch)["shows"]
+    target = r"C:\Temp\Invoice-77.docx"
+    assert shows(target, [("winword.exe", "invoice-77 - Word")])
+    assert shows(target, [("acrobat.exe", "Invoice-77.pdf - Adobe Acrobat Reader (64-bit)")])
+    # the program alone, its error box, or the folder that holds the file are not the document
+    assert not shows(target, [("winword.exe", "Word"), ("explorer.exe", "invoice-77")])
+
+
+def test_the_kept_events_say_what_the_reader_started_and_where_it_connected(monkeypatch):
+    summary = _hook(monkeypatch)["summary"]
+
+    def event(number, **data):
+        fields = "".join(f"<Data Name='{k}'>{v}</Data>" for k, v in data.items())
+        return f"<Event x><System><EventID>{number}</EventID></System>{fields}</Event>"
+
+    def start(program, pid, parent):
+        path = "C:\\x\\" + program
+        return event(4688, NewProcessName=path, NewProcessId=hex(pid), ProcessId=hex(parent))
+
+    xml = "".join(
+        [
+            start("Acrobat.exe", 10, 1),
+            start("cmd.exe", 11, 10),
+            start("powershell.exe", 12, 11),
+            start("notepad.exe", 13, 1),
+            event(5156, ProcessID=12, DestAddress="elsewhere"),
+            event(5157, ProcessID=10, DestAddress="::1"),
+            event(5156, ProcessID=13, DestAddress="elsewhere"),
+            event(1116),
+        ]
+    )
+    assert summary(xml) == "started=cmd.exe:1,powershell.exe:1 connections=1 defender=1"
+    assert summary("") == "started=none connections=0 defender=0"
+
+
+def test_the_simulated_user_is_stopped_for_office_and_nothing_else(monkeypatch):
+    hook = _hook(monkeypatch, "package-office.py.j2", cape_analysis_office_exclude_apis="A")
+
+    class Human(threading.Thread):
+        do_run = True
+
+    class Screenshots(Human):
+        pass
+
+    threads = [Human(), Screenshots()]
+    monkeypatch.setattr(threading, "enumerate", lambda: threads)
+    hook["stop_simulated_user"]()
+    assert [thread.do_run for thread in threads] == [False, True]

@@ -46,5 +46,12 @@
         - /opt/CAPEv2/conf/reporting.conf.d/50-hnx.conf
         - /opt/CAPEv2/conf/web.conf.d/50-hnx.conf
         - /opt/CAPEv2/conf/api.conf.d/50-hnx.conf
+        - /opt/CAPEv2/analyzer/windows/data/packages/doc.py
+        - /opt/CAPEv2/analyzer/windows/data/packages/doc2016.py
+        - /opt/CAPEv2/analyzer/windows/data/packages/xls.py
+        - /opt/CAPEv2/analyzer/windows/data/packages/xls2016.py
+        - /opt/CAPEv2/analyzer/windows/data/packages/ppt.py
+        - /opt/CAPEv2/analyzer/windows/data/packages/ppt2016.py
+        - /opt/CAPEv2/analyzer/windows/data/packages/pdf.py
         - /etc/systemd/system/cape-results.timer
         - /etc/systemd/system/cape-results.service

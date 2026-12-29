@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+# hnx-script:
+#   id: cape-package-office
+#   kind: job
+#   purpose: CAPE's per-package hook for Office documents on a Windows build the monitor does not fit.
+#   owner: platform
+#   trigger: [role:cape]
+#   inputs: the hooks to leave out (cape_analysis_office_exclude_apis)
+#   outputs: the lines "hnx-open:" and "hnx-events:" in the analysis log; aux/hnx-events.xml of the analysis
+#   installs_to: /opt/CAPEv2/analyzer/windows/data/packages/doc.py
+#   exit:
+#     "0": not run as a program - the sandbox's analyzer imports it in the analysis guest
+# Managed by the cape module; do not edit. For Windows builds on which Office does not survive the monitor:
+# the named hooks are left out (the monitor deadlocks in them and no window opens, CAPEv2 issue 3512), and
+# sleeps are not fast-forwarded (Office crashes some seconds after its window shows), and the simulated user is
+# stopped (its clicks in a document with pictures leave the guest unanswering and the run is lost). A client that
+# asks for either on every task is overruled here. A client may also name a file by its family's old extension
+# (.xlsx handed in as .xls): Excel then asks whether to open it, and nobody would answer.
+# The guest's process, connection and Defender events are kept in the analysis's aux/hnx-events.xml.
+{% include "package-events.j2" %}
+
+
+def stop_simulated_user():
+    # its thread is running by now and has read its options: only the running thread can still be told
+    for thread in threading.enumerate():
+        if type(thread).__name__ == "Human":
+            thread.do_run = False
+
+
+def open_whatever_the_extension():
+    subprocess.call(
+        ["reg", "add", r"HKCU\Software\Microsoft\Office\16.0\Excel\Security",
+         "/v", "ExtensionHardening", "/t", "REG_DWORD", "/d", "0", "/f"], timeout=30, creationflags=QUIET)
+
+
+def configure(package, target):
+    package.options.setdefault("exclude-apis", {{ cape_analysis_office_exclude_apis | to_json }})
+    package.options["force-sleepskip"] = "0"
+    stop_simulated_user()
+    open_whatever_the_extension()
+    keep_events(package, target)
