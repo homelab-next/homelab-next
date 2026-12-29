@@ -413,6 +413,11 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
     )
     p.add_argument("--sender-ledger", help="the sender's ledger, read to say what was sent")
     p.add_argument(
+        "--memory-reader-socket",
+        help="the socket of the memory reader: serve the read-only page /memory to the approver "
+        "group (needs approvals: in --agents)",
+    )
+    p.add_argument(
         "--sender-max-per-hour",
         type=int,
         default=6,
@@ -880,6 +885,7 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
             approvals=approvals,
             settings=settings,
             sender=sender,
+            memory=_memory_site(args, approvals),
             maps=maps,
             hud=hud,
             app=_app_site(hud, approvals, brief, views, registers),
@@ -1216,6 +1222,22 @@ def _send_site(args, specs, views, approvals, orchestration, agents, dismissals=
         episodes=(lambda: dismissals.store.read()[0]) if dismissals is not None else None,
         answers=Answers(args.agent_answers) if args.agent_answers else None,
     )
+
+
+def _memory_site(args, approvals):
+    """The memory page, with ``--memory-reader-socket``; without the Approvals page's door there is
+    none, and that is said."""
+    if not args.memory_reader_socket:
+        return None
+    if approvals is None:
+        print(
+            "hnx status serve: --memory-reader-socket: no /memory without approvals: in --agents",
+            file=sys.stderr,
+        )
+        return None
+    from .memory_page import MemorySite
+
+    return MemorySite(approvals, args.memory_reader_socket)
 
 
 def _names(reg, guests, registers):

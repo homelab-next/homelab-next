@@ -20,7 +20,7 @@ Read-only by construction: the handler answers ``GET`` and ``HEAD`` (every other
   :mod:`homelabnext.status.app`), ``403`` unless the request passes the trusted front door, judged
   before any site does any work, and access-logged;
 - **private** (:data:`~homelabnext.status.views.PRIVATE_ROUTES`, ``red``): ``/private/*``, front
-  door plus the access log; ``/approvals``, front door plus the approver group.
+  door plus the access log; ``/approvals`` and ``/memory``, front door plus the approver group.
 
 A ``POST`` is answered only on a route of the closed list :data:`homelabnext.status.door.WRITES`
 that a configured page site serves, and every write passes that door (front door, approver group,
@@ -504,6 +504,7 @@ def make_server(
     app_names: webapp.AppNames | None = None,
     settings: Any = None,
     sender: Any = None,
+    memory: Any = None,
     releases: Any = None,
     max_connections: int = DEFAULT_MAX_CONNECTIONS,
     max_per_client: int | None = None,
@@ -545,6 +546,9 @@ def make_server(
 
     ``sender``: a :class:`homelabnext.status.send_site.SendSite` adds ``POST /item/dispatch``,
     served only while the sender's socket is there, and lets the HUD draw its button.
+
+    ``memory``: a :class:`homelabnext.status.memory_page.MemorySite` adds ``/memory`` (approver
+    group only, ``GET`` only) and, for an approver, its menu entry on every page.
 
     ``app``: a :class:`homelabnext.status.app.AppSite`: what those pages say as JSON, under
     ``/app`` (a withheld route), and with it the phone app's page and files
@@ -649,6 +653,8 @@ def make_server(
                 ctype, body = self._dead_end(code, ctype, body)
                 if ctype.startswith("text/html"):
                     body = webapp.way_back(body)
+            if memory is not None and code == 200 and ctype.startswith("text/html"):
+                body = memory.menu(body, self._client(), self.headers)
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
@@ -901,7 +907,7 @@ def make_server(
                             agents.access_log.append(decision.user or "", route.lstrip("/"))
                         return hit
                 return None
-            sites = [s for s in (settings, approvals, agents) if s is not None]
+            sites = [s for s in (memory, settings, approvals, agents) if s is not None]
             if not sites:
                 return None
             doc = document()
