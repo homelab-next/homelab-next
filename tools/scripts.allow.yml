@@ -134,6 +134,17 @@ uncalled:
     a template for the private overlay's self-hosted deploy runner: the GitHub Actions runner
     service runs it as ACTIONS_RUNNER_HOOK_JOB_STARTED before every job (docs/private-overlay.md
     "The self-hosted runner"); tests/overlay run it with fake job environments
+  memory-files: &memory-files >-
+    a person runs it by hand as `python -m hnx_modules.memory_files` over their own memory folders
+    (modules/memory-files/README.md), or it is imported by that command; no unit or workflow calls it,
+    and a module's python/ tree is not one of the exempt package paths
+  memory-files-package: *memory-files
+  memory-files-blocks: *memory-files
+  memory-files-sources: *memory-files
+  memory-files-config: *memory-files
+  memory-files-state: *memory-files
+  memory-files-index: *memory-files
+  memory-files-cli: *memory-files
 
 # checks that no invariants criterion runs
 not_in_runner:
