@@ -13,6 +13,11 @@ Two outcomes are neither a plain pass nor a plain failure, and the record's ``ou
 them.  ``not-proven``: the manifest does not say which image wrote the dump, so nothing shows that
 the writing code restores it.  ``image-gone``: an image the restore needs can no longer be pulled.
 
+Where a second restore follows, the record of the first is handed to the caller before it starts,
+with ``current_pin`` ``pending``, so that a drill that dies in the second leaves it behind.  That
+record is never ``verified`` and sets no ``last_verified``; ``writing_verified`` is the time of a
+first restore that passed.  The record :func:`run` returns replaces it.
+
 A record and a failure hold reason words from :data:`REASONS` and error class names only.  What
 a command printed or raised is never copied: it may quote the dumped data.
 """
@@ -181,15 +186,18 @@ def run(
     now: datetime.datetime,
     current: Mapping[str, str] | None = None,
     say: Callable[[str], None] = lambda _line: None,
+    keep: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """Drill the row whose ``recovery`` block is ``entries`` and return its record.
 
     ``render`` gives the drill's target (:func:`homelabnext.recovery.drill_target.render`) and
     runs first; ``dumps_of(app, job)`` gives the newest dumps of an export job; ``clock`` counts
     seconds; ``now`` is the time the record carries; ``current`` is ``{entry: image digest}`` of
-    what is pinned today.  ``rto`` and ``duration`` are those of the restore with the writing
-    digest.  A dump with no recorded digest is restored with the current pin, when there is one,
-    and is not proven however well that goes; what fails in it is a failure."""
+    what is pinned today; ``keep`` saves the first restore's record before a second one starts
+    (as :func:`save` does), and its failing is said, not raised.  ``rto`` and ``duration`` are
+    those of the restore with the writing digest.  A dump with no recorded digest is restored with
+    the current pin, when there is one, and is not proven however well that goes; what fails in it
+    is a failure."""
     failures: list[str] = []
     notes: list[str] = []
     snapshot = suite = None
@@ -262,6 +270,37 @@ def run(
             found.insert(0, exc.reason)
         return found, took
 
+    def made() -> dict[str, Any]:
+        """The record of what is known now."""
+        at = now.strftime(_FMT)
+        record: dict[str, Any] = {
+            "kind": "service",
+            "snapshot": snapshot,
+            "verified": not failures and not unproven and current_pin != "pending",
+            "suite": suite,
+            "fingerprint_match": match,
+            "duration": duration,
+        }
+        if current_pin:
+            record["current_pin"] = current_pin
+        if failures:
+            record["last_failure"] = at
+            sentences = [f"{r}: {REASONS[r]}" for r in failures]
+            if current_pin == "failed":
+                sentences.append("the restore with the current pin failed")
+            record["failure"] = "; ".join(sentences)
+            if any(r.endswith("image-gone") for r in failures):
+                record["outcome"] = "image-gone"
+        elif unproven:
+            record["outcome"] = "not-proven"
+            record["last_not_proven"] = at
+            record["not_proven"] = f"no-digest: {REASONS['no-digest']}"
+        elif current_pin == "pending":
+            record["writing_verified"] = at
+        else:
+            record["last_verified"] = at
+        return record
+
     try:
         target = step("target-refused", render)
         suite = target.capability
@@ -289,46 +328,29 @@ def run(
                 current_pin = "same"
             # a writing image that is gone leaves the current pin as the only way back: try it
             elif pins and upgrade != first and found in ([], ["image-gone"]):
+                current_pin = "pending"
+                if keep is not None:
+                    try:
+                        keep(made())
+                    except Exception as exc:  # the second restore is still worth running
+                        say(f"record-not-kept: {type(exc).__name__}")
                 again, _ = attempt(upgrade, sets, target, None, "current-image-gone")
                 failures.extend(r for r in again if r not in failures)
                 current_pin = "failed" if again else "restored"
     except Failed as exc:
         failures.insert(0, exc.reason)
 
-    at = now.strftime(_FMT)
-    record: dict[str, Any] = {
-        "kind": "service",
-        "snapshot": snapshot,
-        "verified": not failures and not unproven,
-        "suite": suite,
-        "fingerprint_match": match,
-        "duration": duration,
-    }
-    if current_pin:
-        record["current_pin"] = current_pin
     if failures:
-        record["last_failure"] = at
-        sentences = [f"{r}: {REASONS[r]}" for r in failures]
-        if current_pin == "failed":
-            sentences.append("the restore with the current pin failed")
-        record["failure"] = "; ".join(sentences)
-        if any(r.endswith("image-gone") for r in failures):
-            record["outcome"] = "image-gone"
         for note in notes:
             say(f"target-refused: {note}")
-    elif unproven:
-        record["outcome"] = "not-proven"
-        record["last_not_proven"] = at
-        record["not_proven"] = f"no-digest: {REASONS['no-digest']}"
-    else:
-        record["last_verified"] = at
-    return record
+    return made()
 
 
 def save(path: Path, row: str, record: Mapping[str, Any]) -> None:
     """Put ``record`` at ``services.<row>.service`` of the drill records file, keeping every other
-    mapping and the last verified time of a row that now fails.  A drill that proved nothing also
-    keeps the last failure, which it has not answered.  An export record the image drill
+    mapping and the last verified time of a row that now fails.  A drill that proved nothing, or has
+    not finished (``current_pin`` ``pending``), also keeps the last failure, which it has not
+    answered.  An export record the image drill
     keeps under the same name stays beside it.  A file that is not a records file is left alone."""
     path.parent.mkdir(parents=True, exist_ok=True)
     # held from the read to the replace: a writer beside this one would otherwise lose a record
@@ -349,7 +371,7 @@ def save(path: Path, row: str, record: Mapping[str, Any]) -> None:
         previous = entry.get("service")
         merged = dict(record)
         kept = ["last_verified"]
-        if record.get("outcome") == "not-proven":
+        if record.get("outcome") == "not-proven" or record.get("current_pin") == "pending":
             kept += ["last_failure", "failure"]
         for key in kept:
             if isinstance(previous, dict) and key in previous:

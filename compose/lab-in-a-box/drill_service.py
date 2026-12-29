@@ -225,6 +225,7 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     registry = load(ROOT / "examples" / "services.yml")
     target = yaml.safe_load((HERE / "targets" / f"{ROW}.yml").read_text())
+    records = a.report_dir / "drills.json"
     work = run_dir(f"service-drill-{secrets.token_hex(6)}", ROOT).resolve()
     stack = Stack(a.compose, work)
     try:
@@ -244,6 +245,7 @@ def main(argv: list[str] | None = None) -> int:
             clock=time.monotonic,
             now=datetime.datetime.now(datetime.UTC),
             say=lambda line: print(f"drill_service: {line}", flush=True),
+            keep=lambda first: service_drill.save(records, ROW, first),
         )
     finally:
         # a drill that stopped before its instance has a dump here and no teardown
@@ -255,7 +257,7 @@ def main(argv: list[str] | None = None) -> int:
         record["last_failure"] = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         record["failure"] = f"teardown-failed: {service_drill.REASONS['teardown-failed']}"
     a.report_dir.mkdir(parents=True, exist_ok=True)
-    service_drill.save(a.report_dir / "drills.json", ROW, record)
+    service_drill.save(records, ROW, record)
     if record["verified"]:
         print(f"drill_service: {ROW} restored and passed in {record['duration']} s")
         return 0

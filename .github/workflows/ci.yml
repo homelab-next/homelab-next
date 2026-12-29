@@ -47,8 +47,8 @@ env:
 # and HNX_CI_POOL `on`); the variable off or unset, they stay hosted.  The operator or lead sets it by hand (modules/ci-runner/README.md);
 # the suite time budgets are scaled for the pool's speed while it is on (HNX_SHARDS_ON_POOL below).
 # 2026-12-20: that queue is gone (an Enterprise plan, 500 hosted jobs at once, a job waits under 10 s), and the shards are now
-# 48 (below). The pool is two hosts with about 64 job slots, so with the variable `on` one run's 96 shards (48 until 2026-12-21) beside the pool's
-# own jobs, and a second run at the same time queues behind them: leave it off unless the hosted runners are the problem again.
+# HNX_TEST_SHARDS (below; 48 unless set). The pool is two hosts with about 64 job slots, so with the variable `on` one run's shards take most of
+# them beside the pool's own jobs, and a second run at the same time queues behind them: leave it off unless the hosted runners are the problem again.
 # Where jobs run (operator 2026-11-22 22:41, "use both local and cloud"): the jobs whose runs-on is the POOL expression below
 # go to the lab's ephemeral pool (modules/ci-runner: one throwaway VM per job, public egress only) while the test shards,
 # their aggregators, go, lab-in-a-box (it must equal the nightly's), experimental, coverage and CodeQL stay hosted, so the
@@ -309,20 +309,21 @@ jobs:
           cat "$out" >> "$GITHUB_OUTPUT"
 
   # The suite in HNX_TEST_SHARDS shards (the repository variable; 48 unless set), on one Python (3.13): each job runs one Nth of the collected
-  # tests, chosen by node id hash (tests/shard_report.py), and test-ok below proves from their
+  # tests, dealt out by recorded seconds (tests/shard_report.py), and test-ok below proves from their
   # reports that together they ran every test exactly once and that each suite's summed time kept
   # under twice its budget (over the budget is a warning).  Run whole, the pytest took 34.5 min on a runner (2026-10-25); tests/roles
   # (ansible-playbook per case) is ~85% of the time.  Roles' first runs are prefetched per shard, so
   # nothing repeats.  The `static` tests run in precheck and the `perf` (wall-clock) ones nightly.
-  # Why 48 (2026-12-20): twelve shards took 11.5-19 min each (run 50683302059), and the spread was
+  # Why many shards (2026-12-20, 48 then): twelve shards took 11.5-19 min each (run 50683302059), and the spread was
   # the runners, not the split: over three runs the same shard, with the same tests, summed 2113 s
   # and 3540 s of tests/roles.  More shards make each one short, and a slow runner then costs a
   # minute, not eight.  The hash split left a spread too (2026-12-21, run 50736865962: the 48 shards'
   # test seconds ran 400-1183, mean 737, and a shard's pytest step followed them, r = 0.97).  Of that
   # spread about a quarter is the split (the same shard's seconds in two runs correlate at 0.5) and the
   # rest is the runner (the same equal-weight shards took 504-1023 s), so the tests are dealt out by
-  # recorded seconds (tests/shard_timings.json, tests/shard_report.py) and the shards are 96 (2026-12-21):
-  # the runner's factor then multiplies half the work.  A shard has a
+  # recorded seconds (tests/shard_timings.json, tests/shard_report.py), and the shards were 96 for a while
+  # (2026-12-21), so that the runner's factor multiplied half the work.  The count is now the variable
+  # HNX_TEST_SHARDS, 48 unless set, weighed against the hosted job cap (docs/ci-capacity.md).  A shard has a
   # floor that more shards cannot cut: about a minute of setup, and the collection of the whole
   # suite in each of its xdist workers.
   # A selected run (the lane job's select step) has fewer tests, so fewer shards have work: shard n
@@ -535,7 +536,7 @@ jobs:
   # first apply, PR #771).  tests/roles/ alone under xdist workers, in 40 shards: the suite is about
   # 25000 s of test time (2026-12-05), ~100 min on one 4-CPU runner, so a single job always hit its
   # 30-minute timeout and was cancelled before reporting anything.  8 shards until 2026-12-20, 10.5-22.5 min
-  # each (run 50683302059), the longest jobs of a run; 40 for the same reason the test shards are 96.
+  # each (run 50683302059), the longest jobs of a run; 40 for the same reason there are many test shards.
   # Hosted, like the test shards:
   # the pool is one host, so its shards only queued behind each other (8 pool shards measured
   # 27-29 min each on 2026-12-06, run 47667787512, and pushed the pool's own required jobs, e.g.
