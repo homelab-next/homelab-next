@@ -404,14 +404,17 @@ to a temporary directory, so it needs that much free space there.
 prefix, and every other bucket under it (with an empty `bucket_prefix`, every other bucket the
 key may list).  On a store that is not `disposable` it is refused before the first write,
 naming how many and the first of them, unless `allow_removal` is set.  A key both hold gets
-the export's bytes and metadata.  An export that finds no bucket is refused unless
+the export's bytes and metadata; one that already has them is read and not written, so a second
+import writes nothing.  An export that finds no bucket is refused unless
 `allow_empty_export` is set.  Export and import hold keys, bucket names, sizes and metadata to
 one rule, and each refusal names the object.  Not carried: content types and
 other object headers, versions, tags, locks, policies, ACLs, lifecycle and bucket settings,
-unfinished multipart uploads, access keys, and buckets the key may not list.  Refused: an object
+unfinished multipart uploads, access keys, and buckets the key may not list.  (Garage 2.5.0 has
+no versioning: it answers 501 `NotImplemented` to PutBucketVersioning.)  Refused: an object
 over 5 GiB (one PUT), over 100,000 files or 64 GiB in all, a key over 1024 bytes, or metadata or
 a bucket name this adapter could not write back (metadata names: `a-z 0-9 _ . -`).  A store in use is not frozen: what changes during an export may or may not
-be in it.  An import is not atomic: one a server error stops is finished by running it again.
+be in it.  An import is not atomic: one a server error stops is finished by running it again; a
+missing right is met at the first write that needs it, not before.
 
 An export also needs `export_ceiling`, the TLP ceiling of the place it is written to; this
 adapter shows no labels, so only `red` lets one through.

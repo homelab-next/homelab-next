@@ -31,14 +31,17 @@ to a temporary directory, so it needs that much free space there.
 prefix, and every other bucket under it (with an empty ``bucket_prefix``, every other bucket the
 key may list).  On a store that is not ``disposable`` it is refused before the first write,
 naming how many and the first of them, unless ``allow_removal`` is set.  A key both hold gets
-the export's bytes and metadata.  An export that finds no bucket is refused unless
+the export's bytes and metadata; one that already has them is read and not written, so a second
+import writes nothing.  An export that finds no bucket is refused unless
 ``allow_empty_export`` is set.  Export and import hold keys, bucket names, sizes and metadata to
 one rule, and each refusal names the object.  Not carried: content types and
 other object headers, versions, tags, locks, policies, ACLs, lifecycle and bucket settings,
-unfinished multipart uploads, access keys, and buckets the key may not list.  Refused: an object
+unfinished multipart uploads, access keys, and buckets the key may not list.  (Garage 2.5.0 has
+no versioning: it answers 501 ``NotImplemented`` to PutBucketVersioning.)  Refused: an object
 over 5 GiB (one PUT), over 100,000 files or 64 GiB in all, a key over 1024 bytes, or metadata or
 a bucket name this adapter could not write back (metadata names: ``a-z 0-9 _ . -``).  A store in use is not frozen: what changes during an export may or may not
-be in it.  An import is not atomic: one a server error stops is finished by running it again.
+be in it.  An import is not atomic: one a server error stops is finished by running it again; a
+missing right is met at the first write that needs it, not before.
 
 An export also needs ``export_ceiling``, the TLP ceiling of the place it is written to; this
 adapter shows no labels, so only ``red`` lets one through.
@@ -57,6 +60,7 @@ import hashlib
 import http.client
 import json
 import re
+import secrets
 import ssl
 import tempfile
 import urllib.parse
@@ -490,6 +494,27 @@ class S3ObjectStore:
             raise ValueError("a file the index does not name")
         return plan
 
+    def _holds(self, bucket: str, key: str, file: Mapping, meta: Mapping[str, str]) -> bool:
+        """Whether the object is already exactly the export's, so an import need not write it.
+        It is read through: an ETag is no hash of an object that was uploaded in parts."""
+
+        def handle(resp: http.client.HTTPResponse) -> bool:
+            if resp.status != 200:
+                raise self._error(resp.status, self._read("GET", resp), f"import {key!r}")
+            held = {
+                k.lower()[len("x-amz-meta-") :]: v
+                for k, v in resp.headers.items()
+                if k.lower().startswith("x-amz-meta-")
+            }
+            if held != meta or resp.headers.get("Content-Length") != str(file["size"]):
+                return False
+            digest = hashlib.sha256()
+            while chunk := resp.read(_CHUNK):
+                digest.update(chunk)
+            return digest.hexdigest() == file["sha256"]
+
+        return self._exchange("GET", bucket, key, handle)
+
     def _upload(self, bucket: str, key: str, tree: Path, file: Mapping, meta: Mapping) -> None:
         with (tree / file["path"]).open("rb") as body:
             status, _, reply = self._call(
@@ -521,15 +546,18 @@ class S3ObjectStore:
             if any(not _BUCKET.fullmatch(self._prefix + b) for b in held):
                 raise ImportRefused(["the store holds a bucket this adapter cannot address"])
             wanted = {b: {key for key, _, _ in rows} for b, rows in plan.items()}
-            extra = {b: [k for k in self._keys(b) if k not in wanted.get(b, ())] for b in held}
+            present = {b: self._keys(b) for b in held}
+            extra = {b: [k for k in present[b] if k not in wanted.get(b, ())] for b in held}
             lost = [f"{b}/{k}" for b, keys in extra.items() for k in keys]
             refuse_removal(self, lost + [f"{b}/" for b in held if b not in plan])
             # everything is written before anything is taken out
             for bucket, rows in plan.items():
                 if bucket not in held:
                     self.create_bucket(bucket)
+                there = set(present.get(bucket, ()))
                 for key, file, meta in rows:
-                    self._upload(bucket, key, tree, file, meta)
+                    if key not in there or not self._holds(bucket, key, file, meta):
+                        self._upload(bucket, key, tree, file, meta)
             for bucket in held:
                 for key in extra[bucket]:
                     self.delete(bucket, key)
@@ -628,6 +656,9 @@ def make_object_store(
     ep = resolve("object-store", resolver=resolver, domain=domain)
     (region,) = env_reader(region_env)()
     prefix = f"hnx-{run_token()}-" if bucket_prefix == "auto" else bucket_prefix
+    if bucket_prefix == "auto" and portable:
+        # the portable checks move between two stores: each needs buckets of its own
+        prefix += f"{secrets.token_hex(3)}-"
     return S3ObjectStore(
         ep.url,
         credentials=env_reader(access_key_env, secret_key_env),
