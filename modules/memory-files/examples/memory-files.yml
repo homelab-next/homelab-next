@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+# Invented paths. Relative paths are relative to this file's folder. The state folder must lie
+# outside everything scanned.
+state_dir: /home/example/.local/state/memory-files
+# key_file: /home/example/.config/memory-files/site.key   # default: <state_dir>/site.key
+# max_file_bytes: 2097152
+sources:
+  - id: session
+    kind: claude_memory_dir
+    path: /home/example/assistant/memory
+  - id: agents
+    kind: agent_memory_root
+    path: /srv/example/agent-notes
+  - id: instructions
+    kind: files
+    paths: [/home/example/project/INSTRUCTIONS.md]
+  - id: deployed
+    kind: files
+    paths: [/srv/example/deployed/INSTRUCTIONS.md]
+    managed_by: the repository that deploys it
+  - id: skills
+    kind: skills
+    path: /home/example/assistant/skills
+  - id: notes
+    kind: markdown_dir
+    path: /home/example/notes
+    glob: "**/*.md"
+    exclude: ["*.archive-*.md", "*/.trash/*"]

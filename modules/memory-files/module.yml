@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# File memory as a module (README.md beside this file): code a person runs, and nothing else. It has
+# no guest, no service, no unit, no secret and no role. It reads the folders its configuration names
+# and writes only its own index and key, which are rebuilt by a scan, so it holds no state of its own.
+manifest_version: "1.0"
+id: memory-files
+kind: feature
+title: Memory files
+description: A read-only index of memory kept as markdown files that counts entries per source and
+  kind and lists, by id, those that stand in several files.
+owner: platform-team
+author: agent:claude
+status: draft
+state: none
+version: 0.1.0
+origin: {kind: in-tree}
+requires: {}
+egress: none
+contributes:
+  docs:
+    - file: README.md
