@@ -44,7 +44,8 @@ slots:
     object-tree; on a product, the S3 adapter (homelabnext.conform.adapters.s3)'
   orchestration: 'adapter: PortableOrchestrator (conformance.fakes.orchestrator): runs and idempotency
     keys, jsonl; job definitions are code and are not moved'
-  projects: 'adapter: PortableProjectStore (conformance.fakes.portable) — projects-slot object-tree'
+  projects: 'adapter: PortableProjectStore (conformance.fakes.portable) — projects-slot object-tree;
+    on a product, the slot''s adapter in homelabnext.conform.adapters, items only'
   research: 'reference: the slot is provisional (no contract), so nothing can add export/import_'
   records: 'adapter: PortableRecordsTarget (conformance.fakes.portable) — markdown-tree lane copy'
   secrets: 'adapter: PortableSecretStore (conformance.fakes.secret_store), proved by the secrets suite:

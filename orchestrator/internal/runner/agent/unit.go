@@ -55,6 +55,22 @@ const (
 // credential file is missing; the spec names only the tokens that were issued.
 var InputNames = []string{"spec", "prompt", runner.RunTokenGateway, runner.RunTokenBroker}
 
+// CredentialPack is the input that holds the recorded pack; a run has it only for a provider that
+// claims contract 1.1.
+const CredentialPack = "pack"
+
+// inputNames are the inputs a run of this runner has: its unit template loads each one.
+func (r *Runner) inputNames() []string {
+	return inputNames(r.cfg.ContractVersion == SpecVersionPack)
+}
+
+func inputNames(pack bool) []string {
+	if pack {
+		return append(slices.Clone(InputNames), CredentialPack)
+	}
+	return InputNames
+}
+
 // UnitConfig is the unit launcher's layout; an empty field is its default.
 type UnitConfig struct {
 	InputRoot  string
@@ -139,7 +155,7 @@ func (r *Runner) runUnit(ctx context.Context, sp *spec, inputs map[string][]byte
 	for k, v := range inputs {
 		in[k] = v
 	}
-	if err := writeInputDir(filepath.Join(inRoot, "in"), in); err != nil {
+	if err := writeInputDir(filepath.Join(inRoot, "in"), in, r.inputNames()); err != nil {
 		return res, err
 	}
 	if err := os.Mkdir(outDir, 0o700); err != nil {
@@ -266,11 +282,11 @@ func (r *Runner) checkDeployed(slug string, servers map[string]runner.Server) er
 }
 
 // writeInputDir writes each input as a 0600 file the controller owns in a new 0700 directory.
-func writeInputDir(dir string, inputs map[string][]byte) error {
+func writeInputDir(dir string, inputs map[string][]byte, names []string) error {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return fmt.Errorf("%w: %v", errRefused, err)
 	}
-	for _, name := range InputNames {
+	for _, name := range names {
 		f, err := os.OpenFile(filepath.Join(dir, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
 		if err != nil {
 			return fmt.Errorf("%w: %v", errRefused, err)
@@ -284,7 +300,7 @@ func writeInputDir(dir string, inputs map[string][]byte) error {
 		}
 	}
 	for name := range inputs {
-		if !slices.Contains(InputNames, name) {
+		if !slices.Contains(names, name) {
 			return refuse("input %q is not one the contract names", name)
 		}
 	}
@@ -378,6 +394,8 @@ type Outcome struct {
 	Records  []map[string]any `json:"records"`
 	ExitCode *int             `json:"exit_code"`
 	Detail   string           `json:"detail"`
+	// Report is the launcher's copy of the run's report file, null when it left none.
+	Report []byte `json:"report"`
 }
 
 // RunPrepared runs one attempt from a session spec the caller wrote, under the unit launcher: the
@@ -386,7 +404,7 @@ type Outcome struct {
 // the launcher checks its own (a server command, an unknown key, another gateway: refused before
 // anything starts). inputs are the run's other inputs by credential name; a gateway key is never
 // one of them, because the unit loads its profile's sealed key itself.
-func (r *Runner) RunPrepared(ctx context.Context, specJSON []byte, inputs map[string][]byte) Outcome {
+func (r *Runner) RunPrepared(ctx context.Context, specJSON []byte, inputs map[string][]byte, reportPath string) Outcome {
 	res := &runner.Result{ExitCode: -1}
 	var recs []record
 	var out Outcome
@@ -400,7 +418,7 @@ func (r *Runner) RunPrepared(ctx context.Context, specJSON []byte, inputs map[st
 		}
 	}
 	if err == nil {
-		res, err = r.runUnit(ctx, sp, inputs, "", "", res, &recs)
+		res, err = r.runUnit(ctx, sp, inputs, "", reportPath, res, &recs)
 	}
 	if err != nil {
 		out.Class, out.Detail = runner.ClassOf(err).String(), err.Error()
@@ -414,6 +432,12 @@ func (r *Runner) RunPrepared(ctx context.Context, specJSON []byte, inputs map[st
 	for _, x := range recs {
 		out.Records = append(out.Records, map[string]any(x))
 	}
+	if reportPath != "" {
+		// no copy is no report file; the copy is the launcher's own
+		if data, err := os.ReadFile(reportPath); err == nil {
+			out.Report = data
+		}
+	}
 	return out
 }
 
@@ -423,7 +447,7 @@ func (r *Runner) decodeSpec(data []byte) (*spec, error) {
 	dec.DisallowUnknownFields()
 	var sp spec
 	if err := dec.Decode(&sp); err != nil {
-		return nil, refuse("the session spec does not decode as spec 1.0: %v", err)
+		return nil, refuse("the session spec does not decode as a session spec: %v", err)
 	}
 	if err := r.checkSpec(&sp); err != nil {
 		return nil, err

@@ -347,7 +347,9 @@ def test_a_knowledge_item_retracted_by_its_graph_id_is_not_shown(world, tmp_path
     assert shown(built) == [] and built.dropped.runs == {"denied": 1}
 
 
-@pytest.mark.skipif(sys.version_info < (3, 12), reason="Connection.setconfig is 3.12")
+@pytest.mark.skipif(
+    sys.version_info < (3, 12), reason="Connection.setconfig is not available before Python 3.12"
+)
 def test_a_query_only_reader_leaves_a_crashed_writers_log(tmp_path):
     live, crashed = tmp_path / "live.db", tmp_path / "crashed.db"
     with sqlite3.connect(live) as db:

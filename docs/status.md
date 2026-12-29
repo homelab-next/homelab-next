@@ -1,6 +1,6 @@
 ---
 summary: 'The status hub, read-only but for a few writes: sources, views, collector, mTLS edge, Approvals, messages, registers, phone app, sending an agent and Dismiss.'
-summary_of: outline:sha256:58bf7fb3f40f2bd2
+summary_of: outline:sha256:7348d78c341d518c
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Status hub: one read-only place for activity and status
@@ -769,6 +769,15 @@ the wheel), served with `script-src 'self'; style-src 'self'`; nothing is inline
 is a changed copy of wave-factory's viewer (MIT or Apache-2.0; `NOTICE.txt` there says what differs).
 What the hub has no data for keeps its place and says "not used".
 
+### Memory passes on the agent page
+
+With `--agents` and `hnx status serve --memory-passes DIR`, the Agents page shows under its table
+the last memory pass of each profile: when, applied or the class it was refused with, the counts,
+pending, headroom and the size ratio ([agent](agent.md#consolidation-adr-0050-what-is-there)).
+`DIR` is what `hnx agent run report --passes-dir` writes, so the two share a host or a site copies
+the files over; the hub does not read the event bus. The events are `red`: the rows are shown only
+through the front door. No pass yet and a figure that was not measured are said in words.
+
 ### Strategy pages
 
 `hnx status serve --strategy DIR` adds four more live pages, menu entries `panel: strategy |
@@ -1191,6 +1200,13 @@ jq -s '{schema: "homelabnext.file_results/1", written_at: (now | todate),
   stands beside it only from 100 (suspicious) up, never "informative" or "safe". The card says what
   was missing, and a line at the top names the missing programs once. When the same file ran in a
   later submission, the older card says so.
+- When every file that did not run was nevertheless opened in the sandbox (`opened` in the block),
+  the card says **opened, not monitored** in the place of **not run**, in the same colour: what the
+  file did there was not recorded, so this is no all-clear. With other files that did not run, the
+  card keeps **not run** and says both. Update the hub, and whatever copies the lines to it field by
+  field, before the module: the older form drops a line with `opened`.
+- The head of the page says that a Word, Excel or PowerPoint file often scores up to about 500,
+  even an empty one.
 - The verdict word is computed from the score: 1000 malicious, 500 highly suspicious, 100
   suspicious, 0 informative, below 0 safe. These are the module's defaults; a changed
   `assemblyline_verdict_*` does not reach the page.

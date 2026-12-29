@@ -74,6 +74,9 @@ type Config struct {
 	Unisolated bool
 	// Body is the provider's runner body: an absolute program and its arguments, no placeholders.
 	Body []string
+	// ContractVersion is the agent-runner contract version the provider's manifest claims: "1.1"
+	// has a session's recorded pack handed to it in a spec 1.1; "" and "1.0" do not.
+	ContractVersion string
 	// ExitClasses maps the body's exit statuses to classes (the provider manifest's exit_classes);
 	// an unmapped status is Internal, a clean exit included when it has no end record.
 	ExitClasses map[int]runner.Class
@@ -143,6 +146,11 @@ func New(cfg Config) (*Runner, error) {
 		}
 	default:
 		return nil, fmt.Errorf("agent runner: launcher %q: want %s or %s", cfg.Launcher, LauncherDevelopment, LauncherUnit)
+	}
+	switch cfg.ContractVersion {
+	case "", SpecVersion, SpecVersionPack:
+	default:
+		return nil, fmt.Errorf("agent runner: contract_version %q: want %s or %s", cfg.ContractVersion, SpecVersion, SpecVersionPack)
 	}
 	if len(cfg.Body) == 0 || !filepath.IsAbs(cfg.Body[0]) {
 		return nil, errors.New("agent runner: body must start with an absolute program")
@@ -279,6 +287,9 @@ func (r *Runner) Run(ctx context.Context, s runner.Session) (*runner.Result, err
 			return res, err
 		}
 		inputs["prompt"] = []byte(s.Prompt)
+		if sp.Pack != nil {
+			inputs[CredentialPack] = s.Pack.Data
+		}
 		return r.runUnit(ctx, sp, inputs, s.UsagePath, s.ReportPath, res, nil)
 	}
 	grants, pin, err := buildGrants(s)
@@ -307,6 +318,9 @@ func (r *Runner) Run(ctx context.Context, s runner.Session) (*runner.Result, err
 		return res, err
 	}
 	inputs["spec"] = specJSON
+	if sp.Pack != nil {
+		inputs[CredentialPack] = s.Pack.Data
+	}
 	if err := r.writeInputs(h, inputs, grants); err != nil {
 		return res, err
 	}

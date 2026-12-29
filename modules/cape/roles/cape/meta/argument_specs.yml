@@ -115,6 +115,10 @@ argument_specs:
         type: str
         description: Name of the analysis guest (libvirt domain and the sandbox's machine label).
         default: cape-win1
+      cape_analysis_domain_managed: &dommanaged
+        type: bool
+        description: The module defines the analysis guest, takes its snapshot and removes it; false for a guest the site defined itself.
+        default: true
       cape_analysis_disk_path: &id022
         type: path
         description: Absolute path of the site's prepared qcow2 image of the analysis OS (with the sandbox agent installed); used in place, never downloaded or copied.
@@ -150,6 +154,14 @@ argument_specs:
         - x64
         - x86
         default: x64
+      cape_analysis_office_exclude_apis: &officeapis
+        type: str
+        description: Monitor hooks left out for Office documents, comma separated; empty leaves every hook in.
+        default: ''
+      cape_analysis_pdf_unmonitored: &pdfunmon
+        type: bool
+        description: Open a PDF without the monitor (screenshots, network capture and guest events are then the evidence).
+        default: false
       cape_analysis_snapshot_name: &id028
         type: str
         description: Name of the running-state snapshot the sandbox reverts to for every task.
@@ -218,12 +230,15 @@ argument_specs:
       cape_analysis_egress: *id019
       cape_analysis_guest_ip: *id020
       cape_analysis_domain: *id021
+      cape_analysis_domain_managed: *dommanaged
       cape_analysis_disk_path: *id022
       cape_analysis_disk_bus: *id023
       cape_analysis_nic_model: *id024
       cape_analysis_vcpus: *id025
       cape_analysis_memory_mb: *id026
       cape_analysis_arch: *id027
+      cape_analysis_office_exclude_apis: *officeapis
+      cape_analysis_pdf_unmonitored: *pdfunmon
       cape_analysis_snapshot_name: *id028
       cape_analysis_create_snapshot: *id029
       cape_analysis_agent_port: *id030
@@ -262,12 +277,15 @@ argument_specs:
       cape_analysis_egress: *id019
       cape_analysis_guest_ip: *id020
       cape_analysis_domain: *id021
+      cape_analysis_domain_managed: *dommanaged
       cape_analysis_disk_path: *id022
       cape_analysis_disk_bus: *id023
       cape_analysis_nic_model: *id024
       cape_analysis_vcpus: *id025
       cape_analysis_memory_mb: *id026
       cape_analysis_arch: *id027
+      cape_analysis_office_exclude_apis: *officeapis
+      cape_analysis_pdf_unmonitored: *pdfunmon
       cape_analysis_snapshot_name: *id028
       cape_analysis_create_snapshot: *id029
       cape_analysis_agent_port: *id030
@@ -306,12 +324,15 @@ argument_specs:
       cape_analysis_egress: *id019
       cape_analysis_guest_ip: *id020
       cape_analysis_domain: *id021
+      cape_analysis_domain_managed: *dommanaged
       cape_analysis_disk_path: *id022
       cape_analysis_disk_bus: *id023
       cape_analysis_nic_model: *id024
       cape_analysis_vcpus: *id025
       cape_analysis_memory_mb: *id026
       cape_analysis_arch: *id027
+      cape_analysis_office_exclude_apis: *officeapis
+      cape_analysis_pdf_unmonitored: *pdfunmon
       cape_analysis_snapshot_name: *id028
       cape_analysis_create_snapshot: *id029
       cape_analysis_agent_port: *id030
@@ -350,12 +371,15 @@ argument_specs:
       cape_analysis_egress: *id019
       cape_analysis_guest_ip: *id020
       cape_analysis_domain: *id021
+      cape_analysis_domain_managed: *dommanaged
       cape_analysis_disk_path: *id022
       cape_analysis_disk_bus: *id023
       cape_analysis_nic_model: *id024
       cape_analysis_vcpus: *id025
       cape_analysis_memory_mb: *id026
       cape_analysis_arch: *id027
+      cape_analysis_office_exclude_apis: *officeapis
+      cape_analysis_pdf_unmonitored: *pdfunmon
       cape_analysis_snapshot_name: *id028
       cape_analysis_create_snapshot: *id029
       cape_analysis_agent_port: *id030
@@ -398,12 +422,15 @@ argument_specs:
       cape_analysis_egress: *id019
       cape_analysis_guest_ip: *id020
       cape_analysis_domain: *id021
+      cape_analysis_domain_managed: *dommanaged
       cape_analysis_disk_path: *id022
       cape_analysis_disk_bus: *id023
       cape_analysis_nic_model: *id024
       cape_analysis_vcpus: *id025
       cape_analysis_memory_mb: *id026
       cape_analysis_arch: *id027
+      cape_analysis_office_exclude_apis: *officeapis
+      cape_analysis_pdf_unmonitored: *pdfunmon
       cape_analysis_snapshot_name: *id028
       cape_analysis_create_snapshot: *id029
       cape_analysis_agent_port: *id030
@@ -446,12 +473,15 @@ argument_specs:
       cape_analysis_egress: *id019
       cape_analysis_guest_ip: *id020
       cape_analysis_domain: *id021
+      cape_analysis_domain_managed: *dommanaged
       cape_analysis_disk_path: *id022
       cape_analysis_disk_bus: *id023
       cape_analysis_nic_model: *id024
       cape_analysis_vcpus: *id025
       cape_analysis_memory_mb: *id026
       cape_analysis_arch: *id027
+      cape_analysis_office_exclude_apis: *officeapis
+      cape_analysis_pdf_unmonitored: *pdfunmon
       cape_analysis_snapshot_name: *id028
       cape_analysis_create_snapshot: *id029
       cape_analysis_agent_port: *id030

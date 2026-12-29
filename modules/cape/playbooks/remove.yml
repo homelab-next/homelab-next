@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Remove: export the results first (export_first), stop the services and the results timer, power off
-# and undefine the analysis guest, take the analysis network down and delete the module's generated
+# and undefine the analysis guest (not one the site defined itself: cape_analysis_domain_managed false), take the analysis network down and delete the module's generated
 # configuration. Kept for the operator to archive or delete: the data root (with the export), the
 # sandbox's tree and sample store, the site's image, and the secrets (identifiers on_remove keep).
 - name: Remove the sample-analysis sandbox
@@ -23,11 +23,13 @@
         argv: [virsh, -c, "qemu:///system", destroy, "{{ cape_analysis_domain | default('cape-win1') }}"]
       failed_when: false
       changed_when: true
+      when: cape_analysis_domain_managed | default(true) | bool
     - name: Undefine the guest with its snapshot records
       ansible.builtin.command:
         argv: [virsh, -c, "qemu:///system", undefine, "{{ cape_analysis_domain | default('cape-win1') }}", --snapshots-metadata]
       failed_when: false
       changed_when: true
+      when: cape_analysis_domain_managed | default(true) | bool
     - name: Take the analysis network down
       ansible.builtin.command:
         argv: [virsh, -c, "qemu:///system", "{{ item }}", "{{ cape_analysis_network_name | default('cape-analysis') }}"]
@@ -46,5 +48,12 @@
         - /opt/CAPEv2/conf/reporting.conf.d/50-hnx.conf
         - /opt/CAPEv2/conf/web.conf.d/50-hnx.conf
         - /opt/CAPEv2/conf/api.conf.d/50-hnx.conf
+        - /opt/CAPEv2/analyzer/windows/data/packages/doc.py
+        - /opt/CAPEv2/analyzer/windows/data/packages/doc2016.py
+        - /opt/CAPEv2/analyzer/windows/data/packages/xls.py
+        - /opt/CAPEv2/analyzer/windows/data/packages/xls2016.py
+        - /opt/CAPEv2/analyzer/windows/data/packages/ppt.py
+        - /opt/CAPEv2/analyzer/windows/data/packages/ppt2016.py
+        - /opt/CAPEv2/analyzer/windows/data/packages/pdf.py
         - /etc/systemd/system/cape-results.timer
         - /etc/systemd/system/cape-results.service

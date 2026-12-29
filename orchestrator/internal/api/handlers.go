@@ -666,6 +666,12 @@ func handleQueueSummary(s *store.Store) http.HandlerFunc {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
+		// the age is for every reader; the id only for one that may list that job
+		if id := summary.OldestQueuedRunID; id != "" {
+			if j, err := s.GetJob(id); err != nil || !mayListJob(r.Context(), j) {
+				summary.OldestQueuedRunID = ""
+			}
+		}
 		writeJSON(w, http.StatusOK, summary)
 	}
 }

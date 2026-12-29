@@ -618,8 +618,8 @@ change until its ADR is accepted):
 | `registers/register_event` | 1.3 | `schemas/registers/register_event.schema.json` | stable |
 | `registers/runbook` | 2.3 | `schemas/registers/runbook.schema.json` | stable |
 | `runner/grants` | 1.0 | `schemas/runner/grants.schema.json` | stable |
-| `runner/session` | 1.0 | `schemas/runner/session.schema.json` | stable |
-| `runner/usage_record` | 1.1 | `schemas/runner/usage_record.schema.json` | stable |
+| `runner/session` | 1.1 | `schemas/runner/session.schema.json` | stable |
+| `runner/usage_record` | 1.2 | `schemas/runner/usage_record.schema.json` | stable |
 | `status/agent_activity` | 1.1 | `schemas/status/agent_activity.schema.json` | stable |
 | `status/agent_activity_detail` | 1.0 | `schemas/status/agent_activity_detail.schema.json` | stable |
 | `status/agent_answers` | 1.0 | `schemas/status/agent_answers.schema.json` | draft |

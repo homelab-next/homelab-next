@@ -24,7 +24,8 @@ writes only on the guest:
   With ``triage_log.path`` set it also appends one JSON line per submission first seen running and one
   when it is finished, built from eight checked fields only; nothing else the appliance says is written.
   Where the CAPE service is on, a new summary and a finished line also carry ``sandbox``: how many
-  files ran in it and how many did not, as numbers and words of this script's own.
+  files ran in it and how many did not, as numbers and words of this script's own. For a file that
+  "did not execute" it also reads the CAPE report's analysis log for the mark that it was opened.
 * ``handoff``  pushes the files a submission's score and file type select to the static-analysis
   guest's inbox: ``<sha256>.json`` (sid, sha256, submitted_utc, source) and then ``<sha256>``, by
   rsync over ssh with the dedicated key. A file already sent is recorded and not sent again.
@@ -113,6 +114,32 @@ PROGRAMS = {
 }
 ABSENT = re.compile(r"unable to find any ([\w.-]+?)\.exe executable", re.IGNORECASE)
 UNMENTIONED = re.compile(r"(image|metadata)/|(text/plain|empty|document/email|document/office/email)\Z")
+# The mark of the sandbox's document packages in the analysis log: a reader's window named the
+# document. The log comes from a machine that ran a hostile file, and the sample can write this very
+# line itself. So only a whole line of exactly this form counts, nothing of the log is passed on, and
+# all the mark does is call a file that "did not execute" opened: never run, never a score.
+OPENED = re.compile(
+    r"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2},[0-9]{3} \[hnx\] INFO: )?"
+    r"hnx-open: window=yes from=[0-9]{1,6}s(?: to=[0-9]{1,6}s)?\r?$",
+    re.MULTILINE,
+)
+REPORT = re.compile(r"[0-9]{1,12}_report\.json\Z")
+REPORT_MAX_BYTES = 32 * 1024 * 1024
+
+def opened(result):
+    # whether the report of this CAPE result has the mark; anything that cannot be read is no
+    try:
+        for extra in result["response"]["supplementary"]:
+            if not REPORT.match(extra["name"]):
+                continue
+            if ds.file.get_if_exists(extra["sha256"], as_obj=False)["size"] > REPORT_MAX_BYTES:
+                continue
+            log = json.loads(forge.get_filestore().get(extra["sha256"]))["debug"]["log"]
+            if OPENED.search(log):
+                return True
+    except Exception:  # not there, not JSON, another form: nothing is known
+        pass
+    return False
 
 def sandbox(sid, accepts, rejects):
     sub = ds.submission.get_if_exists(sid, as_obj=False)
@@ -132,7 +159,7 @@ def sandbox(sid, accepts, rejects):
     missing = set()
     for sha in files:
         if sha in results:
-            ran, absent = False, set()
+            ran, absent, silent = False, set(), []
             for key in results[sha]:
                 if key.endswith(".e"):  # an empty result: no section, and no document to read
                     continue
@@ -141,12 +168,16 @@ def sandbox(sid, accepts, rejects):
                 if "Processes" in titles and "Sample Did Not Execute" not in titles:
                     ran = True
                     continue
+                if "Sample Did Not Execute" in titles:
+                    silent.append(key)
                 for s in sections:
                     if s["title_text"] == "Analysis Errors":
                         names = ABSENT.findall(str(s.get("body")))
                         absent.update(PROGRAMS.get(n.lower(), "other") for n in names)
             count["ran" if ran else "not_run"] += 1
-            if absent and not ran:
+            if not ran and any(opened(ds.result.get_if_exists(k, as_obj=False)) for k in silent):
+                count["opened"] = count.get("opened", 0) + 1  # a part of not_run
+            elif absent and not ran:
                 count["no_program"] += 1
                 missing |= absent
         elif sha in errors:
@@ -308,10 +339,12 @@ def whole_score(value: object) -> int:
 
 def sandbox_ok(block: object) -> bool:
     """Whether a ``sandbox`` block has exactly its form."""
-    if not isinstance(block, dict) or set(block) != {*SANDBOX_COUNTS, "missing"}:
+    if not isinstance(block, dict) or set(block) - {"opened"} != {*SANDBOX_COUNTS, "missing"}:
         return False
     if any(
-        type(block[k]) is not int or not 0 <= block[k] <= SANDBOX_MAX_COUNT for k in SANDBOX_COUNTS
+        type(v) is not int or not 0 <= v <= SANDBOX_MAX_COUNT
+        for k, v in block.items()
+        if k != "missing"
     ):
         return False
     missing = block["missing"]
@@ -319,7 +352,9 @@ def sandbox_ok(block: object) -> bool:
         return False
     if not set(missing) <= SANDBOX_PROGRAMS or missing != sorted(set(missing)):
         return False
-    return block["no_program"] <= block["not_run"] and bool(missing) == bool(block["no_program"])
+    if block["no_program"] + block.get("opened", 0) > block["not_run"]:
+        return False
+    return bool(missing) == bool(block["no_program"])
 
 
 def sandbox_blocks(compose: str, sids: list[str]) -> dict[str, dict | None]:

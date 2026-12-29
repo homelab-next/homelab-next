@@ -21,6 +21,48 @@
   loop: [cuckoo, kvm, routing, reporting, web, api]
   register: cape_dropins
 
+# Upstream's own per-package hook (Package.configure_from_data): analyzer/windows/data/packages/<package>.py goes
+# to the guest with every analysis, so a change needs no restart and no new snapshot.
+- name: Create the analyzer's per-package settings directory
+  ansible.builtin.file:
+    path: "{{ cape_root }}/analyzer/windows/data/packages"
+    state: directory
+    owner: "{{ cape_user }}"
+    group: "{{ cape_group }}"
+    mode: "0755"
+
+- name: Write the settings of the Office packages
+  ansible.builtin.template:
+    src: package-office.py.j2
+    dest: "{{ cape_root }}/analyzer/windows/data/packages/{{ item }}.py"
+    owner: "{{ cape_user }}"
+    group: "{{ cape_group }}"
+    mode: "0644"
+  loop: [doc, doc2016, xls, xls2016, ppt, ppt2016]
+  when: cape_analysis_office_exclude_apis | length > 0
+
+- name: Remove the settings of the Office packages
+  ansible.builtin.file:
+    path: "{{ cape_root }}/analyzer/windows/data/packages/{{ item }}.py"
+    state: absent
+  loop: [doc, doc2016, xls, xls2016, ppt, ppt2016]
+  when: cape_analysis_office_exclude_apis | length == 0
+
+- name: Write the settings of the PDF package
+  ansible.builtin.template:
+    src: package-pdf.py.j2
+    dest: "{{ cape_root }}/analyzer/windows/data/packages/pdf.py"
+    owner: "{{ cape_user }}"
+    group: "{{ cape_group }}"
+    mode: "0644"
+  when: cape_analysis_pdf_unmonitored | bool
+
+- name: Remove the settings of the PDF package
+  ansible.builtin.file:
+    path: "{{ cape_root }}/analyzer/windows/data/packages/pdf.py"
+    state: absent
+  when: not (cape_analysis_pdf_unmonitored | bool)
+
 - name: Bind the web UI and the REST API to the guest's own address
   ansible.builtin.template:
     src: cape-web.env.j2

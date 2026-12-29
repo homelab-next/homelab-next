@@ -7,7 +7,9 @@ the one block of ``--answer`` between the run's own marks, adds ``pack_id``, ``p
 three lists where they are absent, checks the stored pack and the profile again, and applies the
 report with :meth:`~homelabnext.agent.memory.MemoryStore.apply_report`.  Then it writes
 ``report.json`` (an applied report only) and ``outcome.json`` (``agent/run_report_outcome``):
-memory first, the outcome last, so a call that was killed can be made again.
+memory first, the outcome last, so a call that was killed can be made again.  A memory pass's
+report, applied or refused, then tells ``agent.memory.consolidated`` where ``--passes-dir`` or
+``--forwarder`` is given (ADR-0050 decision 7).
 
 The answer and the report file are untrusted text: bounded, no link followed, and anything that
 is not one plain JSON object is ``unreadable``.  Nothing printed, logged or stored in an outcome
@@ -36,9 +38,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from homelabnext.state import StateCorruptError, StateLockBusy
+from homelabnext.events.cli import _forwarder
+from homelabnext.events.publisher import Publisher, RetryPolicy
+from homelabnext.state import StateCorruptError, StateLockBusy, StateStore
 from homelabnext.state.store import directory_lock
 
+from . import memory_report
 from .digest import canonical_json, sha256_text
 from .errors import AgentError
 from .memory import (
@@ -165,6 +170,17 @@ def _hand_in(answer: str | None, report_file: str | None, mark: str) -> dict[str
     except AgentError:
         raise _Outcome("refused", "unreadable") from None
     return _parse(_block(data.decode("utf-8", "replace"), mark))
+
+
+def hand_in_state(answer: str | None, report_file: str | None, mark: str) -> str:
+    """How this module takes a finished run's report, without judging its content: ``found``,
+    ``none``, ``ambiguous`` or ``unreadable``. The agent-runner suite reads a launcher's copies
+    through it (ADR-0068 decision 13)."""
+    try:
+        _hand_in(answer, report_file, mark)
+    except _Outcome as out:
+        return out.kind or out.state
+    return "found"
 
 
 def _apply(
@@ -296,6 +312,75 @@ def _count_pass(
     store.count_pass(profile, run_id, applied=applied)
 
 
+def _tell(
+    outcome: Mapping[str, Any],
+    events: argparse.Namespace,
+    *,
+    records: str,
+    now: Callable[[], datetime],
+    profiles: Sequence[str],
+    policy: str,
+    lock: str,
+    state: str,
+    deny: str,
+    **_: Any,
+) -> None:
+    """The event of a memory pass whose report was applied or refused (:mod:`.memory_report`),
+    after the outcome file: a later call returns that file and tells nothing again.  Any other
+    run, and a refusal the event has no class for, tells nothing.  Never raises: a failure is
+    said on standard error by its type, and the pass stands as it is."""
+
+    def failed(what: str, why: str) -> None:
+        print(f"hnx agent run report: the pass event was not {what}: {why}", file=sys.stderr)
+
+    try:
+        refused = outcome["state"] == "refused"
+        kind = memory_report.refusal_class(outcome.get("class")) if refused else None
+        if outcome["state"] != "applied" and kind is None:
+            return
+        result, pack_bytes, _prompt = read_record(records, outcome["run_id"])
+        pack = json.loads(pack_bytes) if pack_bytes else {}
+        bound = pack_profile(pack)
+        if pack.get("purpose") != PURPOSE_CONSOLIDATE or bound is None:
+            return
+        profile = _profile(bound[0].removeprefix("profile:"), profiles, policy, lock)
+        store = MemoryStore(FileBackend(state, deny_path=deny, quarantine=False), now=now)
+        event = memory_report.build(
+            profile_id=profile["id"],
+            run_id=outcome["run_id"],
+            trace_id=result.get("trace_id"),
+            counts=store.pass_counts(profile, result["pack_id"], applied=not refused),
+            left_out=result.get("left_out") or (),
+            refusal=kind,
+            time=now().strftime("%Y-%m-%dT%H:%M:%SZ"),
+            source=events.event_source,
+        )
+    except Exception as exc:  # the type alone: a message could quote what was read
+        failed("built", type(exc).__name__)
+        return
+    if events.passes_dir:
+        try:
+            memory_report.keep(event, events.passes_dir)
+        except Exception as exc:
+            failed("kept", type(exc).__name__)
+    if not events.forwarder:
+        return
+    try:
+        publisher = Publisher(
+            _forwarder(events),
+            StateStore(events.events_state),
+            policy=RetryPolicy(max_attempts=1),  # the controller waits for this command
+        )
+        sent = publisher.publish(event)
+        if sent.ok:
+            publisher.flush()  # what an earlier call could not send
+            publisher.prune()
+        else:
+            failed("sent", sent.status)
+    except Exception as exc:
+        failed("sent", type(exc).__name__)
+
+
 def _complete(report: dict[str, Any], pack_id: str, profile_id: str) -> dict[str, Any]:
     """The hand-in as a ``report_result``: the platform's fields added where absent, and a secret
     anywhere refuses it."""
@@ -333,10 +418,12 @@ def report_run(
     *,
     records: str,
     now: Callable[[], datetime] = _now,
+    events: argparse.Namespace | None = None,
     **inputs: Any,
 ) -> dict[str, Any]:
     """The outcome of ``request``'s run (schema-valid): the one that is stored, else the report
-    is handled and it is written.  ``inputs``: what :func:`_apply` takes."""
+    is handled and it is written.  ``inputs``: what :func:`_apply` takes.  ``events``: where a
+    memory pass's event goes (:func:`_tell`), or None."""
     run_id = request["run_id"]
     gid = os.stat(records).st_gid
     folder = Path(records) / run_id
@@ -370,7 +457,9 @@ def report_run(
         if request["state"] != "cancelled":
             _count_pass(run_id, records=records, now=now, **inputs)
         _create(folder / OUTCOME, canonical_json(outcome), gid)
-        return outcome
+    if events is not None:  # a cancelled run is "not-applied", which tells nothing
+        _tell(outcome, events, records=records, now=now, **inputs)
+    return outcome
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -390,12 +479,21 @@ def _parser() -> argparse.ArgumentParser:
     ):
         ap.add_argument(name, required=True, help=what)
     ap.add_argument("--keep-days", type=_keep_days, default=KEEP_DAYS, help="retention")
+    # what a memory pass did (ADR-0050 decision 7): without these no event is built
+    ap.add_argument("--passes-dir", help="where the status hub reads each profile's last pass")
+    ap.add_argument("--forwarder", help="events forwarder URL the pass event is POSTed to")
+    ap.add_argument("--events-state", help="with --forwarder: the state file of what was sent")
+    ap.add_argument("--event-source", default=memory_report.SOURCE, help="the event's source")
+    ap.add_argument("--auth", help="secret:<name> sent as the Authorization header")
+    ap.add_argument("--secrets-dir", help="directory of secret files")
     return ap
 
 
 def main(argv: list[str], *, now: Callable[[], datetime] = _now) -> int:
     ap = _parser()
     args = ap.parse_args(argv)
+    if args.forwarder and not args.events_state:
+        ap.error("--forwarder needs --events-state")
     try:
         try:
             request = json.loads(_read(args.request, MAX_REQUEST))
@@ -419,6 +517,7 @@ def main(argv: list[str], *, now: Callable[[], datetime] = _now) -> int:
             state=args.state,
             deny=args.deny,
             index_dir=args.index_dir,
+            events=args if args.passes_dir or args.forwarder else None,
         )
     except (AgentError, OSError, ValueError, KeyError, StateCorruptError, StateLockBusy) as exc:
         # the type alone: a message could quote what was read

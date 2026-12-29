@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: Apache-2.0
+# A consolidation history (ADR-0050 plan step 7), replayed offline with a clock that only moves
+# here.  `run`: an ordinary run's writes.  `pass`: a memory pass over one finished run that read
+# `read` (uid N); a `confirmed` or `promoted` keeps the entry's value.  `review`: the operator
+# approves the keys named of what waits.  `retract`: the operator retracts uid N.  `days`: the
+# clock moves on.  `ask`: the entries named, as consolidation-golden.yml holds them.
+steps:
+  - run: {corrected: "disk is sda", merged-a: "host is example.com", merged-b: "host: example.com",
+          approved: "page the on-call", pending: "reports go on Monday", restored: "port is 25"}
+  - pass:
+      read: 11
+      updates:
+        - {op: verify, key: approved, reason: confirmed}
+        - {op: verify, key: pending, reason: confirmed}
+  - ask: [approved, pending]
+    as: confirmed
+  - pass:
+      read: 12
+      updates:
+        - {op: replace, key: approved, reason: promoted, kind: fact}
+        - {op: replace, key: pending, reason: promoted, kind: fact}
+  - review: [approved]
+  - ask: [approved, pending]
+    as: approved-and-pending
+  - pass:
+      read: 13
+      updates:
+        - {op: replace, key: corrected, value: "disk is sdb", reason: corrected}
+        - {op: retire, key: merged-b, reason: merged}
+  - ask: [corrected, merged-a, merged-b]
+    as: suggested
+  - review: [corrected, merged-b]
+  - ask: [corrected, merged-a, merged-b]
+    as: corrected-and-merged
+  - pass:
+      read: 14
+      updates:
+        - {op: retire, key: restored, reason: contradicted}
+  - review: [restored]
+  - ask: [restored]
+    as: retired
+  - retract: 14
+  - ask: [restored, merged-b]
+    as: restored
+  - days: 15
+  - run: {later: "written after two weeks"}
+  - days: 1
+  - pass:
+      read: 15
+      updates:
+        - {op: add, key: fresh, value: "new", reason: corrected}
+  - ask: [approved, corrected, merged-a, restored, later]
+    as: expired

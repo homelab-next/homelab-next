@@ -14,7 +14,8 @@ The board rules (``docs/projects.md``), each one a MUST of the conformance suite
 
 Plus link integrity: every link names a uid that resolves (an external record for
 ``supports``/``serves``/``measures``/``answers``, a step or task for ``blocks``/``precedes``),
-never the item itself, and the dependency and parent graphs have no cycles.
+never the item itself, and the dependency graph (``blocks`` and ``precedes``
+together) and the parent graph have no cycles.
 
 :func:`board_problems` re-checks all of it over a whole store, for files a person edited by hand
 (``hnx projects check``).
@@ -139,8 +140,11 @@ def find_cycle(edges: Mapping[str, Iterable[str]], start: str) -> list[str] | No
     return None
 
 
-def dependency_edges(items: Iterable[WorkItem], relation: str) -> dict[str, list[str]]:
-    return {i.uid: [lk.target for lk in i.links if lk.relation == relation] for i in items}
+def dependency_edges(items: Iterable[WorkItem]) -> dict[str, list[str]]:
+    """What has to come before what: ``blocks`` and ``precedes`` links together."""
+    return {
+        i.uid: [lk.target for lk in i.links if lk.relation in DEPENDENCY_RELATIONS] for i in items
+    }
 
 
 def parent_edges(items: Iterable[WorkItem]) -> dict[str, list[str]]:
@@ -167,7 +171,7 @@ def check_link(
         return
     if why := _dependency_problem(item, items.get(target)):
         raise InvalidReference(f"{relation}: {why}")
-    edges = dependency_edges(items.values(), relation)
+    edges = dependency_edges(items.values())  # one graph: a cycle may mix the two kinds
     edges.setdefault(item.uid, []).append(target)
     if find_cycle(edges, item.uid):
         raise InvalidReference(f"{relation}: linking would make a cycle")
@@ -260,12 +264,11 @@ def board_problems(items: Iterable[WorkItem], records: Iterable[str] | None = No
             out.append(f"{i.uid}: parent {i.parent} resolves to no item")
         elif i.parent and (why := _parent_problem(i, i.parent, by_uid[i.parent])):
             out.append(f"{i.uid}: parent {i.parent}: {why}")
-    for rel in DEPENDENCY_RELATIONS:
-        edges = dependency_edges(items, rel)
-        for uid in sorted(edges):
-            if find_cycle(edges, uid):
-                out.append(f"{uid}: {rel} links form a cycle")
-                break
+    edges = dependency_edges(items)
+    for uid in sorted(edges):
+        if find_cycle(edges, uid):
+            out.append(f"{uid}: blocks and precedes links form a cycle")
+            break
     edges = parent_edges(items)
     for uid in sorted(edges):
         if find_cycle(edges, uid):

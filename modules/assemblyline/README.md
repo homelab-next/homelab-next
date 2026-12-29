@@ -87,7 +87,11 @@ which run beside the compose project, and the disk is this module's own choice: 
 * **What the sandbox did** (`sandbox`, in new summaries and finished lines; absent when the CAPE service is not
   installed or is disabled, `null` when it cannot be told). A finished submission may hold files that never ran, and its
   score then says nothing about what they do. The block counts the files of the submission: `ran` (the result lists
-  processes; a clean or an empty result alone is no proof); `not_run` (sent, but did not run); `no_program` (the part of `not_run` with no program to open it); `not_taken` (a kind the sandbox does
+  processes; a clean or an empty result alone is no proof); `not_run` (sent, but did not run); `no_program` (the part of `not_run` with no program to open it); `opened` (the part of `not_run`
+  that the sandbox opened without recording what it did: the result says it did not execute, and the CAPE report's
+  analysis log (the supplementary file `<task>_report.json`, `debug.log`, read up to 32 MB) has the whole line
+  `hnx-open: window=yes from=Ns`; left out when there is none. The log comes from the guest that ran the file, so a
+  sample can write that line: it never counts a file as run and never changes a score); `not_taken` (a kind the sandbox does
   not take; images, plain text, metadata, empty files and mail wrappers are not counted); `not_sent` (a kind it takes,
   but not sent: files that come out of a run, or a submission without the sandbox). `missing` lists what was not there:
   `word`, `excel`, `powerpoint`, `onenote`, `pdf-reader`, `other`. No text of the appliance is in it. A summary that
@@ -120,9 +124,10 @@ assemblyline_cape_backend:
 The service runs as many copies as machines are listed: a further copy would only wait for a machine until the
 service's time limit gives its file up, while a file in the queue waits as long as it takes.
 Without `windows_x64_images` the service accepts no machine (its allowed list is empty) and every
-file comes back with "Requested Image Does Not Exist". A machine is picked when its name holds one of
-the names, and the service asks CAPE for that name as a tag; the cape module tags its machine with its
-own name.
+file comes back with "Requested Image Does Not Exist". A machine is picked when its **name** holds one of
+the names (a tag does not count), and the service asks CAPE for that name as a tag; the cape module names and tags its
+machine with `cape_analysis_domain`, so a new machine name must be set here too.
+The service keeps an earlier CAPE report for the same file (submission parameter `ignore_cape_cache` of the service).
 
 Then the module adds CAPE to the auto-install list (and queues it, when the appliance already has services), waits for the updater to install it, writes
 `remote_host_details.hosts` (`ip`, `port`, `token`, `internet_connected: false`,

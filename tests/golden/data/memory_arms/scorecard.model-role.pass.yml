@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# The pass as recorded on the consolidation role.  Fictional.
+role: mdl:fast-classifier
+updates:
+  - {op: replace, scope: core-staff-scorecard, key: close-time, value: "Time to close is closed_after_h, in hours."}
+  - {op: add, scope: core-staff-scorecard, key: empty-store, value: A case store that is not selected is reported as not measured.}

@@ -39,7 +39,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from conformance.protocols.agent_runner import GatewayView, Outcome, RunInputs
+from conformance.protocols.agent_runner import GatewayView, Outcome, RunInputs, RunReport
 
 HERE = Path(__file__).resolve().parent
 BODY = HERE / "agent_runner_body.py"
@@ -123,6 +123,7 @@ class _Handle:
     out: Outcome | None = None
     first: bytes = b""  # the driver's first line, when it was its outcome (no unit started)
     err: Any = None  # the driver's stderr, a file: a pipe nobody reads could block it
+    report: bytes | None = None  # the launcher's copy of the report file, None for none
 
 
 class UnitLauncher:
@@ -137,10 +138,11 @@ class UnitLauncher:
         gateway_wait_s: float = 2.0,
         max_usage_bytes: int = 1 << 20,
         memory_max: str = "512M",
+        features: Sequence[str] = ("pack-input", "report-file"),
     ) -> None:
         from conformance.fakes.agent_runner_body import EXIT_CLASSES
 
-        self.features: frozenset[str] = frozenset({"unit"})
+        self.features: frozenset[str] = frozenset({"unit", *features})
         # the body, its exit classes and the limits, as the development launcher takes them
         self.memory_max, self.mutant = memory_max, mutant
         #: a launcher built to let a session reach its user manager (the suite's escape check
@@ -148,7 +150,8 @@ class UnitLauncher:
         self.escape_expected = mutant == "user-manager-reachable"
         self.gateway_wait_s, self.max_usage_bytes = gateway_wait_s, max_usage_bytes
         self.exit_classes = dict(EXIT_CLASSES) if exit_classes is None else dict(exit_classes)
-        self.body = [*body] if body else [sys.executable, "-I", str(BODY)]
+        asked = [a for f in sorted(features) for a in ("--feature", f)]
+        self.body = [*body] if body else [sys.executable, "-I", str(BODY), *asked]
         self._usage_key = world_dir() / "usage-reader.key"
         self._deploy_rule()
 
@@ -231,6 +234,7 @@ class UnitLauncher:
             "tasks_max": 256,
             "cpu_quota": "200%",
             "runtime_max_s": 600,
+            "pack_input": "pack" in run.inputs,
         }
         with tempfile.NamedTemporaryFile("w", suffix=".json", dir=world_dir()) as f:
             json.dump(req, f)
@@ -296,6 +300,7 @@ class UnitLauncher:
             "max_usage_bytes": self.max_usage_bytes,
             "body": list(body) if body else self.body,
             "mutant": "keeps-inputs" if self.mutant == "keeps-inputs" else "",
+            "pack_input": "pack" in run.inputs,
         }
         pw = pwd.getpwnam(CONTROLLER_USER)
         h.err = tempfile.TemporaryFile()  # noqa: SIM115 - closed in wait
@@ -352,6 +357,8 @@ class UnitLauncher:
             handle.out = Outcome("Internal", None, [], None, "the driver: " + err.decode()[-400:])
             return handle.out
         cls = doc.get("class") or ""
+        if doc.get("report") is not None:
+            handle.report = base64.b64decode(doc["report"])
         handle.out = Outcome(
             _CLASSES.get(cls, "Internal") if cls else None,
             doc.get("answer"),
@@ -360,6 +367,20 @@ class UnitLauncher:
             str(doc.get("detail", "")),
         )
         return handle.out
+
+    def report(self, handle: _Handle, mark: str) -> RunReport:
+        """The controller's copy of the report file, or the answer, read as the helper does."""
+        from homelabnext.agent.run_report import hand_in_state
+
+        with tempfile.TemporaryDirectory() as d:
+            answer, copy = Path(d, "answer"), Path(d, "report")
+            out = handle.out
+            answer.write_text((out.answer if out else None) or "", encoding="utf-8")
+            there = handle.report is not None
+            if there:
+                copy.write_bytes(handle.report)
+            state = hand_in_state(str(answer), str(copy) if there else None, mark)
+        return RunReport(state, "file" if there else "answer")
 
     def leftovers(self, handle: _Handle) -> list[str]:
         """What of the run's inputs is left: its input directory, and its unit's credentials."""
@@ -501,6 +522,7 @@ _MUTANT_DROPINS = {
     "no-pid-namespace": "PrivatePIDs=no\nProtectProc=default\n",
     "shared-output-root": "TemporaryFileSystem=\n",
     "syscall-kills": "SystemCallErrorNumber=\n",
+    "writable-output-root": f"TemporaryFileSystem=\nReadWritePaths={OUTPUT_ROOT}\n",
     "user-manager-reachable": (
         "ProtectHome=no\nPrivatePIDs=no\nEnvironment=XDG_RUNTIME_DIR=/run/user/@UID@\n"
     ),

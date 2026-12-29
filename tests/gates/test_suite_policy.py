@@ -70,6 +70,30 @@ def test_skip_reasons():
     assert not sp.skip_reason_allowed("unconditional skip", pats)
 
 
+def test_a_skip_by_python_version_has_a_reason_the_policy_allows(pytestconfig):
+    """Pull requests run on newer Pythons only, so a wrong reason first shows in the nightly run on the oldest."""
+    pats = pytestconfig.getini("skip_reasons")
+    seen, wrong = 0, []
+    for path in sorted(Path(ROOT, "tests").rglob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        if "version_info" not in text:
+            continue
+        for call in ast.walk(ast.parse(text)):
+            if not isinstance(call, ast.Call) or not ast.unparse(call.func).endswith("mark.skipif"):
+                continue
+            if not call.args or "version_info" not in ast.unparse(call.args[0]):
+                continue
+            seen += 1
+            reason = next((k.value for k in call.keywords if k.arg == "reason"), None)
+            literal = reason.value if isinstance(reason, ast.Constant) else ""
+            if not sp.skip_reason_allowed(str(literal), pats):
+                wrong.append(f"{path.relative_to(ROOT)}:{call.lineno}: {literal!r}")
+    assert seen, "no skip by Python version found: does the search still fit?"
+    assert not wrong, "give a reason that matches skip_reasons in pyproject.toml: " + "; ".join(
+        wrong
+    )
+
+
 @pytest.mark.parametrize(
     "kwargs, problem",
     [

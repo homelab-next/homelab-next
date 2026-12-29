@@ -719,7 +719,7 @@ OLD = {"catalog-db": "sha256:aaaa"}
 NEW = {"catalog-db": "sha256:cccc"}
 
 
-def drill_pinned(tmp_path, fake, current, **facts):
+def drill_pinned(tmp_path, fake, current, keep=None, **facts):
     folder = export_folder(tmp_path, **facts)
     return service_drill.run(
         ENTRY,
@@ -729,6 +729,7 @@ def drill_pinned(tmp_path, fake, current, **facts):
         clock=fake.clock,
         now=NOW,
         current=current,
+        **({} if keep is None else {"keep": keep}),
     )
 
 
@@ -832,6 +833,82 @@ def test_the_hub_shows_a_not_proven_drill():
     got = {d.item: (d.state, d.summary) for d in out}
     assert got["service:a"][0] == "warn" and "not proven" in got["service:a"][1]
     assert got["service:b"][0] == "unknown" and "not proven" in got["service:b"][1]
+
+
+class Dies(Upgrading):
+    """The process ends as the second instance starts."""
+
+    def start(self, digests):
+        if self.started:
+            raise KeyboardInterrupt
+        super().start(digests)
+
+
+def test_the_first_restore_is_kept_before_the_second_starts(tmp_path):
+    path = tmp_path / "drills.json"
+    month = datetime.timedelta(days=30)
+
+    def row():
+        return json.loads(path.read_text())["services"]["lake-catalog"]["service"]
+
+    def judged():
+        hub = drill_records(json.loads(path.read_text()), {}, NOW.timestamp())
+        return drills.judge(row(), NOW, month, 3 * month), (hub[0].state, hub[0].summary)
+
+    def keep(record):
+        service_drill.save(path, "lake-catalog", record)
+
+    def interrupted(name, fake):
+        with pytest.raises(KeyboardInterrupt):
+            drill_pinned(tmp_path / name, fake, NEW, keep=keep)
+
+    interrupted("a", Dies())
+    assert row()["current_pin"] == "pending" and row()["writing_verified"]
+    assert row()["verified"] is False and "last_verified" not in row()
+    (state, why), (hub, summary) = judged()
+    assert state == "fail" and "never verified" in why and "did not finish" in why
+    assert hub == "unknown" and "did not finish" in summary
+
+    # the full record replaces it
+    record = drill_pinned(tmp_path / "b", Upgrading(), NEW, keep=keep)
+    service_drill.save(path, "lake-catalog", record)
+    assert row()["current_pin"] == "restored" and "writing_verified" not in row()
+    assert judged()[0][0] == "ok"
+
+    # after an earlier pass: a warning, not a silent ok
+    interrupted("c", Dies())
+    (state, why), (hub, summary) = judged()
+    assert state == "warn" and "did not finish" in why
+    assert hub == "warn" and "did not finish" in summary
+
+    # a failure it has not answered stays
+    failing = drill_pinned(tmp_path / "d", Upgrading(bad=["sha256:cccc"]), NEW)
+    service_drill.save(path, "lake-catalog", failing)
+    interrupted("e", Dies())
+    assert judged()[0][0] == "fail" and "current pin failed" in row()["failure"]
+
+
+def test_the_first_restore_s_failure_is_kept_too(tmp_path):
+    kept = []
+    with pytest.raises(KeyboardInterrupt):
+        drill_pinned(tmp_path, Dies(gone=["sha256:aaaa"]), NEW, keep=kept.append)
+    [record] = kept
+    assert record["current_pin"] == "pending" and record["outcome"] == "image-gone"
+    assert record["last_failure"] and "writing_verified" not in record
+
+
+def test_nothing_is_kept_early_when_there_is_no_second_restore(tmp_path):
+    kept = []
+    drill_pinned(tmp_path, Upgrading(), OLD, keep=kept.append)
+    assert kept == []
+
+
+def test_a_record_that_cannot_be_kept_early_does_not_stop_the_drill(tmp_path):
+    def keep(record):
+        raise OSError("disk full")
+
+    record = drill_pinned(tmp_path, Upgrading(), NEW, keep=keep)
+    assert record["verified"] is True and record["current_pin"] == "restored"
 
 
 @pytest.mark.parametrize("method", ["restore", "fingerprint", "serve", "suite"])

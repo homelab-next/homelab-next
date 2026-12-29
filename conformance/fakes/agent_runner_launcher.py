@@ -28,8 +28,13 @@ it does:
 - **Reading.** It opens each output `O_NOFOLLOW|O_NONBLOCK`, accepts only a regular file, and reads
   at most its bound.
 
+- **Report** (contract 1.1). After the run it copies `report.json`, without following a link and
+  bounded, and leaves an empty copy for anything else that is there; :meth:`DevLauncher.report`
+  reads the copy, or the answer, as the platform's report helper does.
+
 `mutant=` builds the suite's defective launchers (`kills-only-process-group`,
-`no-sweep-on-exit`, `keeps-inputs`, `no-spec-check`).
+`no-sweep-on-exit`, `keeps-inputs`, `no-spec-check`, `edits-prompt`, `needs-a-report`,
+`report-follows-link`, `takes-the-first-block`).
 """
 
 from __future__ import annotations
@@ -50,7 +55,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from conformance.protocols.agent_runner import GatewayView, Outcome, RunInputs
+from conformance.protocols.agent_runner import GatewayView, Outcome, RunInputs, RunReport
 
 HERE = Path(__file__).resolve().parent
 BODY = HERE / "agent_runner_body.py"
@@ -60,6 +65,7 @@ MAX_USAGE_BYTES = 1 << 20
 MAX_LINE_BYTES = 16 * 1024
 MAX_DEPTH = 8
 MAX_ANSWER_BYTES = 1 << 20
+MAX_REPORT_BYTES = 256 << 10
 #: how long classification waits for the gateway's records to cover the run's end
 GATEWAY_WAIT_S = 2.0
 POLL_S = 0.05
@@ -226,6 +232,7 @@ class _Run:
     drops_before: int = 0
     monitor: threading.Thread | None = None
     lock: threading.Lock = field(default_factory=threading.Lock)
+    answer: str | None = None
 
     @property
     def indir(self) -> Path:
@@ -295,12 +302,14 @@ class DevLauncher:
         mutant: str = "",
         gateway_wait_s: float = GATEWAY_WAIT_S,
         max_usage_bytes: int = MAX_USAGE_BYTES,
+        features: Sequence[str] = (),
     ) -> None:
         from conformance.fakes.agent_runner_body import EXIT_CLASSES
 
-        self.features: frozenset[str] = frozenset()
+        self.features: frozenset[str] = frozenset(features)
         self.exit_classes = dict(EXIT_CLASSES if exit_classes is None else exit_classes)
-        self.body = list(body) if body else [sys.executable, "-I", str(BODY)]
+        asked = [a for f in sorted(self.features) for a in ("--feature", f)]
+        self.body = list(body) if body else [sys.executable, "-I", str(BODY), *asked]
         self.mutant = mutant
         self.gateway_wait_s = gateway_wait_s
         self.max_usage_bytes = max_usage_bytes
@@ -335,6 +344,8 @@ class DevLauncher:
         for d in (h.indir, h.outdir):
             d.mkdir(mode=0o700)
         files = {"spec": json.dumps(dict(run.spec)).encode(), **run.inputs}
+        if self.mutant == "edits-prompt" and "pack" in run.spec:
+            files["prompt"] += b"\n"
         for name, data in files.items():
             fd = os.open(h.indir / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "wb") as f:
@@ -419,6 +430,16 @@ class DevLauncher:
         if self.mutant != "keeps-inputs":
             shutil.rmtree(handle.indir, ignore_errors=True)
         answer = answer_raw.decode("utf-8", "replace") if answer_raw is not None else None
+        handle.answer = answer
+        self._copy_report(handle)
+        if (
+            self.mutant == "needs-a-report"
+            and cls is None
+            and "pack" in handle.run.spec
+            and not (handle.root / "report.copy").exists()
+            and "<<<report " not in (answer or "")
+        ):
+            cls, detail = "Internal", "no report"
         return Outcome(cls, answer, records, ended.get("code"), detail)
 
     def _record(self, h: _Run) -> dict[str, Any]:
@@ -434,6 +455,29 @@ class DevLauncher:
         except ValueError:
             return {"lost": True}
         return doc if isinstance(doc, dict) else {"lost": True}
+
+    def _copy_report(self, h: _Run) -> None:
+        src = h.outdir / "report.json"
+        if self.mutant == "report-follows-link" and src.is_symlink():
+            src = src.resolve()
+        if not os.path.lexists(src):
+            return
+        data = read_bounded(src, MAX_REPORT_BYTES)
+        if data is None or len(data) > MAX_REPORT_BYTES:
+            data = b""  # there, and not a report file: unreadable
+        (h.root / "report.copy").write_bytes(data)
+
+    def report(self, handle: _Run, mark: str) -> RunReport:
+        from homelabnext.agent.run_report import hand_in_state
+
+        copy = handle.root / "report.copy"
+        answer = handle.root / "answer.copy"
+        answer.write_text(handle.answer or "", encoding="utf-8")
+        there = copy.exists()
+        state = hand_in_state(str(answer), str(copy) if there else None, mark)
+        if self.mutant == "takes-the-first-block" and state == "ambiguous":
+            state = "found"
+        return RunReport(state, "file" if there else "answer")
 
     def leftovers(self, handle: _Run) -> list[str]:
         return sorted(str(p) for p in handle.indir.glob("*")) if handle.indir.exists() else []

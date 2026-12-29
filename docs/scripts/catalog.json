@@ -597,6 +597,42 @@
     },
     {
       "exit": {
+        "0": "not run as a program - the sandbox's analyzer imports it in the analysis guest"
+      },
+      "id": "cape-package-office",
+      "inputs": "the hooks to leave out (cape_analysis_office_exclude_apis)",
+      "installs_to": "/opt/CAPEv2/analyzer/windows/data/packages/doc.py",
+      "kind": "job",
+      "language": "python",
+      "outputs": "the lines \"hnx-open:\" and \"hnx-events:\" in the analysis log; aux/hnx-events.xml of the analysis",
+      "owner": "platform",
+      "path": "modules/cape/roles/cape/templates/package-office.py.j2",
+      "purpose": "CAPE's per-package hook for Office documents on a Windows build the monitor does not fit.",
+      "status": "active",
+      "trigger": [
+        "role:cape"
+      ]
+    },
+    {
+      "exit": {
+        "0": "not run as a program - the sandbox's analyzer imports it in the analysis guest"
+      },
+      "id": "cape-package-pdf",
+      "inputs": "the package and target the analyzer hands to configure()",
+      "installs_to": "/opt/CAPEv2/analyzer/windows/data/packages/pdf.py",
+      "kind": "job",
+      "language": "python",
+      "outputs": "the lines \"hnx-open:\" and \"hnx-events:\" in the analysis log; aux/hnx-events.xml of the analysis",
+      "owner": "platform",
+      "path": "modules/cape/roles/cape/templates/package-pdf.py.j2",
+      "purpose": "CAPE's per-package hook that opens a PDF without the monitor and keeps the guest's events.",
+      "status": "active",
+      "trigger": [
+        "role:cape"
+      ]
+    },
+    {
+      "exit": {
         "0": "done",
         "2": "a refusal (an unreadable or malformed report, a snapshot that does not match its listing, a key leaving the results root)"
       },
