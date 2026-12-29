@@ -16,10 +16,12 @@ Environment=DOCKER_CONFIG=%t/hnx-media-qbittorrent-ban-reset
 # privileges, a read-only file system and no home; AF_UNIX only (the docker socket). No SystemCallFilter
 # and no MemoryDenyWriteExecute: the docker client is a Go binary and neither adds protection against a
 # root-equivalent caller that the socket does not already hand over.
+# the tunnel number at the client's last restart, shared by the two units that use this script
+StateDirectory=hnx-media-tunnel
 # the job's last-run record (role last_run), written on start and on stop; "-+" = a writer problem never
 # fails the job, and the writer runs as root into the root-owned record directory
 ExecStartPre=-+/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ media_automation_last_run_dir }} --group {{ media_automation_last_run_group }} --job timer:media_automation/qbittorrent-ban-reset --unit %n --calendar "*-*-* 12:00:00 UTC" --delay 300
-ExecStart=/usr/local/libexec/homelabnext/hnx-media-qbittorrent-ban-reset --client {{ media_automation_app.compose_app_name }}-qbittorrent-1 --vpn {{ media_automation_app.compose_app_name }}-gluetun-1
+ExecStart=/usr/local/libexec/homelabnext/hnx-media-qbittorrent-ban-reset --client {{ media_automation_app.compose_app_name }}-qbittorrent-1 --vpn {{ media_automation_app.compose_app_name }}-gluetun-1 --state {{ media_automation_tunnel_state_file }}
 ExecStopPost=-+/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ media_automation_last_run_dir }} --group {{ media_automation_last_run_group }} --job timer:media_automation/qbittorrent-ban-reset --unit %n --calendar "*-*-* 12:00:00 UTC" --delay 300
 NoNewPrivileges=yes
 PrivateTmp=yes

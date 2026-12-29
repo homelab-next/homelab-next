@@ -17,7 +17,7 @@ counts:
   module-state-allow: 306
   positive-control-allow: 0
   run-output-lint-allow: 0
-  shared-helpers-allow: 29
+  shared-helpers-allow: 30
   staging-proof-allow: 48
   table-name-allow: 7
   tls-verify-allow: 0
@@ -40,7 +40,7 @@ digests:
   module-state-allow: sha256:be0742c89caf4ef260f728061a3609e9d065221933cc85dc7595b06f832cb87d
   positive-control-allow: sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
   run-output-lint-allow: sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-  shared-helpers-allow: sha256:3ad683deb7d58cfa74e67ea0ddf909d7a38a87af0cc5a8b1730aba7562797bbc
+  shared-helpers-allow: sha256:5fc61a1ce5c8d4db8b2e2aaede507a48e53f277b0d35798f7c28a02d90b24320
   staging-proof-allow: sha256:f1fea2010c0307c39babbfd2baa9c5cb469c49f485fabb43a465f3069845cade
   table-name-allow: sha256:501c50ee95daa111e37eccd0481f6b5e2a7393042d397035b06360b999b32907
   tls-verify-allow: sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855

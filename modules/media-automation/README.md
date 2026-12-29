@@ -145,7 +145,8 @@ can leak), but they stay dead, and their own health checks (inside the stale nam
 (`readlink /proc/self/ns/net` in each) and fails naming the stale client; the web-interface probe catches
 it too. Recovery is the `recover` hook (`tasks_from: recover`): it recreates only the clients that are out
 of step (`up -d --force-recreate --no-deps`); they start again only behind gluetun's health check
-(`depends_on` service_healthy), so the kill-switch holds throughout. Run it after any restart of the VPN
+(`depends_on` service_healthy), so the kill-switch holds throughout. A tunnel rebuilt inside the running VPN
+client leaves the namespaces equal; for that the hook makes the comparison of `tunnel-check` (below). Run it after any restart of the VPN
 client (the status hub's `health` probe is the trigger; a timer for it is not shipped). The containers
 restart with `unless-stopped`: a crash restarts the VPN client first, the clients follow only by recovery.
 The module does not touch gluetun's DNS or IPv6 defaults (no sysctl, no `DOT` setting).
@@ -171,6 +172,7 @@ the first deploy confirms the three units run (`systemctl start` each once).
 | `stalled-repair` | removes and re-searches a torrent with no progress for `media_automation_helper_stall_hours` (24), then clears queue items that can never be imported (below) | hourly (at :17 UTC) |
 | `rename-cleanup` | renames release-style file names to the managers' own naming, then rescans | daily 05:30 |
 | `qbittorrent-ban-reset` | restarts only the torrent client's container so its in-memory banned-peers list is cleared (left alone it grows until every download stalls at "downloading metadata"); skips, exit 0, unless the VPN container is healthy; runs as root for the docker command line | daily 12:00 UTC (05:00 Pacific in winter) |
+| `tunnel-check` | restarts only the torrent client's container after the VPN container rebuilt its tunnel without restarting (the client stays on the old interface and every download stalls with no connections): the number of `tun0` is compared with the one noted at the client's last restart and must be the same at two reads 60 s apart; only while the VPN container is healthy; the `recover` hook makes the same comparison; on when `qbittorrent-ban-reset` is, `media_automation_helper_tunnel_check_enabled: false` removes it | hourly (at :42 UTC) |
 | `gap-search` | off by default: searches for recently aired episodes that are still missing (below) | daily 03:40 |
 
 Why timers and not StackStorm actions: two of the three work on the library's inodes and file names

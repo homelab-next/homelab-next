@@ -46,6 +46,8 @@ media_automation_arr_apps: [sonarr, radarr, lidarr, prowlarr]
 media_automation_downloads_dir: "{{ media_automation_library_path }}/{{ media_automation_downloads_subdir }}"
 media_automation_state_dir: "{{ media_automation_data_root }}/state"
 media_automation_helpers_dir: "{{ media_automation_dir }}/helpers"
+# written by the ban reset, the tunnel check and the recover hook (the units' StateDirectory)
+media_automation_tunnel_state_file: /var/lib/hnx-media-tunnel/state.json
 # what the export leaves out: logs, and the cover art the apps re-download
 # and the folder of a transcode server that is switched off, which stays on disk
 media_automation_export_excludes: >-

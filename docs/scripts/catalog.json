@@ -2775,6 +2775,7 @@
         "timer:media_automation/qbittorrent-ban-reset",
         "timer:media_automation/rename-cleanup",
         "timer:media_automation/stalled-repair",
+        "timer:media_automation/tunnel-check",
         "timer:misp/hnx-misp-audit-export",
         "timer:misp/hnx-misp-indicators",
         "timer:needrestart/check",
@@ -3144,21 +3145,22 @@
     },
     {
       "exit": {
-        "0": "restarted, or skipped because the VPN container is not healthy",
-        "1": "the restart failed"
+        "0": "restarted, nothing to do, or skipped (VPN container not healthy, or something could not be read)",
+        "1": "the restart failed, or the state file could not be written"
       },
       "id": "media-qbittorrent-ban-reset",
-      "inputs": "the two container names (arguments), read through the docker command line",
+      "inputs": "the two container names (arguments), the tunnel's interface number (read through the docker command line), the state file",
       "installs_to": "/usr/local/libexec/homelabnext/hnx-media-qbittorrent-ban-reset",
       "kind": "job",
       "language": "python",
-      "outputs": "one container restart, and journal lines",
+      "outputs": "at most one container restart, the state file, and journal lines",
       "owner": "operator",
       "path": "modules/media-automation/roles/media_automation/files/qbittorrent-ban-reset.py",
-      "purpose": "Restart the torrent client's container once a day so its in-memory banned-peers list is cleared, but only while the VPN container it shares a network with is healthy.",
+      "purpose": "Restart the torrent client's container once a day so its in-memory banned-peers list is cleared, and after the VPN tunnel was rebuilt under it, but only while the VPN container it shares a network with is healthy.",
       "status": "active",
       "trigger": [
         "timer:media_automation/qbittorrent-ban-reset",
+        "timer:media_automation/tunnel-check",
         "role:media_automation"
       ]
     },

@@ -8,6 +8,7 @@ rename helper refuses a name that leaves its folder."""
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import subprocess
 import sys
@@ -286,3 +287,139 @@ def test_ban_reset_does_not_restart_unless_the_vpn_is_healthy(
 def test_ban_reset_fails_when_the_restart_fails(tmp_path, monkeypatch):
     mod, _ = _fake_docker(tmp_path, monkeypatch, "healthy", restart_rc=1)
     assert mod.main(["--client", "c", "--vpn", "v"]) == 1
+
+
+# ----------------------------------------------------------------------------- the tunnel check
+
+OLD, NEW = "2026-01-01T10:00:00.123456789Z", "2026-01-01T12:00:00.5Z"  # client start times
+BUILT = 1767265200  # 2026-01-01T11:00:00Z, between the two
+AFTER = "2026-01-01T13:00:00Z"  # the client's start after a restart by the script
+
+
+class Tunnel:
+    """A fake docker command: the tunnel's number (one answer per read) and the client's start."""
+
+    def __init__(self, mod, numbers=(5,), started=OLD, health=("healthy",), built=BUILT, rc=0):
+        self.numbers, self.started, self.health = list(numbers), started, list(health)
+        self.built, self.rc, self.calls, self.slept = built, rc, [], []
+        mod.docker = self
+
+    def __call__(self, *args):
+        self.calls.append(args)
+        rc, out = 0, ""
+        if args[0] == "restart":
+            rc, self.started = self.rc, AFTER
+        elif args[0] == "exec":
+            assert args[1] == "v" and args[-1].startswith("/sys/class/net/tun0")
+            if args[2] == "cat":
+                out = self.numbers.pop(0) if len(self.numbers) > 1 else self.numbers[0]
+            else:
+                out = self.built
+        elif "Health" in args[2]:
+            out = self.health.pop(0) if len(self.health) > 1 else self.health[0]
+        else:
+            out = self.started
+        rc = 1 if out is None else rc
+        return subprocess.CompletedProcess(args, rc, stdout=f"{out}\n", stderr="boom")
+
+    def restarts(self):
+        return [c for c in self.calls if c[0] == "restart"]
+
+
+def check(tmp_path, state=(4, OLD), flag=True, **kw):
+    """One run; returns (exit code, the fake, the state afterwards)."""
+    mod = load("ban_reset", "qbittorrent-ban-reset.py")
+    path = tmp_path / "state.json"
+    if isinstance(state, str):
+        path.write_text(state)
+    elif state:
+        path.write_text(json.dumps({"ifindex": state[0], "started_at": state[1]}))
+    fake = Tunnel(mod, **kw)
+    argv = ["--client", "c", "--vpn", "v", "--state", str(path)]
+    rc = mod.main(argv + ["--if-tunnel-changed"] * flag, sleep=fake.slept.append)
+    after = None
+    if path.exists():
+        try:
+            d = json.loads(path.read_text())
+            after = (d["ifindex"], d["started_at"]) if "started_at" in d else path.read_text()
+        except ValueError:
+            after = path.read_text()
+    return rc, fake, after
+
+
+def test_tunnel_check_restarts_the_client_after_a_rebuild_that_has_settled(tmp_path):
+    rc, fake, after = check(tmp_path)
+    assert rc == 0 and fake.restarts() == [("restart", "c")] and fake.slept == [60]
+    assert after == (5, AFTER)
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [
+        {"numbers": (5, 6)},  # rebuilt again between the two reads
+        {"numbers": (5, None)},
+        {"health": ("healthy", "unhealthy")},  # unhealthy by the second read
+        {"health": ("unhealthy",)},
+        {"numbers": (None,)},
+        {"numbers": ("x",)},
+        {"started": None},
+        {"state": "not json"},
+        {"state": '{"ifindex": 4}'},
+        {"started": NEW, "built": None},
+        {"started": "soon"},
+    ],
+)
+def test_tunnel_check_restarts_and_writes_nothing_when_unsure(tmp_path, kw, capsys):
+    before = kw.get("state", (4, OLD))
+    rc, fake, after = check(tmp_path, **kw)
+    assert rc == 0 and fake.restarts() == [] and after == before
+    assert "not restarting" in capsys.readouterr().out
+
+
+def test_tunnel_check_leaves_an_unchanged_tunnel_alone(tmp_path):
+    rc, fake, after = check(tmp_path, numbers=(4,))
+    assert rc == 0 and fake.restarts() == [] and fake.slept == [] and after == (4, OLD)
+
+
+def test_tunnel_check_only_writes_the_first_state(tmp_path):
+    rc, fake, after = check(tmp_path, state=None)
+    assert rc == 0 and fake.restarts() == [] and after == (5, OLD)
+
+
+@pytest.mark.parametrize("number", [4, 5])
+def test_tunnel_check_only_notes_a_client_started_after_the_tunnel_was_built(tmp_path, number):
+    rc, fake, after = check(tmp_path, numbers=(number,), started=NEW)
+    assert rc == 0 and fake.restarts() == [] and after == (number, NEW)
+
+
+def test_tunnel_check_needs_no_age_when_the_number_is_the_noted_one(tmp_path):
+    """No rebuild since the note, so any later start is on this tunnel: the folder's time may lag."""
+    rc, fake, after = check(tmp_path, numbers=(4,), started=NEW, built=BUILT + 86400)
+    assert rc == 0 and fake.restarts() == [] and after == (4, NEW)
+
+
+def test_tunnel_check_restarts_a_client_somebody_started_before_the_tunnel_was_built(tmp_path):
+    rc, fake, _ = check(tmp_path, state=(4, "2026-01-01T09:00:00Z"))
+    assert rc == 0 and fake.restarts() == [("restart", "c")]
+
+
+def test_tunnel_check_keeps_the_old_state_when_the_restart_fails(tmp_path):
+    rc, _, after = check(tmp_path, rc=1)
+    assert rc == 1 and after == (4, OLD)
+
+
+def test_the_daily_restart_notes_the_tunnel_number_and_the_new_start(tmp_path):
+    rc, fake, after = check(tmp_path, flag=False)
+    assert rc == 0 and fake.restarts() == [("restart", "c")] and fake.slept == []
+    assert after == (5, AFTER)
+
+
+def test_the_daily_restart_still_happens_when_the_number_cannot_be_read(tmp_path):
+    rc, fake, after = check(tmp_path, flag=False, numbers=(None,))
+    assert rc == 0 and fake.restarts() == [("restart", "c")] and after == (4, OLD)
+
+
+def test_a_state_file_that_cannot_be_written_fails_the_run(tmp_path):
+    (tmp_path / "state.json.tmp").mkdir()
+    rc, _, _ = check(tmp_path, flag=False)
+    assert rc == 1

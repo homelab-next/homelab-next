@@ -1,0 +1,13 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by Ansible (role media_automation). Do not edit.
+[Unit]
+Description=media-automation helper timer: look every hour whether the VPN tunnel was rebuilt under the torrent client
+
+[Timer]
+OnCalendar=*-*-* *:42:00 UTC
+RandomizedDelaySec=300
+Persistent=true
+Unit=hnx-media-automation-tunnel-check.service
+
+[Install]
+WantedBy=timers.target

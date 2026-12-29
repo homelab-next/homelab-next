@@ -45,6 +45,7 @@
 #     - timer:media_automation/qbittorrent-ban-reset
 #     - timer:media_automation/rename-cleanup
 #     - timer:media_automation/stalled-repair
+#     - timer:media_automation/tunnel-check
 #     - timer:misp/hnx-misp-audit-export
 #     - timer:misp/hnx-misp-indicators
 #     - timer:needrestart/check
