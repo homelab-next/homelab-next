@@ -67,6 +67,7 @@ DRAFTS = {
     "status/brief.schema.json",  # PRJ-074: the daily brief document, draft until it has run for real
     "status/fleet_record.schema.json",  # ADR-0035, its first step
     "status/file_results.schema.json",  # the file behind the page "Files handed in"
+    "status/memory_page.schema.json",  # ADR-0070: draft until the memory page has run for real
     "agent/ledger_value.schema.json",  # ADR-0035 step 2: nothing calls the ledger yet
     "telemetry/agent_span.schema.json",  # ADR-0047 step 8: draft until the collector has run for real
 }

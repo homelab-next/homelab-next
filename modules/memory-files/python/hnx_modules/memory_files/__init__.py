@@ -10,4 +10,4 @@
 #   exit:
 #     "0": imported
 """An index of memory kept as markdown files (modules/memory-files/README.md). Read-only: nothing
-here writes into a scanned folder, and no output carries text of a memory."""
+here writes into a scanned folder. Only the ``page`` command prints text of a memory."""

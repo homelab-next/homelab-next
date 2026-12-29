@@ -3,7 +3,7 @@
 
 A person runs it over folders of markdown memory (session memory, per-agent notes, instruction
 files, skills). It counts entries, finds those that stand in several files, and can mark those a
-person should look at. It changes nothing in those folders, and it prints no text of a memory. Off
+person should look at. It changes nothing in those folders; only `page` prints text of a memory. Off
 until a site selects it; no guest, no service, no timer.
 
 ```sh
@@ -13,6 +13,7 @@ python -m hnx_modules.memory_files report --config FILE [--json]  # counts and s
 python -m hnx_modules.memory_files copies --config FILE           # groups of copies, by id
 python -m hnx_modules.memory_files screen --config FILE --metrics FILE [--limit N]
 python -m hnx_modules.memory_files marks  --config FILE [--json]  # what screen said, by id
+python -m hnx_modules.memory_files page   --config FILE           # request in, entries with text out
 ```
 
 Exit 0: done. Exit 2: misconfigured, something cannot be read, or a model call failed.
@@ -39,18 +40,16 @@ run is refused. The index holds ids, hashes, kinds, line ranges, sizes and marks
 Ids and hashes in any output are keyed with the site's key, made on first use; a new key means new
 ids. `report --names` also shows which file each id is (off by default: a name can carry a topic).
 
-**Screen.** It asks the question `memory-entry-fit` once per distinct entry, always loaded and most
-copied first: `belongs`, or why not (`procedure`, `copied`, `instruction`). No confident answer is
-`person`. A new question version asks again. **Not calibrated: a mark is a hint, nothing acts on it.**
-It needs `role_table` (the site's model roles) and `gateway_url` (the gateway that serves them;
-`allow_plaintext: true` if it listens without TLS) in the configuration, starts only when both roles
-stay inside the site, and follows no redirect. The key is read from `HNX_DECIDE_KEY` or `--key-file`.
-`screen` sends at most `calls_per_minute` requests (20) in 60 seconds and waits out an HTTP 429.
+**Screen** ([detail](docs/screen.md)). A model inside the site says of each entry `belongs`, why
+not, or `person`. **Not calibrated: a mark is a hint, nothing acts on it.**
 
-**Where the text goes.** For such a role the gateway runs no prompt check, holds nothing and writes
-no text to its usage log (`orchestrator/internal/gateway/call.go`), but when a backend answers with
-an error, up to 240 bytes of the backend's own message, which may quote the request, go to the
-gateway's log and, for a refused request, its usage record (`upstream.go`, `upstream_error.go`).
+**Page** ([detail](docs/page.md)). `{"want": "marked"}` or `"all"` on standard input gives one JSON
+document with those entries and their text. It writes nothing. As the forced command of one SSH key
+of the folders' owner (`~/.ssh/authorized_keys`, one line):
+
+```text
+restrict,command="/opt/example/venv/bin/python -B -P -m hnx_modules.memory_files page --config /home/example/.config/memory-files/config.yml" ssh-ed25519 <public key of the hub's host> memory-page
+```
 
 **What it does not read.** A link below a scanned folder is not followed. A file that is too large,
 binary, not UTF-8 or changing while read is left out and named by id.

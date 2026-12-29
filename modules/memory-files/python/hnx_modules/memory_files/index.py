@@ -36,7 +36,7 @@ from typing import Any
 from homelabnext._paths import NO_LINKS, escape
 from homelabnext._sqlite import DatabaseError, transaction
 
-from .blocks import split_blocks
+from .blocks import Block, split_blocks
 from .config import Config
 from .sources import MemoryFile, Walk, iter_files
 from .state import StateError, check_private, keyed, load_key, make_private_dir
@@ -314,27 +314,28 @@ class Index:
         marked = self._marked(question)
         return [(h, ids[h]) for (h,) in order if marked.get(h, (None,))[0] != version]
 
-    def marks(self, question: str, version: int) -> tuple[list[dict[str, Any]], int]:
-        """The marked entries of this question version with every place by id, and how many
-        entries have a mark of another version only."""
+    def entries(self, question: str, version: int) -> tuple[list[dict[str, Any]], int]:
+        """Each distinct entry with its places, marked or not (``label`` is None without a mark
+        of this question version), and how many have a mark of another version only. ``hash``,
+        and ``occ`` in a place, are the index's own and stay with the caller."""
         marked = self._marked(question)
         found: dict[str, dict[str, Any]] = {}
         rows = self._all(
-            f"SELECT hash, kind, chars, always, file_id, id, start_line, end_line FROM blocks"
+            f"SELECT hash, kind, chars, always, file_id, id, start_line, end_line, occ FROM blocks"
             f" WHERE {_ENTRIES} ORDER BY file_id, ord",
             (MIN_COPY_CHARS,),
         )
         other = set()
-        for h, kind, chars, always, fid, bid, start, end in rows:
-            if h not in marked:
-                continue
-            of, label, tier = marked[h]
+        for h, kind, chars, always, fid, bid, start, end, occ in rows:
+            of, label, tier = marked.get(h, (None, None, None))
             if of != version:
-                other.add(h)
-                continue
+                if of is not None:
+                    other.add(h)
+                label = tier = None
             entry = found.setdefault(
                 h,
                 {
+                    "hash": h,
                     "entry": public_hash(self.key, h),
                     "label": label,
                     "tier": tier,
@@ -345,10 +346,28 @@ class Index:
                 },
             )
             entry["always_loaded"] = entry["always_loaded"] or bool(always)
-            entry["blocks"].append({"file": fid, "block": bid, "start": start, "end": end})
+            place = {"file": fid, "block": bid, "start": start, "end": end, "occ": occ}
+            entry["blocks"].append(place)
         for entry in found.values():
             entry["files"] = len({b["file"] for b in entry["blocks"]})
         return list(found.values()), len(other)
+
+    def marks(self, question: str, version: int) -> tuple[list[dict[str, Any]], int]:
+        """The marked entries of this question version with every place by id, and how many
+        entries have a mark of another version only."""
+        entries, other = self.entries(question, version)
+        marked = [e for e in entries if e["label"] is not None]
+        for entry in marked:
+            del entry["hash"]
+            for place in entry["blocks"]:
+                del place["occ"]
+        return marked, other
+
+    def not_read(self) -> tuple[int, list[str]]:
+        """How many files the scan left out, and the sources it could not read whole."""
+        ((skipped,),) = self._all("SELECT COUNT(*) FROM skipped")
+        sources = self._all("SELECT source FROM unreadable_sources ORDER BY source")
+        return skipped, [s for (s,) in sources]
 
     def block(self, block_id: str) -> tuple[str, str, int] | None:
         """(file id, plain hash, occurrence) of a block, for :func:`block_text`."""
@@ -414,8 +433,14 @@ def block_text(
         files = dict(files_by_id(config, key, Walk()))
     if fid not in files:
         return None
+    block = blocks_now(config, files[fid]).get((want, occ))
+    return None if block is None else block.text
+
+
+def blocks_now(config: Config, mf: MemoryFile) -> dict[tuple[str, int], Block]:
+    """The blocks ``mf`` holds now, by (plain hash, occurrence); empty when it cannot be read."""
     try:
-        text, _ = read_file(files[fid], config.max_file_bytes)
+        text, _ = read_file(mf, config.max_file_bytes)
     except Skip:
-        return None
-    return next((b.text for b in split_blocks(text) if (b.hash, b.occ) == (want, occ)), None)
+        return {}
+    return {(b.hash, b.occ): b for b in split_blocks(text)}
