@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Fixture memory as runs left it: notes and hypotheses, no pass applied.  Fictional.
+entries:
+  - {scope: core-staff-scorecard, key: close-time, value: Time to close is read from closed_after_h., rung: note}
+  - {scope: core-staff-scorecard, key: close-time-guess, value: Time to close may include the triage wait., rung: hypothesis}
+  - {scope: core-staff-scorecard, key: note-path, value: File the note under findings/core-staff/., rung: note}

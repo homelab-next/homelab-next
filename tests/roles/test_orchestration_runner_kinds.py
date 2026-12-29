@@ -1013,3 +1013,16 @@ def test_a_malformed_recall_setting_is_refused(tmp_path):
     assert fine == (False, ""), fine
     for case, (failed, message) in zip(cases, got, strict=False):
         assert failed and "orchestration_recall" in message, (case, message)
+
+
+@pytest.mark.parametrize("claim", ["1.0", "1.1", "1.2"])
+def test_the_contract_version_is_written_only_when_the_site_claims_more_than_1_0(tmp_path, claim):
+    over = {"orchestration_agent_contract": claim}
+    r = run_role(tmp_path, ROLE, "main", profile_vars(tmp_path, **over), env=agent_env())
+    config = tmp_path / "etc" / "orchestration" / "controller.yaml"
+    if claim == "1.2":
+        assert r.returncode != 0 and not config.exists()
+        return
+    assert r.returncode == 0, r.stdout + r.stderr
+    written = yaml.safe_load(config.read_text())["runner"]["agent"].get("contract_version")
+    assert written == (None if claim == "1.0" else claim)

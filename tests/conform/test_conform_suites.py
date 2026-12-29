@@ -27,7 +27,15 @@ MIN_CHECKS, MAX_CHECKS = 6, 24
 #: ``broker``'s features ``trace-context`` and ``run-budgets`` (ADR-0047) are its run token
 #: admission and budgets, beside ``fleet-stop``
 #: ``records`` 1.2 (ADR-0044) has one scenario per thing the file vault did and one per refusal
-MAX_CHECKS_EXCEPTIONS = {"broker": 27, "inference": 51, "log-pipeline": 25, "records": 77}
+#: ``agent-runner`` 1.1 (ADR-0068 decision 13) has one check per thing the pack and the report
+#: added, and one per thing that must not happen to them
+MAX_CHECKS_EXCEPTIONS = {
+    "agent-runner": 30,
+    "broker": 27,
+    "inference": 51,
+    "log-pipeline": 25,
+    "records": 77,
+}
 
 
 @pytest.mark.static

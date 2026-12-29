@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+memory:
+  fixture: memory_arms/scorecard.memory.yml
+  arms:
+    - {name: "off"}
+    - {name: unconsolidated}
+    - {name: consolidated, pass_role: own-role, pass: memory_arms/scorecard.own-role.pass.yml}
+    - {name: consolidated, pass_role: model_role, pass: memory_arms/scorecard.model-role.pass.yml}
