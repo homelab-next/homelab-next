@@ -1,0 +1,12 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role stackstorm); local changes are overwritten.
+[Unit]
+Description=StackStorm's failed and refused runs to the audit trail (timer)
+
+[Timer]
+OnCalendar={{ stackstorm_failed_runs_oncalendar }}
+RandomizedDelaySec=60
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -173,6 +173,27 @@ stackstorm_events_forward_key_ref: secret:stackstorm/events-ssh-key
 stackstorm_events_forward_remote: ""
 stackstorm_events_forward_user: hnx-st2-events
 #
+# --- the failed-run feed (README.md) ----------------------------------------------------------
+# Failed, timed out, abandoned and refused runs, with their reason, to the audit trail's receiver
+# (module audit-trail; lake table soc.agent_audit). StackStorm forgets an execution after
+# stackstorm_retention_days; the trail keeps it. OFF unless the site turns it on.
+stackstorm_failed_runs_enabled: false
+# https://<receiver>/api/v1/audit/ingest, and the secret:<name> of its ingest key
+stackstorm_failed_runs_ingest_url: ""
+stackstorm_failed_runs_ingest_ref: secret:stackstorm/audit-ingest-key
+stackstorm_failed_runs_oncalendar: "*-*-* *:07/15:00 UTC"
+# how far back the first pass reads
+stackstorm_failed_runs_days: 30
+# refusal reasons that are the design and no failure: a step refused for one makes no row
+stackstorm_failed_runs_ignore_reasons: []
+stackstorm_failed_runs_script: /usr/local/libexec/homelabnext/hnx-st2-failed-runs
+# the runtime release's python (role hnx_runtime), which the program imports the lab's code with
+stackstorm_failed_runs_python: /opt/hnx/current/bin/python
+stackstorm_failed_runs_conf_dir: /etc/hnx-st2-failed-runs
+stackstorm_last_run_dir: /var/lib/homelabnext/last-run
+stackstorm_last_run_group: root
+stackstorm_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run
+#
 # --- the broker link (StackStorm's only way to change anything) --------------------------------
 # The broker has no network listener: a remote caller logs in over SSH as its own user on the broker
 # host, whose key forces a stdio relay to the broker's socket (the broker role's `broker_remote_peers`,

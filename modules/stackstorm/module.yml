@@ -68,6 +68,10 @@ credentials:
     identity: token
     holder: provider
     purpose: the status hub's API key, registered by its hash for a StackStorm user that may only list and view executions
+  - secret: secret:stackstorm/audit-ingest-key
+    identity: token
+    holder: provider
+    purpose: the audit trail's ingest key for the failed-run feed (optional); a site may point stackstorm_failed_runs_ingest_ref at the receiver's own secret instead of a copy
   - secret: secret:stackstorm/events-password
     identity: password
     holder: provider
@@ -124,6 +128,8 @@ contributes:
     - {role: role:stackstorm, hook: readiness}
   docs:
     - file: README.md
+not_state:
+  - {id: failed-runs-position, path: /var/lib/hnx-st2-failed-runs, reason: "where the failed-run feed's next pass starts: lost, it reads its first window again and a resent run is the same row"}
 data:
   - id: database
     kind: database

@@ -325,6 +325,55 @@ argument_specs:
         type: str
         description: The bridge's state directory (systemd StateDirectory hnx-st2-bridge).
         default: /var/lib/hnx-st2-bridge
+      stackstorm_failed_runs_enabled: &fr00
+        type: bool
+        description: "Send failed and refused runs to the audit trail (a timer on this guest)."
+        default: false
+      stackstorm_failed_runs_ingest_url: &fr01
+        type: str
+        description: "The audit trail receiver's ingest URL (https)."
+        default: ''
+      stackstorm_failed_runs_ingest_ref: &fr02
+        type: str
+        description: "secret:<name> of the receiver's ingest key."
+        default: secret:stackstorm/audit-ingest-key
+      stackstorm_failed_runs_oncalendar: &fr03
+        type: str
+        description: "When the feed runs (systemd OnCalendar)."
+        default: '*-*-* *:07/15:00 UTC'
+      stackstorm_failed_runs_days: &fr04
+        type: int
+        description: "How many days back the first pass reads."
+        default: 30
+      stackstorm_failed_runs_ignore_reasons: &fr05
+        type: list
+        description: "Refusal reasons that are by design and make no row."
+        default: []
+        elements: str
+      stackstorm_failed_runs_script: &frs
+        type: str
+        description: "Where the feed's program is installed."
+        default: /usr/local/libexec/homelabnext/hnx-st2-failed-runs
+      stackstorm_failed_runs_python: &frp
+        type: str
+        description: "The runtime python the feed's program imports with."
+        default: /opt/hnx/current/bin/python
+      stackstorm_failed_runs_conf_dir: &fr06
+        type: str
+        description: "The feed's configuration directory (its keys)."
+        default: /etc/hnx-st2-failed-runs
+      stackstorm_last_run_dir: &fr07
+        type: str
+        description: "The shared last-run record directory (role last_run)."
+        default: /var/lib/homelabnext/last-run
+      stackstorm_last_run_group: &fr08
+        type: str
+        description: "The group that may read the last-run records."
+        default: root
+      stackstorm_last_run_writer: &fr09
+        type: str
+        description: "Where the last-run writer is installed."
+        default: /usr/local/libexec/homelabnext/hnx-last-run
       stackstorm_broker_tunnel_enabled: &id062
         type: bool
         description: "Keep the broker link up (a local socket whose every connection is one ssh login to the broker host's stdio relay)."
@@ -488,6 +537,18 @@ argument_specs:
       stackstorm_events_api_prefix: *id059
       stackstorm_bridge_user: *id060
       stackstorm_bridge_state_dir: *id061
+      stackstorm_failed_runs_enabled: *fr00
+      stackstorm_failed_runs_ingest_url: *fr01
+      stackstorm_failed_runs_ingest_ref: *fr02
+      stackstorm_failed_runs_oncalendar: *fr03
+      stackstorm_failed_runs_days: *fr04
+      stackstorm_failed_runs_ignore_reasons: *fr05
+      stackstorm_failed_runs_script: *frs
+      stackstorm_failed_runs_python: *frp
+      stackstorm_failed_runs_conf_dir: *fr06
+      stackstorm_last_run_dir: *fr07
+      stackstorm_last_run_group: *fr08
+      stackstorm_last_run_writer: *fr09
       stackstorm_broker_tunnel_enabled: *id062
       stackstorm_broker_host: *id063
       stackstorm_broker_ssh_user: *id064
@@ -597,6 +658,18 @@ argument_specs:
       stackstorm_events_api_prefix: *id059
       stackstorm_bridge_user: *id060
       stackstorm_bridge_state_dir: *id061
+      stackstorm_failed_runs_enabled: *fr00
+      stackstorm_failed_runs_ingest_url: *fr01
+      stackstorm_failed_runs_ingest_ref: *fr02
+      stackstorm_failed_runs_oncalendar: *fr03
+      stackstorm_failed_runs_days: *fr04
+      stackstorm_failed_runs_ignore_reasons: *fr05
+      stackstorm_failed_runs_script: *frs
+      stackstorm_failed_runs_python: *frp
+      stackstorm_failed_runs_conf_dir: *fr06
+      stackstorm_last_run_dir: *fr07
+      stackstorm_last_run_group: *fr08
+      stackstorm_last_run_writer: *fr09
       stackstorm_broker_tunnel_enabled: *id062
       stackstorm_broker_host: *id063
       stackstorm_broker_ssh_user: *id064
@@ -705,6 +778,18 @@ argument_specs:
       stackstorm_events_api_prefix: *id059
       stackstorm_bridge_user: *id060
       stackstorm_bridge_state_dir: *id061
+      stackstorm_failed_runs_enabled: *fr00
+      stackstorm_failed_runs_ingest_url: *fr01
+      stackstorm_failed_runs_ingest_ref: *fr02
+      stackstorm_failed_runs_oncalendar: *fr03
+      stackstorm_failed_runs_days: *fr04
+      stackstorm_failed_runs_ignore_reasons: *fr05
+      stackstorm_failed_runs_script: *frs
+      stackstorm_failed_runs_python: *frp
+      stackstorm_failed_runs_conf_dir: *fr06
+      stackstorm_last_run_dir: *fr07
+      stackstorm_last_run_group: *fr08
+      stackstorm_last_run_writer: *fr09
       stackstorm_broker_tunnel_enabled: *id062
       stackstorm_broker_host: *id063
       stackstorm_broker_ssh_user: *id064
@@ -813,6 +898,18 @@ argument_specs:
       stackstorm_events_api_prefix: *id059
       stackstorm_bridge_user: *id060
       stackstorm_bridge_state_dir: *id061
+      stackstorm_failed_runs_enabled: *fr00
+      stackstorm_failed_runs_ingest_url: *fr01
+      stackstorm_failed_runs_ingest_ref: *fr02
+      stackstorm_failed_runs_oncalendar: *fr03
+      stackstorm_failed_runs_days: *fr04
+      stackstorm_failed_runs_ignore_reasons: *fr05
+      stackstorm_failed_runs_script: *frs
+      stackstorm_failed_runs_python: *frp
+      stackstorm_failed_runs_conf_dir: *fr06
+      stackstorm_last_run_dir: *fr07
+      stackstorm_last_run_group: *fr08
+      stackstorm_last_run_writer: *fr09
       stackstorm_broker_tunnel_enabled: *id062
       stackstorm_broker_host: *id063
       stackstorm_broker_ssh_user: *id064
@@ -921,6 +1018,18 @@ argument_specs:
       stackstorm_events_api_prefix: *id059
       stackstorm_bridge_user: *id060
       stackstorm_bridge_state_dir: *id061
+      stackstorm_failed_runs_enabled: *fr00
+      stackstorm_failed_runs_ingest_url: *fr01
+      stackstorm_failed_runs_ingest_ref: *fr02
+      stackstorm_failed_runs_oncalendar: *fr03
+      stackstorm_failed_runs_days: *fr04
+      stackstorm_failed_runs_ignore_reasons: *fr05
+      stackstorm_failed_runs_script: *frs
+      stackstorm_failed_runs_python: *frp
+      stackstorm_failed_runs_conf_dir: *fr06
+      stackstorm_last_run_dir: *fr07
+      stackstorm_last_run_group: *fr08
+      stackstorm_last_run_writer: *fr09
       stackstorm_broker_tunnel_enabled: *id062
       stackstorm_broker_host: *id063
       stackstorm_broker_ssh_user: *id064
@@ -1033,6 +1142,18 @@ argument_specs:
       stackstorm_events_api_prefix: *id059
       stackstorm_bridge_user: *id060
       stackstorm_bridge_state_dir: *id061
+      stackstorm_failed_runs_enabled: *fr00
+      stackstorm_failed_runs_ingest_url: *fr01
+      stackstorm_failed_runs_ingest_ref: *fr02
+      stackstorm_failed_runs_oncalendar: *fr03
+      stackstorm_failed_runs_days: *fr04
+      stackstorm_failed_runs_ignore_reasons: *fr05
+      stackstorm_failed_runs_script: *frs
+      stackstorm_failed_runs_python: *frp
+      stackstorm_failed_runs_conf_dir: *fr06
+      stackstorm_last_run_dir: *fr07
+      stackstorm_last_run_group: *fr08
+      stackstorm_last_run_writer: *fr09
       stackstorm_broker_tunnel_enabled: *id062
       stackstorm_broker_host: *id063
       stackstorm_broker_ssh_user: *id064

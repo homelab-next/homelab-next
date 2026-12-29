@@ -2831,6 +2831,7 @@
         "timer:rkhunter/scan",
         "timer:searxng/canary",
         "timer:source_census/source-census-run",
+        "timer:stackstorm/hnx-st2-failed-runs",
         "timer:status_hub/hnx-hub-collect",
         "timer:status_hub/hnx-hub-login-token",
         "timer:status_hub/hnx-hub-pull",
@@ -4390,6 +4391,27 @@
       "status": "active",
       "trigger": [
         "make:helpers-lint"
+      ]
+    },
+    {
+      "exit": {
+        "0": "every failed or refused run was sent, there was none, or the receiver was away for no more than 3 passes",
+        "1": "StackStorm could not be read, the receiver refused an event or was away for more than 3 passes",
+        "2": "a missing argument"
+      },
+      "id": "st2-failed-runs",
+      "inputs": "--url, --key-secret secret:<name> (an API key that may list and view), --ingest-url, --ingest-key-secret, --state-file, [--days N] [--ignore-reason R] [--allow-plaintext]; the keys in the environment under the secrets' names; runs under the hnx runtime release python",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-st2-failed-runs",
+      "kind": "job",
+      "language": "python",
+      "outputs": "one POST per failed or refused run to the receiver; the state file (where the next pass starts, what was sent); one line of counts on stdout",
+      "owner": "platform",
+      "path": "modules/stackstorm/roles/stackstorm/files/hnx_st2_failed_runs.py",
+      "purpose": "Copy StackStorm's failed, timed out, abandoned and refused runs, with their screened reason, to the audit trail's receiver (lake table soc.agent_audit).",
+      "status": "active",
+      "trigger": [
+        "timer:stackstorm/hnx-st2-failed-runs",
+        "role:stackstorm"
       ]
     },
     {
