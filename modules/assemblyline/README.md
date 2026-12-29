@@ -68,14 +68,14 @@ which run beside the compose project, and the disk is this module's own choice: 
   channel.
 * **Results.** `hnx-al-export results` (a timer, every 15 minutes, reporting its runs through the shared last-run writer) writes one JSON per completed
   submission to `<data root>/results/<sid>.json`: `sid`, `sha256` (and `files`), `max_score`, `verdict`,
-  `services_run`, `started_utc`, `ended_utc`. The verdict bands are this lab's mapping of the score
+  `services_run`, `started_utc`, `ended_utc`, and `sandbox` where the CAPE service is on (below). The verdict bands are this lab's mapping of the score
   (`assemblyline_verdict_*`: 100 suspicious, 500 highly suspicious, 1000 malicious). The lab's lake
   and vault take these files from there; **the files themselves never leave the guest** unless the
   handoff below is turned on.
 * **Triage log** (off unless `assemblyline_triage_log_path` is set). The results timer also appends one line per
   submission first seen running and one when it is finished:
   `{"hnx_triage": {sha12, sid, score, verdict, submitted_utc, completed_utc, running, account}}`. `account` is the
-  submitter if `assemblyline_triage_log_accounts` names it, else `other`. A submission with a field of the wrong form
+  submitter if `assemblyline_triage_log_accounts` names it, else `other`. A finished line may also carry `sandbox` (below). A submission with a field of the wrong form
   gets no line and is counted in the run's summary; no file name, address or other text of the appliance is written.
   At most 50 lines a run; the rest wait for the next. File mode 0640, rotated by logrotate (7 files; the guest needs
   the `logrotate` package). The state (`<data root>/triage-log-state.json`) may be lost: lines of the look-back window
@@ -84,6 +84,16 @@ which run beside the compose project, and the disk is this module's own choice: 
   that hard limit the oldest is forgotten, and the next query that returns it (still running, submitted in the last
   day) writes a second `running` line for it. While more than 2000 are running at once these repeats go on, run after
   run; submissions that never finish also fill the list, and are forgotten first when they are the oldest.
+* **What the sandbox did** (`sandbox`, in new summaries and finished lines; absent when the CAPE service is not
+  installed or is disabled, `null` when it cannot be told). A finished submission may hold files that never ran, and its
+  score then says nothing about what they do. The block counts the files of the submission: `ran` (the result lists
+  processes; a clean or an empty result alone is no proof); `not_run` (sent, but did not run); `no_program` (the part of `not_run` with no program to open it); `not_taken` (a kind the sandbox does
+  not take; images, plain text, metadata, empty files and mail wrappers are not counted); `not_sent` (a kind it takes,
+  but not sent: files that come out of a run, or a submission without the sandbox). `missing` lists what was not there:
+  `word`, `excel`, `powerpoint`, `onenote`, `pdf-reader`, `other`. No text of the appliance is in it. A summary that
+  already exists does not get the block. The first run after this change writes the finished submissions of the
+  look-back window to the triage log once more, now with it (at most 50 lines a run); a reader takes the last line of
+  a `sid`. Update the hub first: an older one drops lines that carry the block.
 * **Remove.** The final results pass and the exit copy (`export/<stamp>/results/` with a
   `listing.jsonl` of key, size and sha256) are written first (`export_first`), then the containers are
   removed and the generated env files and the handoff key deleted. The data root and the secret

@@ -45,7 +45,9 @@ with open(os.environ["FAKE_LOG"], "a") as fh:
     fh.write(" ".join(sys.argv[1:]) + "\\n")
 if "state:submitted" in code:
     mode = "running"
-if "FAKE_ROWS_" + mode in os.environ:
+if "HNX_SIDS" in code:
+    mode = "sandbox"
+if "FAKE_ROWS_" + mode in os.environ and os.path.exists(os.environ["FAKE_ROWS_" + mode]):
     sys.stdout.write(open(os.environ["FAKE_ROWS_" + mode]).read())
 """
 FAKE_RSYNC = """#!/usr/bin/env python3
@@ -94,6 +96,7 @@ def box(tmp_path):
         PATH=f"{bindir}{os.pathsep}{os.environ['PATH']}",
         FAKE_LOG=str(tmp_path / "docker.log"),
         FAKE_RSYNC_LOG=str(tmp_path / "rsync.log"),
+        FAKE_ROWS_sandbox=str(tmp_path / "rows-sandbox"),
     )
 
     def run(cmd, rows=None, *extra, running_rows=None):
@@ -318,7 +321,8 @@ def test_an_empty_triage_path_changes_nothing(box):
     assert without.stdout == with_empty.stdout == "results: 1 written, 0 already present\n"
     assert with_empty.stderr == without.stderr == ""
     assert (Path(cfg["results_dir"]) / "1abcDEF.json").read_bytes() == summary
-    assert len((tmp / "docker.log").read_text().splitlines()) == 1  # no second query
+    # the results and the sandbox query, none for the triage log
+    assert len((tmp / "docker.log").read_text().splitlines()) == 2
     assert not state.exists() and not (tmp / "triage.log").exists()
     assert sorted(p.name for p in tmp.iterdir()) == sorted([*before, "docker.log"])
 
@@ -383,7 +387,7 @@ def test_an_unreadable_state_file_counts_as_lost(triage):
     state.write_text("not json")
     r = go(finished=[done()])
     assert "unreadable" in r.stderr and len(lines()) == 1
-    assert json.loads(state.read_text()) == {"running": [], "finished": [sid_of(1)]}
+    assert json.loads(state.read_text()) == {"form": 2, "running": [], "finished": [sid_of(1)]}
 
 
 def test_at_most_fifty_lines_a_run_running_and_finished_together(triage):
@@ -438,7 +442,7 @@ def test_a_deeply_nested_state_file_counts_as_lost(triage):
     state.write_text("[" * 200_000 + "]" * 200_000)
     r = go(finished=[done()])
     assert "the state file is unreadable" in r.stderr and len(lines()) == 1
-    assert json.loads(state.read_text()) == {"running": [], "finished": [sid_of(1)]}
+    assert json.loads(state.read_text()) == {"form": 2, "running": [], "finished": [sid_of(1)]}
 
 
 def test_a_state_file_that_cannot_be_opened_counts_as_lost(tmp_path, monkeypatch, capsys):
@@ -651,3 +655,284 @@ def test_a_row_without_a_whole_score_is_left_out_and_counted_not_quoted(box, sco
     assert json.loads((out / "3mnoPQR.json").read_text())["max_score"] == 150
     assert r.stdout == "results: 2 written, 0 already present\n"
     assert r.stderr == "1 rows left out: max_score is no whole number\n"
+
+
+# ---------------------------------------------------------------- what the sandbox did
+def load_script():
+    spec = importlib.util.spec_from_file_location("hnx_al_export", SCRIPT)
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    return script
+
+
+DID_NOT = {"title_text": "Sample Did Not Execute", "body": "No program available"}
+RAN = {"title_text": "Processes", "body": "[]"}
+EVERY_RUN = "No module named 'pil'"
+
+
+def errors_section(*lines):
+    return {"title_text": "Analysis Errors", "body": "\n".join((EVERY_RUN, *lines))}
+
+
+def ask(monkeypatch, capsys, files, service="default", sids=("s1",)):
+    """Run QUERY_SANDBOX on a small datastore. ``files``: {sha: (type, sections, error)}."""
+    if service == "default":
+        service = {"enabled": True, "accepts": "executable/.*|document/.*", "rejects": ""}
+    results, errors, docs, types_ = [], [], {}, {}
+    for sha, (kind, sections, error) in files.items():
+        types_[sha] = None if kind is None else {"type": kind}
+        results.append(f"{sha}.Extract.v1.c0.e")
+        if sections == "empty":
+            results.append(f"{sha}.CAPE.v1.c0.e")
+        elif sections is not None:
+            results.append(f"{sha}.CAPE.v1.c0")
+            docs[f"{sha}.CAPE.v1.c0"] = (
+                None if sections == "gone" else {"result": {"sections": sections}}
+            )
+        if error:
+            errors.append(f"{sha}.CAPE.v1.c0.e30")
+    sub = {"files": [{"sha256": next(iter(files))}], "results": results, "errors": errors}
+
+    def table(rows):
+        return types.SimpleNamespace(get_if_exists=lambda key, as_obj=True: rows.get(key))
+
+    def get_service(name, as_obj=True):
+        assert name == "CAPE"
+        if service == "raises":
+            raise KeyError(name)
+        return service
+
+    ds = types.SimpleNamespace(
+        submission=table({"s1": sub}), result=table(docs), file=table(types_),
+        get_service_with_delta=get_service,
+    )  # fmt: skip
+    common = types.ModuleType("assemblyline.common")
+    common.forge = types.SimpleNamespace(get_datastore=lambda: ds)
+    monkeypatch.setitem(sys.modules, "assemblyline", types.ModuleType("assemblyline"))
+    monkeypatch.setitem(sys.modules, "assemblyline.common", common)
+    monkeypatch.setenv("HNX_SIDS", json.dumps(list(sids)))
+    exec(compile(load_script().QUERY_SANDBOX, "QUERY_SANDBOX", "exec"), {})
+    rows = [json.loads(ln) for ln in capsys.readouterr().out.splitlines()]
+    assert [r["sid"] for r in rows] == list(sids)
+    return rows[0]["sandbox"]
+
+
+def block(**kw):
+    counts = dict.fromkeys(("ran", "not_run", "no_program", "not_taken", "not_sent"), 0)
+    return {**counts, "missing": [], **kw}
+
+
+@pytest.mark.parametrize(
+    ("lines", "word"),
+    [
+        (["Unable to find any winword.exe executable",
+          "Error: unable to find any wordview.exe executable"], "word"),
+        (["Unable to find any acrord32.exe executable",
+          "unable to find any acrobat.exe executable"], "pdf-reader"),
+        (["Unable to find any EXCEL.exe executable"], "excel"),
+        (["Unable to find any powerpnt.exe executable"], "powerpoint"),
+        (["Unable to find any onenote.exe executable"], "onenote"),
+        (["Unable to find any secretviewer.exe executable"], "other"),
+    ],
+)  # fmt: skip
+def test_a_run_without_its_program_is_not_run_and_named_by_our_word(
+    monkeypatch, capsys, lines, word
+):
+    files = {"a": ("document/office/word", [errors_section(*lines), RAN, DID_NOT], False)}
+    got = ask(monkeypatch, capsys, files)
+    assert got == block(not_run=1, no_program=1, missing=[word])
+    assert "secretviewer" not in json.dumps(got)
+
+
+def test_the_error_section_alone_says_nothing(monkeypatch, capsys):
+    lines = errors_section("Unable to find any winword.exe executable")
+    files = {
+        "a": ("document/x", [lines, RAN], False),
+        "b": ("document/x", [RAN], True),
+    }
+    assert ask(monkeypatch, capsys, files) == block(ran=2)
+
+
+def test_a_clean_result_without_processes_is_no_proof_of_a_run(monkeypatch, capsys):
+    # the service completes with one of these when no analysis took place
+    files = {
+        "a": ("document/x", "empty", False),
+        "b": ("document/x", [], False),
+        "c": ("document/x", [{"title_text": "Requested Image Does Not Exist"}], False),
+    }
+    assert ask(monkeypatch, capsys, files) == block(not_run=3)
+
+
+def test_not_run_without_a_missing_program_and_by_an_error_alone(monkeypatch, capsys):
+    files = {
+        "a": ("document/x", [DID_NOT, errors_section()], False),
+        "b": ("document/x", None, True),
+    }
+    assert ask(monkeypatch, capsys, files) == block(not_run=2)
+
+
+@pytest.mark.parametrize(
+    "kind",
+    ["image/png", "text/plain", "metadata/x", "empty", "document/email", "document/office/email"],
+)
+def test_a_kind_that_needs_no_mention_is_not_counted(monkeypatch, capsys, kind):
+    service = {"enabled": True, "accepts": "executable/.*", "rejects": "empty|metadata/.*"}
+    assert ask(monkeypatch, capsys, {"a": (kind, None, False)}, service) == block()
+
+
+def test_not_taken_and_accepted_but_not_sent(monkeypatch, capsys):
+    files = {
+        "a": ("executable/windows/pe32", None, False),
+        "b": ("archive/zip", None, False),
+        "c": ("text/json", None, False),
+        "d": ("executable/refused", None, False),
+    }
+    service = {"enabled": True, "accepts": "executable/.*", "rejects": "executable/refused"}
+    assert ask(monkeypatch, capsys, files, service) == block(not_sent=1, not_taken=3)
+
+
+@pytest.mark.parametrize(
+    "service", [None, "raises", {"enabled": False, "accepts": ".*", "rejects": ""}]
+)
+def test_without_the_sandbox_service_there_is_no_block(monkeypatch, capsys, service):
+    assert ask(monkeypatch, capsys, {"a": ("document/x", [], False)}, service) is None
+
+
+@pytest.mark.parametrize(
+    "files", [{"a": ("document/x", "gone", False)}, {"a": (None, None, False)}]
+)
+def test_an_unreadable_document_is_said_to_be_unknown(monkeypatch, capsys, files):
+    assert ask(monkeypatch, capsys, files) == "unknown"
+
+
+def test_a_missing_submission_is_said_to_be_unknown(monkeypatch, capsys):
+    files = {"a": ("document/x", [RAN], False)}
+    assert ask(monkeypatch, capsys, files, sids=("gone",)) == "unknown"
+
+
+def answers(tmp, *rows):
+    # what the fake appliance says to the sandbox query from now on
+    (tmp / "rows-sandbox").write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+
+def sandbox_asks(tmp) -> int:
+    return (tmp / "docker.log").read_text().count("HNX_SIDS")
+
+
+GOT = block(not_run=1, no_program=1, missing=["word"])
+
+
+def test_the_block_reaches_the_line_and_the_summary_and_is_asked_only_when_new(triage, box):
+    tmp, cfg, _ = box
+    go, lines, _, _ = triage
+    answers(tmp, {"sid": sid_of(1), "sandbox": GOT}, {"sid": sid_of(2), "sandbox": None})
+    go(finished=[done(1), done(2)], running=[live(3)])
+    by_sid = {x["sid"]: x for x in lines()}
+    assert by_sid[sid_of(1)]["sandbox"] == GOT
+    assert list(by_sid[sid_of(1)]) == [*LINE_KEYS, "sandbox"]
+    assert "sandbox" not in by_sid[sid_of(2)] and "sandbox" not in by_sid[sid_of(3)]
+    out = Path(cfg["results_dir"])
+    assert json.loads((out / f"{sid_of(1)}.json").read_text())["sandbox"] == GOT
+    assert "sandbox" not in json.loads((out / f"{sid_of(2)}.json").read_text())
+    assert sandbox_asks(tmp) == 1
+    go(finished=[done(1), done(2)])
+    assert sandbox_asks(tmp) == 1
+
+
+def test_a_summary_alone_gets_the_block(box):
+    tmp, cfg, run = box
+    answers(tmp, {"sid": "1abcDEF", "sandbox": GOT})
+    assert run("results", [row()]).returncode == 0
+    summary = Path(cfg["results_dir"]) / "1abcDEF.json"
+    assert json.loads(summary.read_text())["sandbox"] == GOT
+    assert run("results", [row()]).returncode == 0
+    assert sandbox_asks(tmp) == 1
+
+
+def test_a_line_still_to_be_written_is_asked_about_again(triage, box):
+    tmp, _, _ = box
+    go, lines, _, _ = triage
+    finished = [done(n) for n in range(60)]
+    answers(tmp, *({"sid": sid_of(n), "sandbox": GOT} for n in range(60)))
+    go(finished)
+    go(finished)
+    assert len(lines()) == 60 and all(x["sandbox"] == GOT for x in lines())
+    go(finished)
+    assert sandbox_asks(tmp) == 2
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {**GOT, "ran": 1.0},
+        {**GOT, "ran": True},
+        {**GOT, "ran": -1},
+        {**GOT, "ran": 100_001},
+        {**GOT, "no_program": 2},
+        {**GOT, "missing": []},
+        {**GOT, "no_program": 0},
+        {**GOT, "missing": ["foo.doc"]},
+        {**GOT, "missing": ["word", "excel"]},
+        {**GOT, "missing": ["word", "word"]},
+        {**GOT, "missing": [["word"]]},
+        {**GOT, "name": "foo.doc"},
+        "foo.doc",
+        "unknown",
+    ],
+)
+def test_a_bad_block_reads_as_not_known_and_is_not_quoted(triage, box, bad):
+    tmp, cfg, _ = box
+    go, lines, _, _ = triage
+    answers(tmp, {"sid": sid_of(1), "sandbox": bad})
+    r = go(finished=[done(1)])
+    assert r.stderr == "sandbox: 1 submission(s) written as not known\n"
+    assert list(lines()[0]) == [*LINE_KEYS, "sandbox"] and lines()[0]["sandbox"] is None
+    summary = (Path(cfg["results_dir"]) / f"{sid_of(1)}.json").read_text()
+    assert json.loads(summary)["sandbox"] is None and "foo.doc" not in summary + r.stdout
+
+
+def test_a_failing_sandbox_query_costs_the_block_only(triage, box):
+    tmp, cfg, _ = box
+    go, lines, _, _ = triage
+    _script(
+        tmp / "bin" / "docker",
+        FAKE_DOCKER + 'if mode == "sandbox":\n    sys.exit("Traceback: foo.doc")\n',
+    )
+    r = go(finished=[done(1)])
+    assert r.stderr == "sandbox: the query failed; written as not known\n"
+    assert lines()[0]["sandbox"] is None
+    summary = Path(cfg["results_dir"]) / f"{sid_of(1)}.json"
+    assert json.loads(summary.read_text())["sandbox"] is None
+
+
+def test_the_sids_are_asked_in_parts(monkeypatch):
+    script = load_script()
+    asked = []
+
+    def fake(compose, code, env, quiet=False):
+        asked.append(json.loads(env["HNX_SIDS"]))
+        assert quiet and len(env["HNX_SIDS"]) < 128 * 1024
+        return iter(())
+
+    monkeypatch.setattr(script, "stream", fake)
+    sids = [f"{n:064d}" for n in range(1201)]
+    assert script.sandbox_blocks("c", sids) == {}
+    assert [len(p) for p in asked] == [500, 500, 201] and [
+        s for part in asked for s in part
+    ] == sids
+
+
+def test_an_old_state_logs_the_finished_once_more_and_only_once(triage):
+    go, lines, _, state = triage
+    finished = [done(n) for n in range(120)]
+    state.write_text(
+        json.dumps({"running": [sid_of(500)], "finished": [sid_of(n) for n in range(120)]})
+    )
+    for _ in range(5):
+        go(finished, [live(500)])
+    assert sorted(x["sid"] for x in lines()) == sorted(sid_of(n) for n in range(120))
+    kept = json.loads(state.read_text())
+    assert kept["form"] == 2 and kept["running"] == [sid_of(500)]
+    # the script before this form reads these two lists and nothing else
+    assert all(isinstance(s, str) for s in kept["running"] + kept["finished"])
+    assert len(kept["finished"]) == 120

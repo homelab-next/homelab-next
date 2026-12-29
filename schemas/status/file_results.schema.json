@@ -29,6 +29,11 @@
     }
   },
   "$defs": {
+    "count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100000
+    },
     "time": {
       "type": "string",
       "pattern": "^[12][0-9]{3}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$(?!\\n)",
@@ -90,6 +95,25 @@
         "account": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9_-]{0,31}$(?!\\n)"
+        },
+        "sandbox": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "description": "What the malware sandbox did with the files of a finished submission (the handed-in file and those taken out of it). Absent when there is no sandbox, null when it cannot be told. A reader also checks that no_program is not more than not_run, and that missing is empty exactly when no_program is 0.",
+          "required": ["ran", "not_run", "no_program", "not_taken", "not_sent", "missing"],
+          "properties": {
+            "ran": {"$ref": "#/$defs/count", "description": "Files that ran in the sandbox: their result lists processes."},
+            "not_run": {"$ref": "#/$defs/count", "description": "Files sent to it that did not run."},
+            "no_program": {"$ref": "#/$defs/count", "description": "Of not_run, those the sandbox had no program to open with."},
+            "not_taken": {"$ref": "#/$defs/count", "description": "Files of a kind it does not take (images, plain text, metadata, empty files and mail wrappers are not counted)."},
+            "not_sent": {"$ref": "#/$defs/count", "description": "Files of a kind it takes that were not sent to it."},
+            "missing": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {"enum": ["word", "excel", "powerpoint", "onenote", "pdf-reader", "other"]},
+              "description": "The kinds of program that were missing."
+            }
+          }
         }
       },
       "if": {
@@ -103,7 +127,8 @@
         "properties": {
           "completed_utc": {
             "type": "null"
-          }
+          },
+          "sandbox": false
         }
       },
       "else": {

@@ -1184,6 +1184,13 @@ jq -s '{schema: "homelabnext.file_results/1", written_at: (now | todate),
 
 - **The file is untrusted.** Each line is checked field by field; a line that fails, or that has a
   time still to come, is dropped and counted, and nothing of it is shown.
+- A finished line may carry `sandbox`: what the malware sandbox did with the files (module README);
+  `null` means that it could not be told, and the card says so.
+  Install the hub before the module: an older hub drops lines that carry the block.
+- When a file was sent to the sandbox and did not run, the card says **not run**. The verdict word
+  stands beside it only from 100 (suspicious) up, never "informative" or "safe". The card says what
+  was missing, and a line at the top names the missing programs once. When the same file ran in a
+  later submission, the older card says so.
 - The verdict word is computed from the score: 1000 malicious, 500 highly suspicious, 100
   suspicious, 0 informative, below 0 safe. These are the module's defaults; a changed
   `assemblyline_verdict_*` does not reach the page.
