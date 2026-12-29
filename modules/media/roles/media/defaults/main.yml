@@ -51,6 +51,10 @@ media_transcode_tmpfs_size: 8589934592
 # never pauses it: with the tmpfs on, the tmpfs must then hold a whole film. A change restarts the
 # server. With the tmpfs off, true leaves the server's own setting as it is.
 media_transcode_throttling: true
+# converted films in the tmpfs that no app reads any more (one that was cut off, with the pausing off) are
+# removed after this many minutes by a timer that runs every 5 (5 minutes when less than a quarter of the
+# tmpfs is free). 0 = off, nothing installed; else 10 to 1440. Without a tmpfs nothing is installed.
+media_transcode_leftover_minutes: 60
 # Jellyfin's per-library realtime monitor (EnableRealtimeMonitor in each library's options.xml): the
 # server sees new files at once instead of at its 12-hourly scan. "keep" (default) touches nothing;
 # "on" or "off" sets every library that has a media folder; when something differs the server is

@@ -1,0 +1,11 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role media); local changes are overwritten.
+[Unit]
+Description=homelabnext clearing of leftover converted films, every 5 minutes (role media)
+
+[Timer]
+OnCalendar=*-*-* *:0/5:00 UTC
+RandomizedDelaySec=30
+
+[Install]
+WantedBy=timers.target

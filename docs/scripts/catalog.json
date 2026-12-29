@@ -2769,6 +2769,7 @@
         "timer:lake_writer/lake-writer",
         "timer:lake_writer/lake-writer-health",
         "timer:lynis/scan",
+        "timer:media/hnx-media-leftover-streams",
         "timer:media/hnx-media-new-files",
         "timer:media_automation/cleanup-downloads",
         "timer:media_automation/gap-search",
@@ -3122,6 +3123,26 @@
       "trigger": [
         "timer:media_automation/gap-search",
         "role:media_automation"
+      ]
+    },
+    {
+      "exit": {
+        "0": "done, or nothing to look at (the container is not running, or it has no such folder)",
+        "2": "usage error, or it could not look or could not remove (the reason on stderr)"
+      },
+      "id": "media-leftover-streams",
+      "inputs": "--compose FILE --service NAME --transcode PATH --minutes N [--dry-run] [--now EPOCH] [--proc DIR] [--docker CMD]; asks docker for the container's main process, reads /proc",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-media-leftover-streams",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "removes leftover stream files; one line with the number of streams, MB removed and MB free, never a file name",
+      "owner": "platform",
+      "path": "modules/media/roles/media/files/hnx_media_leftover_streams.py",
+      "purpose": "Remove converted films from the media server's transcode folder once nobody reads them, so an app that was cut off cannot leave the folder full.",
+      "status": "active",
+      "trigger": [
+        "timer:media/hnx-media-leftover-streams",
+        "role:media"
       ]
     },
     {

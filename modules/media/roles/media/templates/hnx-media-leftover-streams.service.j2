@@ -1,0 +1,40 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role media); local changes are overwritten.
+[Unit]
+Description=homelabnext converted films nobody reads any more (role media)
+
+[Service]
+Type=oneshot
+# the job's last-run record (role last_run); "-+" = a writer problem never fails the job, and the writer
+# runs outside this unit's sandbox
+ExecStartPre=-+/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ media_last_run_dir }} --group {{ media_last_run_group }} --job timer:media/hnx-media-leftover-streams --unit %n --calendar "*-*-* *:0/5:00 UTC" --delay 30
+ExecStart=/usr/local/libexec/homelabnext/hnx-media-leftover-streams --compose {{ media_dir }}/docker-compose.yml --service media --transcode {{ media_transcode_path }} --minutes {{ media_transcode_leftover_minutes | int }}
+ExecStopPost=-+/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ media_last_run_dir }} --group {{ media_last_run_group }} --job timer:media/hnx-media-leftover-streams --unit %n --calendar "*-*-* *:0/5:00 UTC" --delay 30
+Nice=10
+TimeoutStartSec=240
+MemoryMax=256M
+NoNewPrivileges=yes
+# looks into the container's processes (their root and open files); the folder is world-writable and
+# root's own, so removing from it needs nothing more
+CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+# docker is asked over its local socket
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service

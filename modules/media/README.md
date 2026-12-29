@@ -68,6 +68,8 @@ library's real source; those live in the private overlay.
     `media_transcode_throttling: false` and give the encoder room for whole films: a tmpfs larger than
     the largest film (for several viewers, their films together), or `media_transcode_tmpfs_size: 0`
     and the disk. A change of the value restarts the server.
+    An app that is cut off leaves its converted film in the tmpfs, because the server's own timers leave a finished conversion alone.
+    A timer (`hnx-media-leftover-streams`, every 5 minutes) removes it once nothing has had it open or read or written it for `media_transcode_leftover_minutes` (default 60, 10 to 1440, `0` off), or for 5 minutes, oldest first, while less than a quarter of the tmpfs is free. A film paused for longer than that goes on all the same: the server converts it again from that point.
   - **RAM sizing rule.** tmpfs pages are charged to the container's memory cgroup (and so to the
     module's slice and the guest's RAM): `media_mem_limit` must be at least the tmpfs size plus 256 MiB
     (`/tmp`) plus 2 GiB for the server and the encoder (validation refuses less; default `12g` for the

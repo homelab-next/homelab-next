@@ -256,6 +256,8 @@ media_config_links_script: |
 # the clock the ages are measured against, in seconds since the epoch; 0 = the host's (tests set it)
 media_new_files_now: 0
 media_new_files_unit: hnx-media-new-files
+# the cleaner of leftover converted films (files/hnx_media_leftover_streams.py)
+media_leftover_unit: hnx-media-leftover-streams
 media_libexec_dir: /usr/local/libexec/homelabnext
 media_unit_dir: /etc/systemd/system
 media_systemctl_cli: systemctl

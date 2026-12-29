@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: Apache-2.0
+# The leftover-stream cleaner (README, "No pausing"): the script, its service and timer. main includes
+# this when the transcode tmpfs is on and media_transcode_leftover_minutes is above 0, else
+# leftover_streams_remove. Nothing here touches the media server.
+- name: Install the shared last-run writer and the record directory (role last_run)
+  ansible.builtin.include_role:
+    name: last_run
+  vars:
+    last_run_dir: "{{ media_last_run_dir }}"
+    last_run_group: "{{ media_last_run_group }}"
+    last_run_writer: "{{ media_last_run_writer }}"
+
+- name: The directory for the leftover-stream cleaner exists
+  ansible.builtin.file:
+    path: "{{ media_libexec_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Install the leftover-stream cleaner
+  ansible.builtin.copy:
+    src: hnx_media_leftover_streams.py
+    dest: "{{ media_libexec_dir }}/{{ media_leftover_unit }}"
+    mode: "0755"
+
+- name: Write the leftover-stream service and timer units
+  ansible.builtin.template:
+    src: "hnx-media-leftover-streams.{{ item }}.j2"
+    dest: "{{ media_unit_dir }}/{{ media_leftover_unit }}.{{ item }}"
+    mode: "0644"
+  loop: [service, timer]
+  register: media_leftover_units
+
+- name: Reload systemd (units changed)
+  ansible.builtin.command:
+    argv: ["{{ media_systemctl_cli }}", daemon-reload]
+  changed_when: true
+  when: media_leftover_units is changed and not ansible_check_mode
+
+- name: Ask whether the leftover-stream timer is enabled
+  ansible.builtin.command:
+    argv: ["{{ media_systemctl_cli }}", is-enabled, "{{ media_leftover_unit }}.timer"]
+  register: media_leftover_enabled
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: media_start | bool
+
+- name: Enable and start the leftover-stream timer when it is not enabled (or its units changed)
+  ansible.builtin.command:
+    argv: ["{{ media_systemctl_cli }}", enable, --now, "{{ media_leftover_unit }}.timer"]
+  changed_when: true
+  when:
+    - media_start | bool and not ansible_check_mode
+    - (media_leftover_enabled.stdout | default('') | trim) != 'enabled' or media_leftover_units is changed
