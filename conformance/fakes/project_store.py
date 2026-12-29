@@ -12,7 +12,7 @@ import datetime as dt
 import itertools
 
 from homelabnext.projects import MemoryBackend, ProjectStore
-from homelabnext.projects.model import LINK_RELATIONS, TERMINAL, WorkItem
+from homelabnext.projects.model import DEPENDENCY_RELATIONS, LINK_RELATIONS, TERMINAL, WorkItem
 from homelabnext.projects.rules import steps_of
 from homelabnext.projects.store import doc_of
 
@@ -117,6 +117,24 @@ class DanglingLinkStore(FakeProjectStore):
             finally:
                 self._records = known
         return super().link(uid, target, relation, version=version)
+
+
+class CyclesByKindStore(FakeProjectStore):
+    """Looks for a cycle among the links of the kind being made, not of both."""
+
+    def link(self, uid, target, relation, *, version=None):
+        if relation not in DEPENDENCY_RELATIONS:
+            return super().link(uid, target, relation, version=version)
+        other = set(DEPENDENCY_RELATIONS) - {relation}
+        held = {u: d["links"] for u, d in self.backend._docs.items()}
+        for doc in self.backend._docs.values():
+            doc["links"] = [x for x in doc["links"] if x["relation"] not in other]
+        try:
+            return super().link(uid, target, relation, version=version)
+        finally:
+            for u, links in held.items():
+                new = [x for x in self.backend._docs[u]["links"] if x not in links]
+                self.backend._docs[u]["links"] = links + new
 
 
 class ResultlessStore(FakeProjectStore):
