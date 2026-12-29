@@ -30,6 +30,7 @@ import pytest
 import yaml
 from agent_support import digest, item, labelled_pack, library, spec, uid, verified
 from memory_admin_support import operator, operators_file
+from test_agent_memory_consolidation import World, up
 
 from homelabnext.agent import compile_profile
 from homelabnext.agent.deny import DenySet
@@ -48,6 +49,8 @@ from homelabnext.memory_admin import MemoryAdmin
 
 HERE = Path(__file__).resolve().parent / "replay"
 FIXTURE = HERE / "fixture.yml"
+CONSOLIDATION = HERE / "consolidation.yml"
+CONSOLIDATION_GOLDEN = HERE / "consolidation-golden.yml"
 GOLDEN = HERE / "golden.yml"
 
 #: the fields of a change record a golden answer keeps: everything that says what the store
@@ -471,3 +474,65 @@ def test_the_golden_loader_keeps_a_time_of_day_a_string():
     assert yaml.safe_load("t: 10:12") == {"t": 612}  # what YAML 1.1 makes of it
     got = yaml.load("t: 10:12\nn: 42\nh: 0x1f\nf: 1.5\nq: '09:30'", Loader=GoldenLoader)
     assert got == {"t": "10:12", "n": 42, "h": 31, "f": 1.5, "q": "09:30"}
+
+
+# ------------------------------------------------------------ consolidation (ADR-0050 step 7)
+
+
+def consolidation_answers(backend, tmp_path):
+    """Replay ``consolidation.yml``: what each pass counted, and each question's entries."""
+    world, answers, passes = World(backend), {}, 0
+    for step in load(CONSOLIDATION)["steps"]:
+        if "run" in step:
+            world.run(*[up("add", k, v, [uid(1)]) for k, v in step["run"].items()])
+        elif "pass" in step:
+            batch = []
+            for u in step["pass"]["updates"]:
+                key, value = u["key"], u.get("value")
+                if u["op"] == "replace" and value is None:
+                    value = world.entry(key)["value"]
+                extra = {"kind": u["kind"]} if "kind" in u else {}
+                expect = None if u["op"] == "add" else world.rev(key)
+                batch.append(up(u["op"], key, value, reason=u["reason"], expect=expect, **extra))
+            read = world.transcript(rendered=[uid(step["pass"]["read"])])
+            out = world.consolidate(*batch, transcripts=[read])
+            passes += 1
+            counted = world.store.pass_counts(world.profile, world.last_pass, applied=True)
+            answers[f"pass-{passes}"] = {
+                "reasons": counted["reasons"],
+                "suggested": counted["suggested"],
+                "pending": counted["pending"],
+                "expired": out["expired"],
+            }
+        elif "review" in step:
+            waiting = world.review(tmp_path)
+            world.review(tmp_path, approve=[r for r in waiting if r["key"] in step["review"]])
+        elif "retract" in step:
+            out = world.retract(uid(step["retract"]), tmp_path)
+            answers["retract"] = sorted(r["key"] for r in out["restored"])
+        elif "days" in step:
+            world.clock.tick(days=step["days"])
+        else:
+            entries = world.backend.load(world.profile["id"])["entries"]["analyst"]
+            shown = world.shown()
+            answers[step["as"]] = {
+                k: {
+                    "status": entries[k]["status"],
+                    "value": entries[k].get("value"),
+                    "rung": entries[k].get("rung"),
+                    "shown": shown.get(k),
+                }
+                for k in step["ask"]
+            }
+    return answers
+
+
+def test_the_consolidation_replay_matches_the_golden_answers(backend, tmp_path):
+    problems = mismatches(consolidation_answers(backend, tmp_path), load(CONSOLIDATION_GOLDEN))
+    if problems:
+        pytest.fail(
+            "the consolidation replay differs from tests/agent/replay/consolidation-golden.yml "
+            "(ADR-0050 step 7); change a golden answer only for a change of behaviour that is "
+            "meant:\n\n" + "\n\n".join(problems),
+            pytrace=False,
+        )

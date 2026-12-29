@@ -433,7 +433,8 @@ prompts-lint:
 	$(PY) -m homelabnext.cli agent prompts lint
 
 # ADR-0037 decision 16: agent memory judged by replay -- the fixture history in tests/agent/replay/
-# replayed on both backends against its golden answers (also part of `test`, so of `check`)
+# replayed on both backends against its golden answers, and a consolidation history (ADR-0050 step
+# 7) against its own (also part of `test`, so of `check`)
 memory-replay:
 	$(PY) -m pytest -q tests/agent/test_agent_memory_replay.py
 

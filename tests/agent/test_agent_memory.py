@@ -171,10 +171,10 @@ def test_file_backend_persists_through_the_state_library(reader, tmp_path):
 
 def test_the_store_has_no_unvalidated_write_path():
     public = {n for n in dir(MemoryStore) if not n.startswith("_")}
-    # index_entries, pass_cursor, pass_stuck and pass_marks read; expire (ADR-0050) only retires or reverts what
+    # index_entries, pass_counts, pass_cursor, pass_stuck and pass_marks read; expire (ADR-0050) only retires or reverts what
     # has expired; count_pass writes the platform's own counter and nothing a caller words
     assert public == {
         "apply_updates", "apply_report", "read", "history", "as_of", "index_entries", "expire",
-        "pass_cursor", "pass_stuck", "pass_marks", "count_pass",
+        "pass_counts", "pass_cursor", "pass_stuck", "pass_marks", "count_pass",
     }  # fmt: skip
     assert isinstance(MemoryStore()._backend, InMemoryBackend)

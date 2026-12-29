@@ -132,6 +132,7 @@ class World:
         cite = [transcripts[0][1]["uid"]]
         batch = [dict(u, sources=u.get("sources") or cite) for u in updates]
         pack, h = self.pass_pack(transcripts, **kw)
+        self.last_pass = h
         self.clock.tick()
         return self.store.apply_updates(self.profile, batch, pack=pack, pack_hash=h)
 
