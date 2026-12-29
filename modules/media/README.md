@@ -56,14 +56,18 @@ library's real source; those live in the private overlay.
   `/transcode` (compose long syntax `type: tmpfs`, size in bytes, mode 1777) and named by the role
   in `config/encoding.xml` as `TranscodingTempPath`, so a transcode writes memory instead of the
   guest's disk. The role also turns on `EnableThrottling` (the encoder pauses once it is 60 s ahead
-  of the player) and `EnableSegmentDeletion` (segments more than 300 s behind are removed), so one
-  long stream holds about six minutes of output, not the whole file: at a heavy 20 Mbps that is
+  of the player; `media_transcode_throttling: false` turns that off) and `EnableSegmentDeletion`
+  (segments more than 300 s behind are removed), so with the pausing one long stream holds about six minutes of output, not the whole file: at a heavy 20 Mbps that is
   roughly 1 GiB per stream. `media_transcode_tmpfs_size` (bytes, default 8 GiB = `8589934592`; `0`
   turns it off and the server transcodes into the cache volume as before; otherwise 1 GiB to 1 TiB)
   sets the size. The file is edited in place (an element at a time, an existing server's settings kept)
   and refused, untouched, when it is not well-formed or has no closing `</EncodingOptions>`; the server reads it when the container starts; a change of the size recreates the container, so
   the two always move together. After a `restore` run `install` again so the settings follow it.
   Turning it off clears only a `TranscodingTempPath` that names `/transcode`.
+  - **No pausing.** If playback stops where the paused encoder should resume, set
+    `media_transcode_throttling: false` and give the encoder room for whole films: a tmpfs larger than
+    the largest film (for several viewers, their films together), or `media_transcode_tmpfs_size: 0`
+    and the disk. A change of the value restarts the server.
   - **RAM sizing rule.** tmpfs pages are charged to the container's memory cgroup (and so to the
     module's slice and the guest's RAM): `media_mem_limit` must be at least the tmpfs size plus 256 MiB
     (`/tmp`) plus 2 GiB for the server and the encoder (validation refuses less; default `12g` for the

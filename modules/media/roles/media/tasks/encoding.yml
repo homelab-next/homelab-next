@@ -3,8 +3,11 @@
 # new or recreated container starts with them (the server reads the file at start). Enabled: the
 # transcode directory is the tmpfs, throttling and segment deletion keep one long stream from filling
 # it. Disabled (media_transcode_tmpfs_size 0): only a TranscodingTempPath this role pointed at the
-# tmpfs is cleared, so the server falls back to its default under /cache. The server writes one
-# element per line; an element that is absent is added before the closing tag.
+# tmpfs is cleared, so the server falls back to its default under /cache, and throttling is set to
+# false when media_transcode_throttling is false. The server writes one element per line; an element
+# that is absent is added before the closing tag. A running server reads the file only at start, so
+# when the throttling value changes it is stopped before the write, and compose_app's `up -d` (later
+# in main.yml) starts it. With media_start false nothing is stopped.
 - name: Seed config/encoding.xml (a fresh install only; an existing file is edited in place below)
   ansible.builtin.copy:
     dest: "{{ media_data_root }}/config/config/encoding.xml"
@@ -21,9 +24,56 @@
   register: media_encoding_stat
   check_mode: false
 
+- name: Restart for a changed throttling value
+  when: media_start | bool and media_encoding_stat.stat.exists | default(false)
+  block:
+    - name: Ask whether the throttling value changes (the file is checked, not written)
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -I
+          - -c
+          - "{{ media_encoding_script }}"
+          - "{{ media_data_root }}/config/config/encoding.xml"
+          - "{{ 'on' if media_transcode_tmpfs_size | int > 0 else 'off' }}"
+          - "{{ media_transcode_path }}"
+          - "{{ media_transcode_throttle_seconds | int }}"
+          - "{{ media_transcode_keep_seconds | int }}"
+          - "{{ 'true' if media_transcode_throttling | bool else 'false' }}"
+          - check
+      register: media_encoding_look
+      changed_when: ansible_check_mode and media_encoding_look.stdout | trim == 'restart'
+      check_mode: false
+
+    - name: Say what --check would do
+      ansible.builtin.debug:
+        msg: "media: would stop the server, set EnableThrottling and start it again"
+      when: ansible_check_mode and media_encoding_look.stdout | trim == 'restart'
+
+    - name: Stop it before the write
+      when: not ansible_check_mode and media_encoding_look.stdout | trim == 'restart'
+      block:
+        - name: Look for the application's compose file (encoding.xml)
+          ansible.builtin.stat:
+            path: "{{ media_dir }}/docker-compose.yml"
+          register: media_encoding_compose
+
+        - name: Look for the server's container (encoding.xml)
+          ansible.builtin.command:
+            argv: [docker, compose, -f, "{{ media_dir }}/docker-compose.yml", ps, --all, --quiet, media]
+          register: media_encoding_container
+          changed_when: false
+          when: media_encoding_compose.stat.exists
+
+        - name: Stop the media server for encoding.xml (whoever is watching is interrupted)
+          ansible.builtin.command:
+            argv: [docker, compose, -f, "{{ media_dir }}/docker-compose.yml", stop, media]
+          changed_when: true
+          when: media_encoding_compose.stat.exists and media_encoding_container.stdout | trim | length > 0
+
 # One XML-aware edit for both directions (see media_encoding_script): a file that is not well-formed
 # or has no closing </EncodingOptions> is refused and left alone, never appended to after its end.
-- name: Set the transcode directory, throttling and segment deletion (or clear our path when the tmpfs is off)
+- name: Set the transcode directory, throttling and segment deletion (our path cleared when the tmpfs is off)
   ansible.builtin.command:
     argv:
       - python3
@@ -35,6 +85,8 @@
       - "{{ media_transcode_path }}"
       - "{{ media_transcode_throttle_seconds | int }}"
       - "{{ media_transcode_keep_seconds | int }}"
+      - "{{ 'true' if media_transcode_throttling | bool else 'false' }}"
+      - write
   register: media_encoding_edit
   changed_when: media_encoding_edit.stdout | trim == 'changed'
   when: media_encoding_stat.stat.exists | default(false)

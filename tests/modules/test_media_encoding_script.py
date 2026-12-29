@@ -9,6 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -17,9 +18,10 @@ SCRIPT = yaml.safe_load(VARS.read_text())["media_encoding_script"]
 XML = "<?xml version='1.0'?>\n<EncodingOptions>\n</EncodingOptions>"
 
 
-def edit(path, mode="on"):
+def edit(path, mode="on", throttling="true", action="write"):
+    args = [str(path), mode, "/tmp/tc", "180", "720", throttling, action]
     return subprocess.run(
-        [sys.executable, "-I", "-c", SCRIPT, str(path), mode, "/tmp/tc", "180", "720"],
+        [sys.executable, "-I", "-c", SCRIPT, *args],
         capture_output=True,
         text=True,
         timeout=20,
@@ -65,3 +67,39 @@ def test_a_normal_edit_replaces_the_file_atomically_and_keeps_its_mode(tmp_path)
     assert f.stat().st_ino != before
     assert [p.name for p in tmp_path.iterdir()] == ["encoding.xml"]
     assert edit(f).stdout.strip() == "ok"
+
+
+def test_throttling_false_writes_false_with_the_tmpfs_on_and_off(tmp_path):
+    f = tmp_path / "encoding.xml"
+    for mode in ("on", "off"):
+        f.write_text(XML)
+        assert edit(f, mode, "false").stdout.strip() == "changed"
+        assert "<EnableThrottling>false</EnableThrottling>" in f.read_text()
+        assert edit(f, mode, "false").stdout.strip() == "ok"
+    f.write_text(XML)
+    assert edit(f, "off", "true").stdout.strip() == "ok"  # off and true: the server's setting stays
+    assert f.read_text() == XML
+
+
+@pytest.mark.parametrize(
+    ("mode", "throttling", "now", "want"),
+    [
+        ("on", "true", "true", "ok"),
+        ("on", "true", "false", "restart"),
+        ("on", "false", "true", "restart"),
+        ("on", "false", None, "restart"),
+        ("off", "false", "true", "restart"),
+        ("off", "false", "false", "ok"),
+        ("off", "true", "false", "ok"),
+    ],
+)
+def test_check_says_when_the_value_changes_and_writes_nothing(
+    tmp_path, mode, throttling, now, want
+):
+    f = tmp_path / "encoding.xml"
+    element = f"  <EnableThrottling>{now}</EnableThrottling>\n" if now else ""
+    body = XML.replace("</EncodingOptions>", element + "</EncodingOptions>")
+    f.write_text(body)
+    r = edit(f, mode, throttling, "check")
+    assert r.returncode == 0 and r.stdout.strip() == want, r.stderr
+    assert f.read_text() == body
