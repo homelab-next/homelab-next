@@ -58,6 +58,7 @@ velociraptor_server_health_min_clients: 0
 # names a results group that is not root (README "The hunt results in the lake")
 velociraptor_server_lake_enabled: false
 velociraptor_server_lake_domain: ""
+# an engine that maps no login names to reader ids (docs/modules/tlp.md) needs module.velociraptor here
 velociraptor_server_lake_user: "module:velociraptor"
 velociraptor_server_lake_query_id: lake-query
 velociraptor_server_lake_login_ref: secret:velociraptor/lake-password

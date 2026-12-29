@@ -407,6 +407,28 @@ def test_one_hunt_that_cannot_be_made_into_rows_does_not_stop_the_next(dirs, lak
     assert [r["hunt_id"] for r in said_of(lake)] == ["H.B"]
 
 
+@pytest.mark.parametrize(
+    "name, said",
+    [
+        ("PERMISSION_DENIED", " PERMISSION_DENIED"),
+        ("", ""),
+        ("Access Denied: a row", ""),
+        ("A" * 65, ""),
+        ("DENIED\n", ""),
+    ],
+)
+def test_the_line_names_the_engines_error_and_never_its_message(dirs, lake, name, said):
+    class EngineError(LakeError):
+        error_name = name
+
+    def refused():
+        raise EngineError("a message that quotes a row")
+
+    write(dirs[0], "H.A", [line("H.A", 1, {"Command": "x"})])
+    doc = send_with(dirs, refused)
+    assert doc["problems"] == [f"hunt H.A: not sent (EngineError{said})"]
+
+
 def test_the_mark_is_read_before_the_file(dirs, lake, monkeypatch):
     write(dirs[0], "H.A", [line("H.A", 1, {"Command": "x"})])
     mark(dirs[0], "H.A", done=False)

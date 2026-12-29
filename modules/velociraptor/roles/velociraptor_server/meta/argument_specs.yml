@@ -145,7 +145,9 @@ argument_specs:
         default: ""
       velociraptor_server_lake_user: &lake_user
         type: str
-        description: "The sender's lake login (a reader id of the site's tlp_readers)."
+        description: >-
+          The sender's lake login (a reader id of the site's tlp_readers). An engine that maps no login
+          names to reader ids needs module.velociraptor here.
         default: "module:velociraptor"
       velociraptor_server_lake_query_id: &lake_query_id
         type: str
