@@ -15,7 +15,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-from homelabnext.conform.adapters._env import resolve
+from homelabnext.conform.adapters._env import resolve, settings_of
 
 __all__ = ["ResearchProbe", "make"]
 
@@ -53,9 +53,13 @@ class ResearchProbe:
 
 
 def make(
-    config: dict[str, Any] | None = None, *, resolver: Any = None, domain: str | None = None
+    config: dict[str, Any] | None = None,
+    *,
+    resolver: Any = None,
+    domain: str | None = None,
+    **settings: Any,
 ) -> ResearchProbe:
-    cfg = config or {}
+    cfg = settings_of("research", config, settings, "timeout")
     ep = resolve(
         "research",
         resolver=resolver,

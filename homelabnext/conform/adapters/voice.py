@@ -14,7 +14,7 @@ import urllib.request
 from typing import Any
 
 from homelabnext._http import no_redirect_urlopen, read_bounded
-from homelabnext.conform.adapters._env import resolve
+from homelabnext.conform.adapters._env import resolve, settings_of
 
 __all__ = ["VoiceProbe", "make"]
 
@@ -35,9 +35,13 @@ class VoiceProbe:
 
 
 def make(
-    config: dict[str, Any] | None = None, *, resolver: Any = None, domain: str | None = None
+    config: dict[str, Any] | None = None,
+    *,
+    resolver: Any = None,
+    domain: str | None = None,
+    **settings: Any,
 ) -> VoiceProbe:
-    cfg = config or {}
+    cfg = settings_of("voice", config, settings, "timeout")
     ep = resolve(
         "voice",
         resolver=resolver,
