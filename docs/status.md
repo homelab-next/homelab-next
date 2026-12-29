@@ -1,6 +1,6 @@
 ---
 summary: 'The status hub, read-only but for a few writes: sources, views, collector, mTLS edge, Approvals, messages, registers, phone app, sending an agent and Dismiss.'
-summary_of: outline:sha256:58bf7fb3f40f2bd2
+summary_of: outline:sha256:7348d78c341d518c
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Status hub: one read-only place for activity and status
@@ -768,6 +768,15 @@ nothing on it writes. Its files are under `homelabnext/status/agents/static/boar
 the wheel), served with `script-src 'self'; style-src 'self'`; nothing is inline or from elsewhere. It
 is a changed copy of wave-factory's viewer (MIT or Apache-2.0; `NOTICE.txt` there says what differs).
 What the hub has no data for keeps its place and says "not used".
+
+### Memory passes on the agent page
+
+With `--agents` and `hnx status serve --memory-passes DIR`, the Agents page shows under its table
+the last memory pass of each profile: when, applied or the class it was refused with, the counts,
+pending, headroom and the size ratio ([agent](agent.md#consolidation-adr-0050-what-is-there)).
+`DIR` is what `hnx agent run report --passes-dir` writes, so the two share a host or a site copies
+the files over; the hub does not read the event bus. The events are `red`: the rows are shown only
+through the front door. No pass yet and a figure that was not measured are said in words.
 
 ### Strategy pages
 

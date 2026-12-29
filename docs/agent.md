@@ -1213,7 +1213,10 @@ store on both backends and prints a unified diff per answer that differs, and sh
 backends that changing one behaviour (`dependents` not following `mem:` hops, staleness ignoring
 its budget, the name-based deny check off) fails it; it runs in `make test` (and so `make check`), and
 `make memory-replay` runs it alone. A change to the memory design changes a golden answer only
-when the change of behaviour is meant, and the diff is the review of it.
+when the change of behaviour is meant, and the diff is the review of it. It also replays a
+consolidation history (ADR-0050 step 7): `replay/consolidation.yml` against
+`replay/consolidation-golden.yml`, with each pass's counts and the corrected, merged, pending,
+approved, expired and restored keys.
 
 Two stores are called memory, and only this one carries the M-09 guarantees. The broker's
 `memory.write` action (the `memory` lane of `examples/broker/manifest.yml`, [Broker](broker.md),
@@ -1389,6 +1392,37 @@ The page names the profile alone. Passes go on being submitted; there is no way 
 The orchestration role runs it on a timer when a site sets `orchestration_memory_consolidate_ref`
 ([modules/orchestration](../modules/orchestration/README.md#the-memory-passes-timer-off-by-default)); it
 is off by default.
+
+**What a pass did.** When a pass's report is applied or refused, `hnx agent run report` builds
+`homelabnext.agent.memory.consolidated` 1.0 (`homelabnext.agent.memory_report`), labelled `red`:
+names and numbers, never a key, a value or a text of an entry. It is built only when the command
+is given somewhere to put it:
+
+```text
+hnx agent run report RUN_ID ... --passes-dir DIR \
+    --forwarder URL --events-state FILE [--auth secret:<name> --secrets-dir DIR] [--event-source svc:...]
+```
+
+`--passes-dir` keeps the newest event of each profile for the status hub
+([status](status.md#memory-passes-on-the-agent-page)); `--forwarder` sends it as other producers
+do ([events](events.md)). No deploy role sets either. A failure to build, keep or send is one line
+on standard error: the pass is neither failed nor run again. A call killed after the outcome was
+written tells nothing.
+
+- `reasons` and `suggested` count the revisions the pass wrote, an update that changed nothing not
+  among them. A refused report has none.
+- `refusals` holds 1 for the class of a refused report. A hand-in that was `unreadable`,
+  `ambiguous`, held a secret or did not match its run is `schema`. A second batch of one pack, a
+  profile recompiled since and a clock behind the log (the call is made again) tell nothing.
+- `dropped_transcripts` are the runs left out as denied, `foreign_rows` the records left out for
+  their source, both from the pack's result.
+- The counts and the size ratio cover only what the profile's ceiling reads. `headroom` counts
+  every record, as the cap does.
+- `size_ratio`: the bytes of approved index values over the bytes of what their closures cite and
+  is still held: a `mem:` revision in the log, and a transcript for 14 days after its run ended (the
+  activity store's default, whatever a site set). Every other cited name is `unmeasured`, an item
+  cited under two names counting twice, and `partial` is then true. A transcript first cited
+  before this was built has no recorded size.
 
 ## Prompt templates (G-01)
 

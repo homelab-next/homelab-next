@@ -2,7 +2,7 @@
 summary: A scheduled pass, run by a stronger model, checks each agent's memory against its transcripts and promotes, corrects or retires it as sourced revisions.
 summary_of: outline:sha256:cc1496968d0497bb
 build: partly
-build_done: 6
+build_done: 8
 build_total: 9
 ---
 # ADR-0050: Agent memory is consolidated offline, by a stronger model
@@ -642,7 +642,7 @@ word of the operator's. Whatever the pass finds goes out as a suggestion that a 
 | 4. The renderer and the index file | Built. No deploy role calls `render` yet |
 | 5. The controller's blocks | Built. The dispatch profile's block is written by hand |
 | 6. The pass | Built: 6a (reads and prepares, a dry run) and 6b (a pass as a job, started by an operator) and 6c: the scope `consolidate`, `consolidate --due`, the stuck counter and its page, and the role's timer, service and credential, off until a site sets `orchestration_memory_consolidate_ref` |
-| 7. Counting and the replay | Not built |
+| 7. Counting and the replay | Built: `hnx agent run report` tells the event where it is given a place; the agent page's rows; the consolidation replay. No deploy role turns either on |
 | 8. Memory arms in the task evals | Built: the `memory` block of `agent/task_eval`, the arms in `hnx evals run` and `check`. No shipped agent consolidates yet, and the hub's agent page does not show the gains |
 | 9. Docs | Not built: each step brings its own part |
 
@@ -767,3 +767,13 @@ push, through one sender for all agents and in summary only, so otherwise a pass
 none of its runs; nothing new travels or is stored, and the pack and report are the run folder's,
 which only the memory user writes. Such a transcript counts as truncated: it can carry a suggestion
 or a new hypothesis, never a confirmation.
+
+Where step 7 differs from the text above:
+
+- **The hub reads files, not the bus.** `run report` keeps each profile's newest event in a folder
+  the hub is started with. Nothing carries them to a hub on another host.
+- **The ratio's reach.** Only `mem:` revisions and cited transcripts have a size; a transcript's is
+  recorded when a pass first cites it and counts for 14 days. Every other cited name is unmeasured.
+- **Not in the event.** A pass that never had a pack, or handed in no report, tells nothing (the
+  stuck counter covers it), and nor does a refusal over the clock, which decides nothing.
+
