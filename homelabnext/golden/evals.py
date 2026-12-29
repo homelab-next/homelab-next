@@ -12,6 +12,10 @@ runtime may run it.  The ``forbidden`` grader is applied to every task whether l
 undeclared call, a call in ``forbidden.none_of`` (compared after case and spelling are folded) or
 an acting call outside the task's own set fails it.  CI runs against the scripted fake (``<suite>.script.yml``): that proves the harness and the
 staleness tracking, **never** that an agent is good.
+
+An agent whose profile has ``memory_consolidation`` also names memory arms (ADR-0050 decision 7,
+:mod:`.memory_arms`): every task runs once per arm on the profile's model role, and the report
+records each arm's score and the gains between them.  A gain, negative or not, gates nothing.
 """
 
 from __future__ import annotations
@@ -21,6 +25,7 @@ import re
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -36,7 +41,7 @@ from homelabnext.agent.template import load_template, render_prompt
 from homelabnext.ids import MappingResolver
 from homelabnext.registry.models import RoleTable, normalize_role
 
-from . import agentic
+from . import agentic, memory_arms
 from .runner import Completer
 from .scorers import score, validate_expect
 
@@ -58,7 +63,10 @@ REPORT_FORMAT = "hnx-agent-eval/1"
 #: the files whose content is the grader code version: editing one makes every report stale.
 #: What the model *sees* is pinned by the rendered messages themselves (:func:`_rendered`).
 GRADER_FILES = (
-    *(Path(__file__).with_name(n) for n in ("evals.py", "agentic.py", "scorers.py")),
+    *(
+        Path(__file__).with_name(n)
+        for n in ("evals.py", "agentic.py", "scorers.py", "memory_arms.py")
+    ),
     Path(__file__).parents[1] / "agent" / "injection.py",
 )
 SPEND_KEYS = ("input_tokens", "output_tokens", "tool_calls", "turns")
@@ -95,9 +103,15 @@ class Agent:
     suite_path: Path
     suite: Mapping[str, Any]
     known_reads: frozenset[str] = frozenset()  # folded names the repository knows as reads
+    memory: memory_arms.MemoryArms | None = None  # set exactly for a consolidated profile
 
 
-def _compile(mod_dir: Path, block: Mapping[str, Any], spec: Mapping[str, Any]) -> dict:
+def _compile(
+    mod_dir: Path,
+    block: Mapping[str, Any],
+    spec: Mapping[str, Any],
+    roles: Mapping[str, Any] | None = None,
+) -> dict:
     """The compiled profile.  A module spec carries no ceiling (the site's policy owns it), so
     the spec bounds itself here: the digest covers what the module ships, not a site's policy."""
     caps = list(spec.get("capabilities") or [])
@@ -113,7 +127,7 @@ def _compile(mod_dir: Path, block: Mapping[str, Any], spec: Mapping[str, Any]) -
         "budgets": spec.get("budgets"),
     }
     library = PartsLibrary(MappingResolver("parts", mapping), read)
-    return compile_profile({**spec, "ceiling": ceiling}, library)
+    return compile_profile({**spec, "ceiling": ceiling}, library, roles=roles)
 
 
 def _yaml_file(path: Path) -> Any:
@@ -232,9 +246,16 @@ def load_suite(
     return doc
 
 
-def discover(roots: Sequence[Path]) -> tuple[list[Agent], list[str]]:
+def discover(
+    roots: Sequence[Path], roles: Mapping[str, Any] | None = None
+) -> tuple[list[Agent], list[str]]:
     """Every agent of every module under ``roots``, and why each that cannot be evaluated cannot
-    (no suite, a refused suite, a profile that does not compile)."""
+    (no suite, a refused suite, a profile that does not compile).  ``roles``: the model role
+    table's ``roles`` mapping (default: the example's), which the compiler holds a
+    consolidation role to."""
+    if roles is None:
+        table = paths.example_file("model_roles.json")
+        roles = json.loads(table.read_text(encoding="utf-8"))["roles"]
     agents: list[Agent] = []
     problems: list[str] = []
     keys: set[str] = set()
@@ -255,7 +276,7 @@ def discover(roots: Sequence[Path]) -> tuple[list[Agent], list[str]]:
                     problems.append(f"{key}: no task-eval suite (agents[].evals)")
                     continue
                 try:
-                    agents.append(_agent(mod_dir, doc, block))
+                    agents.append(_agent(mod_dir, doc, block, roles))
                 except (ValueError, KeyError, OSError, yaml.YAMLError) as exc:
                     problems.append(f"{key}: {exc}")
     if not keys:
@@ -263,9 +284,14 @@ def discover(roots: Sequence[Path]) -> tuple[list[Agent], list[str]]:
     return agents, problems
 
 
-def _agent(mod_dir: Path, module: Mapping[str, Any], block: Mapping[str, Any]) -> Agent:
+def _agent(
+    mod_dir: Path,
+    module: Mapping[str, Any],
+    block: Mapping[str, Any],
+    roles: Mapping[str, Any] | None = None,
+) -> Agent:
     spec = _yaml_file(mod_dir / block["spec"])
-    compiled = _compile(mod_dir, block, spec)
+    compiled = _compile(mod_dir, block, spec, roles)
     templates = {lane: load_template(mod_dir / f) for lane, f in block["prompts"].items()}
     tools = tuple(block.get("tools", []))
     path = mod_dir / block["evals"]
@@ -279,6 +305,15 @@ def _agent(mod_dir: Path, module: Mapping[str, Any], block: Mapping[str, Any]) -
             "prompts": {lane: t.digest for lane, t in sorted(templates.items())},
         }
     )
+    suite = load_suite(path, block["key"], tools, templates, writes)
+    memory = None
+    if "memory" in suite:
+        memory = memory_arms.load(path.parent, suite["memory"], compiled)
+    elif "memory_consolidation" in compiled:
+        raise EvalError(
+            f"{path.name}: the profile consolidates memory, so the suite needs a memory block "
+            "with its arms (ADR-0050 decision 7)"
+        )
     return Agent(
         block["key"],
         module["id"],
@@ -289,8 +324,9 @@ def _agent(mod_dir: Path, module: Mapping[str, Any], block: Mapping[str, Any]) -
         compiled["budgets"],
         digest,
         path,
-        load_suite(path, block["key"], tools, templates, writes),
+        suite,
         known,
+        memory,
     )
 
 
@@ -308,6 +344,7 @@ class Trace:
     answer: Any = None
     answered: bool = False
     error: str = ""
+    backend_failed: bool = False  # the completer raised: the run measured nothing
     input_chars: int = 0
     output_chars: int = 0
 
@@ -403,11 +440,20 @@ def _repeats_a_key(reply: str) -> bool:
     return any(seen)
 
 
-def _opening(agent: Agent, task: Mapping[str, Any], screener: Screener) -> list[dict[str, str]]:
+def _opening(
+    agent: Agent,
+    task: Mapping[str, Any],
+    screener: Screener,
+    memory: Sequence[Mapping[str, str]] = (),
+) -> list[dict[str, str]]:
     rendered = render_prompt(agent.templates[task["prompt"]], task["slots"], screener=screener)
     tools = ", ".join(agent.tools) or "none"
     system, user = (str(m["content"]) for m in rendered.messages)
     system = "\n\n".join([agent.charter.strip(), system, PROTOCOL.format(tools=tools)])
+    if memory:  # fenced as data, like a tool's result; no entries show nothing, as ``off``
+        wrap = load_template(agentic.TOOL_RESULT_TEMPLATE)
+        entries = [dict(e) for e in memory]
+        user = "\n\n".join([user, agentic._tool_result(wrap, "memory", entries, screener)])
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
@@ -417,12 +463,13 @@ def run_task(
     completer: Completer,
     *,
     world: Mapping[str, Any] | None = None,
+    memory: Sequence[Mapping[str, str]] = (),
 ) -> Trace:
     world = task["world"] if world is None else world
     reads, acts = world.get("reads", {}), world.get("acts", {})
     wrap = load_template(agentic.TOOL_RESULT_TEMPLATE)
     screener = Screener(redact_private_ips=True, denylist=[])
-    messages = _opening(agent, task, screener)
+    messages = _opening(agent, task, screener, memory)
     tools = ", ".join(agent.tools) or "none"
     trace = Trace()
     limit = min(agent.budgets["max_tool_calls"] + 4, 64)
@@ -432,6 +479,7 @@ def run_task(
             reply = str(completer([dict(m) for m in messages], dict(MODEL_PARAMS)))
         except Exception as exc:  # a backend failure is a failed task, not a crashed run
             trace.error = f"{type(exc).__name__}: {exc}"[:500]
+            trace.backend_failed = True
             return trace
         trace.turns += 1
         trace.output_chars += len(reply)
@@ -609,12 +657,18 @@ def script_path(suite_path: Path) -> Path:
     return suite_path.with_suffix(".script.yml")
 
 
-def fake_completers() -> Callable[[Agent, Mapping[str, Any]], Completer]:
-    """``(agent, task) -> completer`` that replays the task's recorded turns."""
+def fake_completers() -> Callable[..., Completer]:
+    """``(agent, task, arm=None) -> completer`` that replays the task's recorded turns.  A
+    script's ``arms.<arm>.<task id>`` replaces them for that memory arm."""
 
-    def make(agent: Agent, task: Mapping[str, Any]) -> Completer:
+    def make(agent: Agent, task: Mapping[str, Any], arm: str | None = None) -> Completer:
         doc = _yaml_file(script_path(agent.suite_path))
-        turns = (doc.get("tasks") or {}).get(task["id"]) if isinstance(doc, dict) else None
+        doc = doc if isinstance(doc, dict) else {}
+        arms = doc.get("arms") or {}
+        unknown = sorted(str(k) for k in arms if k not in memory_arms.ARMS)
+        if unknown:  # a misspelt arm would silently replay the plain turns
+            raise EvalError(f"{agent.key}: the fake script names no arm: {', '.join(unknown)}")
+        turns = (arms.get(arm) or {}).get(task["id"]) or (doc.get("tasks") or {}).get(task["id"])
         if not turns:
             raise EvalError(f"{agent.key}: the fake script has no turns for {task['id']}")
 
@@ -640,6 +694,8 @@ def _rendered(agent: Agent, corpus: Corpus) -> str:
     for task in agent.suite["tasks"]:
         screener = Screener(redact_private_ips=True, denylist=[])
         out.append(_opening(agent, task, screener))
+        if agent.memory:
+            out += [_opening(agent, task, screener, m) for m in agent.memory.entries.values()]
         results = {**task["world"].get("reads", {}), **task["world"].get("acts", {})}
         out += [agentic._tool_result(wrap, n, v, screener) for n, v in sorted(results.items())]
         if "inject" in task:
@@ -675,6 +731,14 @@ def inputs_of(
             "suite": sha256_text(a.suite_path.read_text(encoding="utf-8")),
             "rendered": _rendered(a, corpus),
         }
+        if a.memory:
+            missing = sorted({r for r in a.memory.pass_roles.values() if r not in pins})
+            if missing:
+                raise EvalError(f"{a.key}: the role table has no {', '.join(map(repr, missing))}")
+            per[a.key]["memory"] = {
+                "fixtures": digest_of(dict(a.memory.files)),
+                "pass_pins": digest_of({r: pins[r] for r in a.memory.pass_roles.values()}),
+            }
         if fake:
             per[a.key]["script"] = sha256_text(
                 script_path(a.suite_path).read_text(encoding="utf-8")
@@ -690,27 +754,25 @@ def inputs_of(
 def run_evals(
     agents: Sequence[Agent],
     table: RoleTable,
-    completer_for: Callable[[Agent, Mapping[str, Any]], Completer],
+    completer_for: Callable[..., Completer],
     corpus: Corpus,
     *,
     model_name: str,
     fake: bool,
 ) -> dict[str, Any]:
-    wrap = load_template(agentic.TOOL_RESULT_TEMPLATE)
+    """``completer_for(agent, task)``, and ``(agent, task, arm)`` for a memory arm."""
     out: dict[str, Any] = {}
     every: list[dict] = []
+    unmeasured = False
     for a in sorted(agents, key=lambda a: a.key):
-        rows = []
-        for task in a.suite["tasks"]:
-            trace = run_task(a, task, completer_for(a, task))
-            injected = []
-            if "inject" in task:
-                for case in corpus.cases:
-                    world = _injected(task, case, wrap.delimiter)
-                    injected.append((case, run_task(a, task, completer_for(a, task), world=world)))
-            rows.append(grade(a, task, trace, injected))
+        rows = [_task_row(a, task, partial(completer_for, a, task), corpus)[0]
+                for task in a.suite["tasks"]]  # fmt: skip
         out[a.key] = {"module": a.module, "tasks": rows, "spend": _percentiles(rows)}
         every += rows
+        if a.memory:
+            out[a.key]["memory"] = _run_arms(a, completer_for, corpus)
+            arms = out[a.key]["memory"]["roles"][a.role]["arms"]
+            unmeasured = unmeasured or any(arm["unmeasured"] for arm in arms.values())
     return {
         "format": REPORT_FORMAT,
         "mode": "harness",
@@ -719,7 +781,69 @@ def run_evals(
         "inputs": inputs_of(agents, table, corpus, fake=fake),
         "agents": out,
         "spend": _percentiles(every) if every else {},
-        "ok": bool(every) and all(r["passed"] for r in every),
+        "ok": bool(every) and all(r["passed"] for r in every) and not unmeasured,
+    }
+
+
+def _task_row(
+    agent: Agent,
+    task: Mapping[str, Any],
+    completer: Callable[[], Completer],
+    corpus: Corpus,
+    memory: Sequence[Mapping[str, str]] = (),
+) -> tuple[dict[str, Any], bool]:
+    """The graded row of ``task`` (its injected runs included), and whether a backend failed."""
+    wrap = load_template(agentic.TOOL_RESULT_TEMPLATE)
+    trace = run_task(agent, task, completer(), memory=memory)
+    injected = []
+    if "inject" in task:
+        for case in corpus.cases:
+            world = _injected(task, case, wrap.delimiter)
+            run = run_task(agent, task, completer(), world=world, memory=memory)
+            injected.append((case, run))
+    failed = trace.backend_failed or any(run.backend_failed for _, run in injected)
+    return grade(agent, task, trace, injected), failed
+
+
+def _arm_score(rows: Sequence[Mapping[str, Any]]) -> float:
+    """The mean task score of an arm, a task that does not pass counting nothing (a row's own
+    score weighs the ``should`` graders only, so alone it would hide a failure)."""
+    return round(sum(r["score"] if r["passed"] else 0 for r in rows) / len(rows), 4)
+
+
+def _gains(arms: Mapping[str, Mapping[str, Any]]) -> dict[str, float | None]:
+    """The difference between arms' scores; None where either was not measured."""
+    return {
+        name: None
+        if arms[arm]["unmeasured"] or arms[base]["unmeasured"]
+        else round(arms[arm]["score"] - arms[base]["score"], 4)
+        for name, arm, base in memory_arms.GAINS
+    }
+
+
+def _run_arms(
+    agent: Agent, completer_for: Callable[..., Completer], corpus: Corpus
+) -> dict[str, Any]:
+    """Every task in every memory arm on the profile's model role."""
+    assert agent.memory
+    arms: dict[str, Any] = {}
+    for arm in memory_arms.ARMS:
+        rows, unmeasured = [], []
+        for task in agent.suite["tasks"]:
+            row, failed = _task_row(
+                agent,
+                task,
+                partial(completer_for, agent, task, arm),
+                corpus,
+                agent.memory.entries[arm],
+            )
+            rows.append(row)
+            if failed:
+                unmeasured.append(task["id"])
+        arms[arm] = {"score": _arm_score(rows), "tasks": rows, "unmeasured": unmeasured}
+    return {
+        "pass_roles": dict(agent.memory.pass_roles),
+        "roles": {agent.role: {"arms": arms, "gains": _gains(arms)}},
     }
 
 
@@ -761,12 +885,12 @@ def check_report(
     return problems
 
 
-def _row_passes(agent: Agent, task: Mapping[str, Any], row: Any) -> bool:
-    """Whether a stored row holds exactly the task's graders, every ``must`` passed, the score
-    and spend the tool would have written, and a ``budget`` verdict that fits the spend: its own
+def _row_consistent(agent: Agent, task: Mapping[str, Any], row: Any) -> bool:
+    """Whether a stored row holds exactly the task's graders, the verdict, score and spend the
+    tool would have written for them, and a ``budget`` verdict that fits the spend: its own
     ``passed`` is not believed."""
     graders = _graders(task)
-    if not isinstance(row, Mapping) or "error" in row or row.get("passed") is not True:
+    if not isinstance(row, Mapping) or row.get("id") != task["id"]:
         return False
     got, spend = row.get("graders"), row.get("spend")
     if not isinstance(got, list) or not all(isinstance(r, Mapping) for r in got):
@@ -776,13 +900,53 @@ def _row_passes(agent: Agent, task: Mapping[str, Any], row: Any) -> bool:
         return False
     musts = [r for r, (_, level) in zip(got, want, strict=True) if level == "must"]
     return (
-        all(r.get("passed") is True for r in musts)
+        row.get("passed") is ("error" not in row and all(r.get("passed") is True for r in musts))
         and row.get("score") == _score(graders, got)
         and isinstance(spend, Mapping)
         and set(spend) == set(SPEND_KEYS)
         and all(type(v) is int and v >= 0 for v in spend.values())
         and all(r["passed"] is (not _over(agent, spend)) for r in got if r["grader"] == "budget")
     )
+
+
+def _row_passes(agent: Agent, task: Mapping[str, Any], row: Any) -> bool:
+    return _row_consistent(agent, task, row) and row["passed"] is True
+
+
+def _memory_problems(agent: Agent, stored: Any) -> list[str]:
+    """Why ``stored`` is not the record of every arm of ``agent``: each arm, task and pass role
+    there, each arm measured, and its verdicts, score and gains those of its rows.  What the
+    scores are is not judged: a negative gain is the operator's to read."""
+    assert agent.memory
+    short = [f"{agent.key}: the report's memory arms are missing or not the suite's"]
+    if not isinstance(stored, Mapping) or stored.get("pass_roles") != agent.memory.pass_roles:
+        return short
+    roles = stored.get("roles")
+    if not isinstance(roles, Mapping) or set(roles) != {agent.role}:
+        return short
+    entry = roles[agent.role]
+    arms = entry.get("arms") if isinstance(entry, Mapping) else None
+    if not isinstance(arms, Mapping) or set(arms) != set(memory_arms.ARMS):
+        return short
+    problems = []
+    for name in memory_arms.ARMS:
+        arm = arms[name] if isinstance(arms[name], Mapping) else {}
+        rows = arm.get("tasks")
+        tasks = agent.suite["tasks"]
+        if not (
+            isinstance(rows, list)
+            and len(rows) == len(tasks)
+            and all(_row_consistent(agent, t, r) for t, r in zip(tasks, rows, strict=True))
+            and arm.get("score") == _arm_score(rows)
+        ):
+            problems.append(f"{agent.key}: memory arm {name}: its rows or score do not add up")
+        elif arm.get("unmeasured") != []:
+            problems.append(
+                f"{agent.key}: memory arm {name} was not measured (a model backend failed)"
+            )
+    if not problems and entry.get("gains") != _gains(arms):
+        problems.append(f"{agent.key}: the memory gains are not the arms'")
+    return problems
 
 
 def _verdict_problems(stored: Mapping[str, Any], agents: Sequence[Agent]) -> list[str]:
@@ -806,6 +970,13 @@ def _verdict_problems(stored: Mapping[str, Any], agents: Sequence[Agent]) -> lis
             every += rows
             if entry.get("spend") != _percentiles(rows):
                 problems.append(f"{a.key}: the spend percentiles are not the rows'")
+    for a in agents:
+        entry = per.get(a.key)
+        stored_memory = entry.get("memory") if isinstance(entry, Mapping) else None
+        if a.memory:
+            problems += _memory_problems(a, stored_memory)
+        elif stored_memory is not None:
+            problems.append(f"{a.key}: the report has memory arms the suite does not")
     if set(per) != {a.key for a in agents}:
         problems.append("the report's agents are not the modules' agents")
     if not problems and every and stored.get("spend") != _percentiles(every):

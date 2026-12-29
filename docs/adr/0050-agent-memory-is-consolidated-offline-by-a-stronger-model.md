@@ -643,7 +643,7 @@ word of the operator's. Whatever the pass finds goes out as a suggestion that a 
 | 5. The controller's blocks | Built. The dispatch profile's block is written by hand |
 | 6. The pass | Built: 6a (reads and prepares, a dry run) and 6b (a pass as a job, started by an operator) and 6c: the scope `consolidate`, `consolidate --due`, the stuck counter and its page, and the role's timer, service and credential, off until a site sets `orchestration_memory_consolidate_ref` |
 | 7. Counting and the replay | Not built |
-| 8. Memory arms in the task evals | Not built |
+| 8. Memory arms in the task evals | Built: the `memory` block of `agent/task_eval`, the arms in `hnx evals run` and `check`. No shipped agent consolidates yet, and the hub's agent page does not show the gains |
 | 9. Docs | Not built: each step brings its own part |
 
 Where step 2 differs from the text above:
