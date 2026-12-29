@@ -193,6 +193,33 @@ def test_the_controllers_image_leaves_the_toolchain_behind(compose):
     assert svc["healthcheck"]["test"][1] == "curl"
 
 
+# what a health check's ``docker compose exec`` adds to its container's cgroup for as long as it
+# starts (runc's init process), on top of what the service itself holds: a limit needs more than that
+EXEC_HEADROOM_MB = 16
+PEAK = re.compile(r"mem_limit: \d+m\s+# measured peak (\d+) MB")
+
+
+def tight_limits(text: str) -> dict[str, tuple[int, int]]:
+    """``{service: (limit, peak)}`` for every limit too close to the peak its comment states."""
+    out = {}
+    for name, block in re.findall(r"^  ([a-z][\w-]*):\n((?:(?:    .*)?\n)+)", text, re.M):
+        peak = PEAK.search(block)
+        limit = re.search(r"mem_limit: (\d+)m", block)
+        if peak and int(limit[1]) - int(peak[1]) < EXEC_HEADROOM_MB:
+            out[name] = (int(limit[1]), int(peak[1]))
+    return out
+
+
+def test_a_measured_peak_leaves_room_for_a_health_check():
+    """A health check is a second process in the container: a limit a few MB above the service's
+    own peak gets the service killed while the check starts."""
+    text = COMPOSE.read_text()
+    assert len(PEAK.findall(text)) >= 3, "the measured peaks are no longer stated"
+    assert not tight_limits(text)
+    tight = "  broker:\n    mem_limit: 48m  # measured peak 35 MB\n"
+    assert tight_limits(tight) == {"broker": (48, 35)}
+
+
 def mem_total(compose, profiled: bool = False) -> int:
     """The mem_limit sum of the default stack, or (``profiled``) of the optional profiles.
 
