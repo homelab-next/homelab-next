@@ -463,9 +463,15 @@ constraints`' `--exclude-newer`), so a bad release has time to be pulled first.
 `[Unreleased]` entries, verbatim and in their original groups, into a new
 `docs/changelog/unreleased-archive-<first>-to-<last>.md` (each archive file also under 512 KB), keep
 the newest entries under `## [Unreleased]` with a pointer line to the archive, and leave the
-released sections where they are. Or cut a release, which folds `[Unreleased]` into a version
-section. Never delete entries. New entries go at the top of `[Unreleased]`. The release workflow
-reads only the `## [<version>]` section, so whoever cuts a release folds the archive files in first.
+released sections where they are. Or cut a release. Never delete entries. New entries go at the top
+of `[Unreleased]`.
+
+A release (0.2.0 is the example): run `tools/changelog_compile.py`, move all entries, those of the
+archive files too, word for word into `docs/changelog/<version>-*.md`, and write the
+`## [<version>]` section of `CHANGELOG.md` by hand: one line per change that matters to a reader,
+at most 300 characters, ending in a link, `### Breaking` first. The release workflow reads only that
+section. Raise `homelabnext/_version.py` in the same pull request; a maintainer pushes the tag after
+the merge.
 
 ## Bug fixes carry a regression test
 

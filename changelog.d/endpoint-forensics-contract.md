@@ -1,4 +1,0 @@
----
-group: Added
----
-The `endpoint-forensics` slot has a contract (1.0) and is now `privileged`: the fleet (client id and last seen), the catalogue of allow-listed artifacts, one hunt from it per caller's key, the state of the module's own hunts and their results in bounded pages per source, which hold still only once the hunt has stopped (a client that finishes late can still add rows). Starting is limited to `velociraptor_server_api_hunts_per_day` (6) a day. It has no way to run a command, quarantine, define an artifact or administer. The module's program answers these calls in a new `api` subcommand; they ran against the real server image in a throw-away container (the `live` test), not against a site's server. A site's own module that required or filled the slot as `provisional` must drop that word.

@@ -253,7 +253,7 @@ services:
     # and the generated scrape job sends no credentials (issue 251)
     upstreams: [lake-query, llm-gateway, notify, events, secrets]
     owner: ml-team
-    version: "0.1.0"
+    version: "0.2.0"
     tls: none
     tags: [compute, agents]
     status_sources:
@@ -463,7 +463,7 @@ services:
     health: {kind: http, path: /status.json, expect_status: 200}
     upstreams: [idp]
     owner: platform-team
-    version: "0.1.0"
+    version: "0.2.0"
     tls: none
     auth: idp
     public_hostname: status.lab.example

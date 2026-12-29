@@ -83,6 +83,14 @@ def test_changelog_problems_refuse_the_event(text, version):
         changes_from_changelog(text, version)
 
 
+def test_a_breaking_heading_is_a_change_marked_as_breaking():
+    text = "## [1.0.0]\n\n### Breaking\n\n- A renamed setting.\n\n### Fixed\n\n- A fix.\n"
+    assert changes_from_changelog(text, "1.0.0") == [
+        {"kind": "changed", "summary": "Breaking: A renamed setting."},
+        {"kind": "fixed", "summary": "A fix."},
+    ]
+
+
 def test_long_summaries_are_clipped():
     text = "## [1.0.0]\n\n### Changed\n\n- " + "word " * 300 + "\n"
     (c,) = changes_from_changelog(text, "1.0.0")

@@ -1,4 +1,0 @@
----
-group: Added
----
-Module `agent-ops` connects on a site with its own roles. New settings: `agent_ops_events_url` (required: the bus address, `nats://` or `tls://`), `agent_ops_events_api_prefix` (`JS.<account>.API` on the role `events_bus`), `agent_ops_gateway_allow_plaintext`, `agent_ops_controller_allow_plaintext`, `agent_ops_events_allow_plaintext` (all false) and `agent_ops_lake_engine_only` (SELECT and INSERT through the query engine on a table the site made; no catalog, no batch ledger). `agent_ops_lake_query_url` and `agent_ops_lake_catalog_url` give the lake's addresses where the site has no service records. The role now refuses a plain `http://` gateway or controller address on another host before it installs anything, unless its setting allows it. The README's account of what the controller's `read` token sees is corrected: no task and no answer.

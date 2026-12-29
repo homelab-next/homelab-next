@@ -1026,7 +1026,7 @@ def hub_files(directory: Path, *, edge_address: str, socket_path: str) -> dict[s
             "status-hub": {**svc, "capability": "status-hub", "impl": "homelabnext",
                            "protocol": "http", "port": 8099,
                            "health": {"kind": "http", "path": "/status.json", "expect_status": 200},
-                           "version": "0.1.0", "tls": "none", "auth": "idp",
+                           "version": "0.2.0", "tls": "none", "auth": "idp",
                            "public_hostname": HUB_HOST,
                            "roles": {"viewer": [VIEWER_GROUP], "approver": [APPROVER_GROUP]},
                            "front_door": {"header": "X-Hnx-Front-Door",

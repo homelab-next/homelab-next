@@ -6,9 +6,9 @@ build: partly
 # ADR-0046: Repository governance: agents are not the operator
 
 - **Status:** accepted (by the operator, 2026-12-22; the App, review bots, organisation rule sets and
-  tiers file are dropped; the leak watch is built in the private overlay; open: the changelog rules
-  (step 9), a tag ruleset file, and the drift check's secret and pin-variable checks and nightly
-  run)
+  tiers file are dropped; the leak watch and the hourly comparison of GitHub's rules run from the
+  lab's private configuration; open: the changelog rules (step 9), a tag ruleset file, and the drift
+  check's secret and pin-variable checks)
 - **Date:** 2026-11-07
 - **Related:** ADR-0011 decision 3 (the three leak layers), ADR-0021 decisions 5 and 7 (the deploy
   and the pin), ADR-0026 decision 1 (CODEOWNERS owns `/orchestrator/`), ADR-0027 (the module review
