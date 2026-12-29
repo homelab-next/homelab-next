@@ -1,5 +1,5 @@
 {
-  "id": "profile:watcher",
+  "id": "profile:uptime-reader",
   "persona": "persona:analyst",
   "skills": [
     "skill:summarise"
@@ -13,7 +13,7 @@
     "uptime"
   ],
   "memory_scopes": [
-    "watcher"
+    "uptime-reader"
   ],
   "data_tier": "local-only",
   "budgets": {

@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # A fictional orchestrator profile whose one server is reached over the network (the render
 # spec's network:). Its grants: block is rendered like the collector's.
-id: watcher-v1
-agent_key: watcher
+id: uptime-reader-v1
+agent_key: uptime-reader
 default_task_description: Say which checks are failing.
 budgets: {max_input_tokens: 16000, max_output_tokens: 1000, max_runtime_s: 300, max_tool_calls: 10}
 

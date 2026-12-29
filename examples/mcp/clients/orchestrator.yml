@@ -19,8 +19,8 @@ profiles:
     params:
       notes: {writable: agents/collector/inbox/}
       notes@shadow: {mode: read, writable: agents/collector/inbox-shadow/}
-  - file: profile.watcher.json
-    grants_file: orchestrator/profiles/watcher.yaml
+  - file: profile.uptime-reader.json
+    grants_file: orchestrator/profiles/uptime-reader.yaml
 owns: [orchestrator/*.yaml, orchestrator/profiles/*.yaml]
 # every orchestrator profile with a grants: block must accept the rendered catalog, rendered here
 # or not (its controller refuses to start otherwise): read here as strict YAML, judged by the

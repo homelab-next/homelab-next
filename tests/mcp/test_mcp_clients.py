@@ -256,7 +256,7 @@ def test_the_broker_docs_show_the_rendered_entry():
 @pytest.mark.static
 def test_orchestrator_catalog_and_grants_are_its_format():
     r = clients.render_spec(SPECS / "orchestrator.yml")
-    catalog, grants, _watcher = r.outputs
+    catalog, grants, _reader = r.outputs
     kinds = yaml.safe_load(catalog.text)["kinds"]
     assert kinds["notes"] == {
         "allowed_env": ["NOTES_MODE", "NOTES_WRITABLE_PREFIX"],
@@ -1043,9 +1043,9 @@ def test_a_declared_network_server_is_a_kind_and_its_grant_sets_no_env():
         "timeout": 60,
         "tools": ["list_checks", "read_check"],
     }
-    watcher = next(o for o in blocks if o.path.name == "watcher.yaml")
+    reader = next(o for o in blocks if o.path.name == "uptime-reader.yaml")
     grant = [{"name": "uptime", "kind": "uptime"}]
-    assert yaml.safe_load(watcher.expected())["grants"] == {"real": grant, "shadow": grant}
+    assert yaml.safe_load(reader.expected())["grants"] == {"real": grant, "shadow": grant}
 
 
 def test_without_network_no_other_kind_changes_and_a_granted_one_names_the_key(tmp_path):
@@ -1055,9 +1055,9 @@ def test_without_network_no_other_kind_changes_and_a_granted_one_names_the_key(t
     spec.write_text(yaml.safe_dump(doc))
     with pytest.raises(clients.RenderError, match=r"network: \{uptime: \{addresses:"):
         clients.render_spec(spec)
-    doc["profiles"] = [p for p in doc["profiles"] if "watcher" not in p["file"]]
+    doc["profiles"] = [p for p in doc["profiles"] if "uptime-reader" not in p["file"]]
     spec.write_text(yaml.safe_dump(doc))
-    (spec.parent / "orchestrator" / "profiles" / "watcher.yaml").unlink()
+    (spec.parent / "orchestrator" / "profiles" / "uptime-reader.yaml").unlink()
     r = clients.render_spec(spec)
     have = yaml.safe_load(r.outputs[0].expected())["kinds"]
     committed = yaml.safe_load((SPECS / "orchestrator" / "mcp_catalog.yaml").read_text())["kinds"]
