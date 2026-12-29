@@ -77,6 +77,16 @@ config:
     description: the client addresses (an AssemblyLine CAPE service, for one) allowed to reach the web UI and REST API; empty means the guest itself only
     default: ""
     overlay: optional
+  cape_analysis_office_exclude_apis:
+    type: string
+    description: monitor hooks left out for Office documents (comma separated; also no fast-forwarded sleeps), for a Windows build the monitor deadlocks on
+    default: ""
+    overlay: optional
+  cape_analysis_pdf_unmonitored:
+    type: boolean
+    description: open a PDF without the monitor; screenshots, the network capture and the guest's events are then the evidence
+    default: false
+    overlay: optional
   cape_api_client_login_ref:
     type: secret
     description: the REST API client's token (40 hex), installed for the client account at every converge; the client reads the same secret

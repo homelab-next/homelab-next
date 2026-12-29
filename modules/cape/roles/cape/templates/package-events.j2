@@ -1,0 +1,142 @@
+{# SPDX-License-Identifier: Apache-2.0 #}
+import collections
+import ctypes
+import datetime
+import logging
+import os
+import re
+import subprocess
+import threading
+import time
+from ctypes import wintypes
+
+from lib.common.results import upload_to_host
+
+log = logging.getLogger("hnx")
+
+AUDIT = ("{0CCE922B-69AE-11D9-BED3-505054503030}", "{0CCE9226-69AE-11D9-BED3-505054503030}")  # process start, connection
+CHANNELS = (("Security", (4688, 5156, 5157)), ("Microsoft-Windows-Windows Defender/Operational", (1116, 1117)))
+READERS = ("winword.exe", "excel.exe", "powerpnt.exe", "acrobat.exe")
+
+
+# without it each of these console tools shows a window over the document and in the screenshots
+QUIET = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def leaf(path):
+    return path.replace("/", "\\").rsplit("\\", 1)[-1].lower()
+
+
+def windows():
+    """(program, title) of every visible window."""
+    user32, kernel32 = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.QueryFullProcessImageNameW.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+    found = []
+
+    def one(window, _):
+        if user32.IsWindowVisible(window):
+            title = ctypes.create_unicode_buffer(512)
+            user32.GetWindowTextW(window, title, 512)
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(window, ctypes.byref(pid))
+            handle = kernel32.OpenProcess(0x1000, False, pid.value)  # query limited information
+            if handle:
+                image, size = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
+                if kernel32.QueryFullProcessImageNameW(handle, 0, image, ctypes.byref(size)):
+                    found.append((leaf(image.value), title.value))
+                kernel32.CloseHandle(handle)
+        return True
+
+    callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(one)
+    user32.EnumWindows.argtypes = [type(callback), wintypes.LPARAM]
+    user32.EnumWindows(callback, 0)
+    return found
+
+
+def shows(target, seen):
+    """Whether a reader's window names the document in its title: the document was opened, not only the program."""
+    stem = os.path.splitext(leaf(target))[0]
+    return any(program in READERS and stem in title.lower() for program, title in seen)
+
+
+def summary(xml):
+    """What the reader started and where it connected, from the kept events: program names and numbers only."""
+    events = []
+    for event in re.findall(r"<Event .*?</Event>", xml, re.S):
+        number = re.search(r"<EventID[^>]*>(\d+)", event)
+        data = dict(re.findall(r"<Data Name=.([^'\"]+).>([^<]*)</Data>", event))
+        events.append((number.group(1) if number else "", data))
+    pids, started, connections, detections = set(), collections.Counter(), 0, 0
+    # wevtutil gives the oldest first, so a parent is always read before its children
+    for number, data in events:
+        if number == "4688":
+            child, pid = leaf(data.get("NewProcessName", "")), int(data.get("NewProcessId", "0"), 16)
+            if int(data.get("ProcessId", "0"), 16) in pids:
+                pids.add(pid)
+                started[child] += 1
+            elif child in READERS:
+                pids.add(pid)
+    for number, data in events:
+        if number in ("5156", "5157") and int(data.get("ProcessID", "0") or 0) in pids:
+            address = data.get("DestAddress", "")
+            if not address.startswith(("127.", "224.", "239.", "ff")) and address != "::1" and not address.endswith(".255"):
+                connections += 1
+        elif number in ("1116", "1117"):
+            detections += 1
+    names = ",".join(f"{name}:{count}" for name, count in sorted(started.items())) or "none"
+    return f"started={names} connections={connections} defender={detections}"
+
+
+def keep_events(package, target):
+    """Process starts, connections and Defender's detections from here to the end, and whether a window showed it."""
+    for guid in AUDIT:
+        subprocess.call(["auditpol", "/set", f"/subcategory:{guid}", "/success:enable", "/failure:enable"],
+                        timeout=30, creationflags=QUIET)
+    subprocess.call(
+        ["reg", "add", r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit",
+         "/v", "ProcessCreationIncludeCmdLine_Enabled", "/t", "REG_DWORD", "/d", "1", "/f"], timeout=30, creationflags=QUIET)
+    since = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    begin, state = time.monotonic(), {"first": None, "last": None, "read": True}
+
+    def watch():
+        while state["read"]:
+            try:
+                seen = shows(target, windows())
+            except Exception as error:  # the watcher must never end an analysis
+                state["read"] = False
+                log.warning("hnx-open: windows not read (%s)", error)
+                return
+            if seen:
+                state["last"] = int(time.monotonic() - begin)
+                if state["first"] is None:
+                    state["first"] = state["last"]
+                    # said at once: a guest that stops answering later sends nothing more
+                    log.info("hnx-open: window=yes from=%ss", state["first"])
+            time.sleep(3)
+
+    threading.Thread(target=watch, daemon=True).start()
+
+    def events():
+        # one line each in the analysis log, which every client gets with the report (the events file stays on the host)
+        # how long it was there, not whether it still is: the analyzer may have ended the program before this runs
+        if state["first"] is not None:
+            log.info("hnx-open: window=yes from=%ss to=%ss", state["first"], state["last"])
+        else:
+            log.info("hnx-open: window=%s", "no" if state["read"] else "unknown")
+        out = os.path.join(os.environ["TEMP"], "hnx-events.xml")
+        with open(out, "wb") as handle:
+            for channel, ids in CHANNELS:
+                which = " or ".join(f"EventID={i}" for i in ids)
+                query = f"*[System[({which}) and TimeCreated[@SystemTime>='{since}']]]"
+                subprocess.call(["wevtutil", "qe", channel, f"/q:{query}", "/f:xml"], stdout=handle, timeout=60,
+                                creationflags=QUIET)
+        with open(out, encoding="utf-8", errors="replace") as handle:
+            log.info("hnx-events: %s", summary(handle.read()))
+        # the result server takes a file only under its known folders, and package_files is not one (it refuses it)
+        upload_to_host(out, "aux/hnx-events.xml")
+        return []
+
+    package.package_files = events

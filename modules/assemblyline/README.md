@@ -120,9 +120,10 @@ assemblyline_cape_backend:
 The service runs as many copies as machines are listed: a further copy would only wait for a machine until the
 service's time limit gives its file up, while a file in the queue waits as long as it takes.
 Without `windows_x64_images` the service accepts no machine (its allowed list is empty) and every
-file comes back with "Requested Image Does Not Exist". A machine is picked when its name holds one of
-the names, and the service asks CAPE for that name as a tag; the cape module tags its machine with its
-own name.
+file comes back with "Requested Image Does Not Exist". A machine is picked when its **name** holds one of
+the names (a tag does not count), and the service asks CAPE for that name as a tag; the cape module names and tags its
+machine with `cape_analysis_domain`, so a new machine name must be set here too.
+The service keeps an earlier CAPE report for the same file (submission parameter `ignore_cape_cache` of the service).
 
 Then the module adds CAPE to the auto-install list (and queues it, when the appliance already has services), waits for the updater to install it, writes
 `remote_host_details.hosts` (`ip`, `port`, `token`, `internet_connected: false`,

@@ -38,6 +38,12 @@ cape_analysis_nic_model: e1000
 cape_analysis_vcpus: 2
 cape_analysis_memory_mb: 4096
 cape_analysis_arch: x64
+# For an analysis image whose Windows build deadlocks upstream's monitor (CAPEv2 issue 3512); both off as upstream.
+# Office under the monitor without the named hooks (comma separated) and without fast-forwarded sleeps; "" is upstream.
+cape_analysis_office_exclude_apis: ""
+# A PDF opened without the monitor: screenshots, the network capture and the guest's process, connection and
+# Defender events are then the evidence.
+cape_analysis_pdf_unmonitored: false
 cape_analysis_snapshot_name: hnx-clean
 cape_analysis_create_snapshot: true
 cape_analysis_agent_port: 8000

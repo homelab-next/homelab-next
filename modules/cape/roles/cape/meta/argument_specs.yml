@@ -150,6 +150,14 @@ argument_specs:
         - x64
         - x86
         default: x64
+      cape_analysis_office_exclude_apis: &officeapis
+        type: str
+        description: Monitor hooks left out for Office documents, comma separated; empty leaves every hook in.
+        default: ''
+      cape_analysis_pdf_unmonitored: &pdfunmon
+        type: bool
+        description: Open a PDF without the monitor (screenshots, network capture and guest events are then the evidence).
+        default: false
       cape_analysis_snapshot_name: &id028
         type: str
         description: Name of the running-state snapshot the sandbox reverts to for every task.
@@ -224,6 +232,8 @@ argument_specs:
       cape_analysis_vcpus: *id025
       cape_analysis_memory_mb: *id026
       cape_analysis_arch: *id027
+      cape_analysis_office_exclude_apis: *officeapis
+      cape_analysis_pdf_unmonitored: *pdfunmon
       cape_analysis_snapshot_name: *id028
       cape_analysis_create_snapshot: *id029
       cape_analysis_agent_port: *id030
@@ -268,6 +278,8 @@ argument_specs:
       cape_analysis_vcpus: *id025
       cape_analysis_memory_mb: *id026
       cape_analysis_arch: *id027
+      cape_analysis_office_exclude_apis: *officeapis
+      cape_analysis_pdf_unmonitored: *pdfunmon
       cape_analysis_snapshot_name: *id028
       cape_analysis_create_snapshot: *id029
       cape_analysis_agent_port: *id030
@@ -312,6 +324,8 @@ argument_specs:
       cape_analysis_vcpus: *id025
       cape_analysis_memory_mb: *id026
       cape_analysis_arch: *id027
+      cape_analysis_office_exclude_apis: *officeapis
+      cape_analysis_pdf_unmonitored: *pdfunmon
       cape_analysis_snapshot_name: *id028
       cape_analysis_create_snapshot: *id029
       cape_analysis_agent_port: *id030
@@ -356,6 +370,8 @@ argument_specs:
       cape_analysis_vcpus: *id025
       cape_analysis_memory_mb: *id026
       cape_analysis_arch: *id027
+      cape_analysis_office_exclude_apis: *officeapis
+      cape_analysis_pdf_unmonitored: *pdfunmon
       cape_analysis_snapshot_name: *id028
       cape_analysis_create_snapshot: *id029
       cape_analysis_agent_port: *id030
@@ -404,6 +420,8 @@ argument_specs:
       cape_analysis_vcpus: *id025
       cape_analysis_memory_mb: *id026
       cape_analysis_arch: *id027
+      cape_analysis_office_exclude_apis: *officeapis
+      cape_analysis_pdf_unmonitored: *pdfunmon
       cape_analysis_snapshot_name: *id028
       cape_analysis_create_snapshot: *id029
       cape_analysis_agent_port: *id030
@@ -452,6 +470,8 @@ argument_specs:
       cape_analysis_vcpus: *id025
       cape_analysis_memory_mb: *id026
       cape_analysis_arch: *id027
+      cape_analysis_office_exclude_apis: *officeapis
+      cape_analysis_pdf_unmonitored: *pdfunmon
       cape_analysis_snapshot_name: *id028
       cape_analysis_create_snapshot: *id029
       cape_analysis_agent_port: *id030

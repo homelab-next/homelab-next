@@ -199,6 +199,56 @@ writes the files and does not push them anywhere.
   this guest, which is destroyed to dispose of the samples), the site's image, and **the secrets**
   (the identifier `cape` is `on_remove: keep`).
 
+## Documents (Office and PDF)
+
+On some Windows builds Office and the PDF reader do not survive upstream's monitor. Two settings, both off by default:
+
+- `cape_analysis_office_exclude_apis` (the hook of CAPEv2 issue 3512 is `NtProtectVirtualMemory`): Office stays
+  monitored without the named hooks (with them the monitor deadlocks and no window opens; what goes through them is
+  not recorded). For Office, whatever the task asks, **sleeps are not fast-forwarded** (with fast-forwarding Office
+  shows a window and crashes some seconds later) and **the simulated user is stopped** (its clicks in a document with
+  pictures leave the guest unanswering until the run is given up). Nothing is clicked: what needs a click in the
+  document does not happen. Excel is told to open a file whose extension does not match its format without asking.
+- `cape_analysis_pdf_unmonitored`: a PDF opens without the monitor. There is then **no process tree and no behaviour
+  score**, and AssemblyLine's CAPE service says "Sample Did Not Execute" although the file may well have been opened.
+
+Both are CAPE's own per-package files under `analyzer/windows/data/packages/`.
+
+### Did the document open?
+
+With either setting, the affected documents write two lines to the analysis log. It is in every client's JSON report
+(`debug.log`; in AssemblyLine the supplementary file `<task>_report.json`):
+
+    hnx-open: window=yes from=25s to=190s
+    hnx-events: started=none connections=0 defender=0
+
+- `window=yes`: a window of Word, Excel, PowerPoint or Acrobat named the document, first seen and last seen so many
+  seconds into the run. A short span means it went away again (closed by the simulated user, or the program crashed).
+  The first sighting is written at once, so it is there even if the run is lost later.
+  `window=no`: none did (the file was not opened). `window=unknown`: the windows could not be read.
+- `started`: the programs that the reader started, with counts; `connections`: its connections outside the guest;
+  `defender`: Defender detections in the guest. The events themselves are kept on the CAPE host, in the
+  analysis's `aux/hnx-events.xml`.
+
+No line means the report is from before this module version, or the package is not one of these.
+
+### Run monitored and unmonitored
+
+AssemblyLine's CAPE service can queue both (submission parameter `monitored_and_unmonitored`), for a whole
+submission, not per file type: every Windows file then takes two runs. Leave it off and ask for it (or for
+`no_monitor`) on the file that needs it.
+
+## A guest that opens documents
+
+The module takes the site's Windows image and does not build one. For documents the image needs, besides Python
+and the CAPE agent: the office suite and the PDF reader (each started once, their first-run windows closed), the
+Python package Pillow (screenshots), and a running snapshot taken after that. Antivirus in the guest must be off,
+or it removes CAPE's own tools (on Windows 11 with tamper protection: offline, in the stopped guest's registry).
+A guest defined by hand (UEFI, for one) is kept: give its name as `cape_analysis_domain` and its disk as
+`cape_analysis_disk_path`, keep the snapshot name, and give AssemblyLine's `windows_x64_images` the same machine
+name. A rebuilt host needs that definition by hand again. Prove a new guest with one harmless file per type
+(for example `proof.docm`, `proof.pdf`, `proof.bat`): a screenshot that shows it, and the log lines above.
+
 ## What is deferred
 
 Said plainly, because this is a first draft of a large tool:
