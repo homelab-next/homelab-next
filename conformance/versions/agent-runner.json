@@ -1904,7 +1904,7 @@
       "patches": [
         {
           "patch": 0,
-          "suite_digest": "931457448a45727d78917e1aed0754dbf07bb5267749f24c020132d059d8d1b1",
+          "suite_digest": "f415d9f4380476238e80f34b23204927e77f0c71e01b24dbd3f785f335a8f514",
           "closure": [
             "conformance.fakes._loopback",
             "conformance.fakes.agent_runner_body",
