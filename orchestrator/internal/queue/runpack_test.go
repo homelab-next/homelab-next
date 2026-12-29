@@ -185,6 +185,33 @@ func TestRunPack_TheSessionGetsTheStoredPromptAndTheRowItsDigest(t *testing.T) {
 	}
 }
 
+// The session holds the pack itself, under the id the row records, only when the builder reads it
+// for a provider that claims agent-runner 1.1 (ADR-0068 decision 13).
+func TestRunPack_TheSessionHoldsThePackOnlyWhenItIsAskedFor(t *testing.T) {
+	stored := `{"text":"` + packText + `"}`
+	for _, with := range []bool{false, true} {
+		h := &scripted{
+			edit: func(_ runpack.Request, f *packFiles) { f.result["pack_id"] = runpack.Digest(stored) },
+			after: func(folder string) {
+				if err := os.WriteFile(filepath.Join(folder, "pack.json"), []byte(stored), 0o640); err != nil {
+					t.Error(err)
+				}
+			},
+		}
+		b := builder(t, h, 2*time.Second)
+		b.WithPack = with
+		r := goldenRig(t, packOn, func(c *Config) { c.Packs = b })
+		r.dispatched(t)
+		s, j := r.run.(*runnertest.Runner).Sessions()[0], r.job(goldenRunID)
+		if s.Prompt != packText || j.PackID != runpack.Digest(stored) || (s.Pack != nil) != with {
+			t.Fatalf("asked for %v: prompt %q, row %q, pack %v", with, s.Prompt, j.PackID, s.Pack)
+		}
+		if with && (s.Pack.ID != j.PackID || string(s.Pack.Data) != stored) {
+			t.Errorf("the session holds pack %s: %q", s.Pack.ID, s.Pack.Data)
+		}
+	}
+}
+
 // The dispatch text of the request is the controller's prompt without its [key-ring] and
 // [memory-index] blocks and without nothing else.
 func TestRunPack_TheRequestLeavesOutTheKeyRingAndTheMemoryIndexAndNothingElse(t *testing.T) {

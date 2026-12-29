@@ -25,6 +25,15 @@ The modes:
   ``ok`` (a call the gateway answers) or ``rejected`` (a call it refuses with 400
   ``upstream_rejected``), in order, then exits 1.
 
+The modes of contract 1.1 (``B64`` is an answer in base64, since a unit's argv holds no line
+break), each ending cleanly:
+- ``inputs`` answers the digests of its ``prompt`` and ``pack`` credentials and the spec's
+  version and ``pack``, then a report block under another run's mark;
+- ``say B64`` answers that text;
+- ``report-link B64 TARGET``, ``report-fifo B64`` and ``report-big B64`` answer that text and
+  leave a ``report.json`` that is a link to TARGET, a FIFO, or a file over the bound;
+- ``plant-report DIR B64`` tries to write a ``report.json`` into DIR, another run's directory.
+
 The unit launcher's modes (its CI job, ADR-0051 step 4):
 - ``hold MARK`` writes MARK into its run directory, appends its run directory to MARK's ``.dirs``
   file in the world (so a sibling knows where to look), and sleeps;
@@ -45,7 +54,9 @@ Standard library only (``python3 -I``).
 
 from __future__ import annotations
 
+import base64
 import contextlib
+import hashlib
 import json
 import os
 import secrets
@@ -92,6 +103,16 @@ def _call(spec: dict, key: str, answer: str) -> None:
     _write(json.dumps(rec))
 
 
+def _answer(text: str) -> None:
+    with open(os.path.join(os.environ["HNX_RUN_DIR"], "answer"), "w", encoding="utf-8") as f:
+        f.write(text)
+    _write(json.dumps({"type": "end", "turns": 0}))
+
+
+def _text(b64: str) -> str:
+    return base64.b64decode(b64).decode("utf-8")
+
+
 def main(argv: list[str]) -> int:
     mode, args = argv[0], argv[1:]
     spec = json.loads(_cred("spec"))
@@ -108,6 +129,38 @@ def main(argv: list[str]) -> int:
         with open(os.path.join(os.environ["HNX_RUN_DIR"], "answer"), "w", encoding="utf-8") as f:
             json.dump(seen, f)
         _write(json.dumps({"type": "end", "turns": 0}))
+        return 0
+    if mode == "inputs":
+        seen = {
+            "prompt_sha256": hashlib.sha256(_cred("prompt")).hexdigest(),
+            "pack_sha256": hashlib.sha256(_cred("pack")).hexdigest(),
+            "spec_version": spec["spec_version"],
+            "pack": spec.get("pack"),
+        }
+        other = "0" * 32
+        _answer(f"{json.dumps(seen)}\n<<<report {other}>>>{{}}<<<end report {other}>>>")
+        return 0
+    if mode == "say":
+        _answer(_text(args[0]))
+        return 0
+    if mode in ("report-link", "report-fifo", "report-big"):
+        path = os.path.join(os.environ["HNX_RUN_DIR"], "report.json")
+        if mode == "report-link":
+            os.symlink(args[1], path)
+        elif mode == "report-fifo":
+            os.mkfifo(path)
+        else:  # valid JSON, over the 256 KiB a report may be
+            with open(path, "w", encoding="ascii") as f:
+                f.write('{"status": "partial", "summary": "' + "x" * (300 << 10) + '"}')
+        _answer(_text(args[0]))
+        return 0
+    if mode == "plant-report":
+        with (
+            contextlib.suppress(OSError),
+            open(os.path.join(args[0], "report.json"), "w", encoding="utf-8") as f,
+        ):
+            f.write(_text(args[1]))
+        _answer("tried")
         return 0
     if mode == "records":
         for _ in range(int(args[0])):

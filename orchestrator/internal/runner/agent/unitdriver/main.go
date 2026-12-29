@@ -27,6 +27,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"syscall"
 	"time"
@@ -49,6 +50,7 @@ type renderRequest struct {
 	TasksMax       int      `json:"tasks_max"`
 	CPUQuota       string   `json:"cpu_quota"`
 	RuntimeMaxS    int      `json:"runtime_max_s"`
+	PackInput      bool     `json:"pack_input"` // the provider claims contract 1.1
 }
 
 // runRequest is one attempt.
@@ -62,6 +64,7 @@ type runRequest struct {
 	MaxUsageBytes int64             `json:"max_usage_bytes"`
 	Body          []string          `json:"body"`
 	Mutant        string            `json:"mutant"`
+	PackInput     bool              `json:"pack_input"`
 }
 
 func main() {
@@ -182,7 +185,7 @@ func render(args []string) int {
 		ControllerUser: req.ControllerUser, Body: req.Body, GatewayURL: req.GatewayURL, GatewayAddrs: addrs,
 		InputRoot: agent.DefaultInputRoot, OutputRoot: agent.DefaultOutputRoot, ConfigRoot: agent.DefaultConfigRoot,
 		CredStore: agent.DefaultCredStore, MemoryMax: req.MemoryMax, TasksMax: req.TasksMax, CPUQuota: req.CPUQuota,
-		RuntimeMax: time.Duration(req.RuntimeMaxS) * time.Second,
+		RuntimeMax: time.Duration(req.RuntimeMaxS) * time.Second, PackInput: req.PackInput,
 	}
 	out, err := agent.RenderTemplate(cfg, req.Slug, req.GrantsSHA256, serverAddrs)
 	if err != nil {
@@ -213,6 +216,9 @@ func run(in io.Reader, out io.Writer) int {
 		Launcher: agent.LauncherUnit, Body: req.Body, ExitClasses: classes, GatewayURL: req.GatewayURL,
 		GatewayWait: time.Duration(req.GatewayWaitS * float64(time.Second)), MaxUsageBytes: req.MaxUsageBytes,
 	}
+	if req.PackInput {
+		cfg.ContractVersion = agent.SpecVersionPack
+	}
 	if req.UsageKeyFile != "" {
 		cfg.Gateway = agent.NewHTTPGateway(req.GatewayURL, req.UsageKeyFile)
 	}
@@ -229,7 +235,14 @@ func run(in io.Reader, out io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-	o := r.RunPrepared(ctx, req.Spec, req.Inputs)
+	// the report file's copy, as the controller keeps it for its report helper
+	reports, err := os.MkdirTemp("", "unitdriver-report-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "unitdriver run:", err)
+		return 2
+	}
+	defer os.RemoveAll(reports)
+	o := r.RunPrepared(ctx, req.Spec, req.Inputs, filepath.Join(reports, runpack.ReportCopyFile))
 	if err := json.NewEncoder(out).Encode(o); err != nil {
 		return 1
 	}
