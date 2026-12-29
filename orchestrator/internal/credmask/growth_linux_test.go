@@ -32,6 +32,13 @@ var hostile = map[string]string{
 	"shell-assignment":          "A_KEY='",
 }
 
+// The shortest length measured.  Go's regexp reads a text of less than 256*1024 / (instructions of the
+// pattern) bytes with its backtracker, several times faster per byte than what it reads a longer one
+// with.  With the two lengths on either side of that, a linear pattern looks quadratic in every round:
+// url-password (18 instructions) did at 10,000 and 40,000 bytes on a machine that needs 5ms for the
+// first.  This length is above the limit of every pattern of 7 instructions or more.
+const shortest = 40_000
+
 // Four times the text takes about 4 times the time when a pattern is linear, 16 when quadratic. A
 // ratio, not seconds, and of processor time: on a busy machine the wall clock also counts the waiting.
 func TestTimeGrowsWithTheLengthNotItsSquare(t *testing.T) {
@@ -60,7 +67,7 @@ func TestTimeGrowsWithTheLengthNotItsSquare(t *testing.T) {
 			return used() - start
 		}
 		// a length this pattern needs some milliseconds for, so that the clock measures the pattern
-		size := 10_000
+		size := shortest
 		short := min(took(size), took(size), took(size))
 		for short < 5*time.Millisecond && size < 1_600_000 {
 			size *= 2

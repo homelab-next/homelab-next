@@ -567,6 +567,21 @@ def _own_lines(res: Result) -> list[str]:
     return [line for line in res.output if line.strip() and not FRAMING.match(line)]
 
 
+def failure_output(run: Run, problems: list[str], head: str = "FAIL", tail: int = 20) -> list[str]:
+    """The last lines each failing test among ``problems`` wrote, so that a CI log says why.
+    Every line is prefixed: a test's text must not read as a problem line or a workflow command."""
+    out = []
+    for (pkg, test), res in sorted(run.tests.items()):
+        name = f"{head} {pkg} {test}"
+        if res.action != "fail" or not any(p == name or p.startswith(name + ":") for p in problems):
+            continue
+        lines = "".join(_own_lines(res)).splitlines()[-tail:]
+        if lines:
+            out.append(f"output of {pkg} {test} (last {len(lines)} lines):")
+            out += [f"| {line[:500]}" for line in lines]
+    return out
+
+
 def _oneline(lines: list[str], limit: int = 200) -> str:
     return " | ".join(line.strip() for line in lines[-5:] if line.strip())[:limit]
 
@@ -909,6 +924,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"note: {n}")
     for p in problems:
         print(p)
+    for line in failure_output(run, problems):
+        print(line)
+    if privileged is not None:
+        for line in failure_output(privileged, problems, "FAIL (privileged run)"):
+            print(line)
     counts = {a: sum(r.action == a for r in run.tests.values()) for a in ("pass", "fail", "skip")}
     print(
         f"go_test_policy: {len(run.tests)} tests in {len(run.packages)} packages "
