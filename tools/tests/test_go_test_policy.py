@@ -112,6 +112,23 @@ def test_failures_and_silent_skips_fail_the_run(tmp_path, capsys, lines, expecte
     assert expected in capsys.readouterr().out
 
 
+def test_a_failed_tests_last_lines_are_printed(tmp_path, capsys):
+    pkg = "internal/queue"
+    lines = package(
+        pkg,
+        "fail",
+        events_of(pkg, "TestAdmit", "fail", *(f"line {n}" for n in range(30)), "::error::x"),
+        events_of(pkg, "TestSeal", "pass", "quiet"),
+    )
+    assert run(tmp_path, lines) == 1
+    out = capsys.readouterr().out.splitlines()
+    shown = [line for line in out if line.startswith("| ")]
+    assert f"output of {MOD}/{pkg} TestAdmit (last 20 lines):" in out
+    assert shown[0] == "|     queue_test.go:12: line 11"
+    assert shown[-1] == "|     queue_test.go:12: ::error::x"
+    assert len(shown) == 20 and not any("quiet" in line for line in out)
+
+
 def test_a_failing_subtest_is_reported_and_its_parent_not_twice(tmp_path, capsys):
     pkg = "internal/queue"
     lines = package(
