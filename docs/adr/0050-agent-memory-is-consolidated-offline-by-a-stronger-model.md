@@ -1,6 +1,6 @@
 ---
 summary: A scheduled pass, run by a stronger model, checks each agent's memory against its transcripts and promotes, corrects or retires it as sourced revisions.
-summary_of: outline:sha256:cc1496968d0497bb
+summary_of: outline:sha256:6312ea6761431fea
 build: built
 build_done: 9
 build_total: 9
