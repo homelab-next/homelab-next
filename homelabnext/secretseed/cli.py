@@ -63,6 +63,7 @@ from . import (
     audit,
     drill,
     load_spec,
+    mentioned,
     rotate,
     scan,
     seed,
@@ -180,6 +181,14 @@ def _rotate(args: argparse.Namespace, now: datetime.datetime) -> int:
     if len(args.reason.encode()) > rotate.MAX_REASON:
         raise SeedConfigError(f"--reason is at most {rotate.MAX_REASON} bytes")
     spec = load_spec(args.spec)
+    if (
+        spec.mention(name) is not None
+        and not mentioned.marks(spec, name)
+        and mentioned.read_at(scan(args.paths).get(name, ())) is None
+    ):
+        raise SeedConfigError(
+            f"secret:{name} is only mentioned (the spec's mentioned): nothing to rotate"
+        )
     holders, verifiers = None, None
     if args.paths or args.registry or args.profiles:
         owners, _ = _owners(args, spec, {})
@@ -308,6 +317,9 @@ def _audit(args: argparse.Namespace, now: datetime.datetime) -> int:
             raise SeedConfigError("--metadata needs --spec and the files that name the secrets")
         spec = load_spec(args.spec)
         owners, named = _owners(args, spec, _named(args.paths, spec))
+        # not expected in the store; one that is there all the same is reported as stale
+        for name in mentioned.set_aside(spec, named, owners):
+            del named[name]
         bao = value_store_from_env()
         record = Path(args.drills) if args.drills else None
         run = lambda: audit.metadata(spec, bao, named, owners, now, record)  # noqa: E731
@@ -470,14 +482,21 @@ def main(
                 )
                 found = owners.extend(found)
             _refuse_unrotated(found, spec)
-            code = _plan(found, spec, args.json, owners)
+            aside = mentioned.set_aside(spec, found, owners)
+            code = _plan(found, spec, args.json, owners, aside)
             return _strict(found, spec, owners, day) if args.strict else code
         given = _given(args.from_file)
         if args.ask and not sys.stdin.isatty():
             print("hnx secrets: --ask needs a terminal; external values are left", file=sys.stderr)
             args.ask = False
         bao = OpenBaoKV.from_env()
-        names = list(found)
+        aside = mentioned.set_aside(spec, found)
+        if supplied := sorted(set(given or {}) & set(aside)):
+            raise SeedConfigError(
+                ", ".join(f"secret:{n}" for n in supplied)
+                + ": only mentioned (the spec's mentioned), so seed takes no value for it"
+            )
+        names = [n for n in found if n not in aside]
     except SeedError as exc:  # the arguments, the spec or the settings: a usage error
         print(f"hnx secrets: {exc}", file=sys.stderr)
         return 2
@@ -535,8 +554,9 @@ def _refuse_unrotated(found: dict[str, list[str]], spec: Spec) -> None:
 
 
 def _plan(
-    found: dict[str, list[str]], spec: Spec, as_json: bool, owners: Owners | None = None
-) -> int:
+    found: dict[str, list[str]], spec: Spec, as_json: bool, owners: Owners | None,
+    aside: dict[str, str],
+) -> int:  # fmt: skip
     rows = [
         {
             "name": n,
@@ -549,9 +569,14 @@ def _plan(
     if owners is not None:
         for r in rows:
             r["owner"] = ",".join(owners.of(r["name"])) or "unowned"
+    for r in rows:
+        if r["name"] in aside:
+            r["mentioned"] = aside[r["name"]]
+            r.pop("owner", None)
     if as_json:
         print(json.dumps(rows, indent=2))
         return 0
+    rows = [r for r in rows if "mentioned" not in r]
     for r in rows:
         more = len(r["named_in"]) - 1
         also = f" and {more} more" if more else ""
@@ -562,8 +587,14 @@ def _plan(
     unowned = ""
     if owners is not None:
         unowned = f"; {sum(1 for r in rows if r['owner'] == 'unowned')} unowned"
+    if aside:
+        print("only mentioned (nothing reads them; no command acts on them):")
+        for name, why in aside.items():
+            print(f"  secret:{name}  ({found[name][0]}): {why}")
+    only = f"; {len(aside)} only mentioned" if aside else ""
     print(
-        f"{len(rows)} secret(s); {unclassified} unclassified (add a rule; never generated){unowned}"
+        f"{len(rows)} secret(s); {unclassified} unclassified (add a rule; never generated)"
+        f"{unowned}{only}"
     )
     return 0
 
@@ -573,7 +604,11 @@ def _strict(found: dict[str, list[str]], spec: Spec, owners: Owners, today: date
         f"the exception {e.match!r} expired on {e.expires}: it covers nothing"
         for e in spec.expired(today)
     ]
+    aside = mentioned.set_aside(spec, found, owners)
+    findings += mentioned.problems(spec, found, owners)
     for name in found:
+        if name in aside:
+            continue
         who = owners.of(name)
         if spec.rule(name).kind == UNCLASSIFIED:
             findings.append(f"secret:{name} is unclassified: no rule in the spec matches it")

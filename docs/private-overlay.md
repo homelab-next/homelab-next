@@ -337,6 +337,30 @@ A spec may also say how old a value may get and which broad credentials are acce
 * `drill:` the generated, not broad, secrets made for a drill that `hnx secrets drill` rotates, and
   `drill_rows:` the registry rows that are the drill's own.
 
+**Names that are only mentioned.** A lesson may name a credential that no longer exists, and a
+design one that nothing reads yet. Say so instead of giving it a rule or an owner:
+
+```yaml
+mentioned:
+  - {match: "example/old-token", why: "replaced by example/token; a note still names it"}
+```
+
+`plan` lists these apart with their reason, `--strict` counts them neither as unclassified nor as
+unowned, and `seed` (also with `--ask`), `rotate` and `audit` leave them alone: `--from-file` and
+`rotate` refuse them, and `audit` reports a stored one as stale. The key cannot set a credential
+aside. `plan --strict` refuses an entry, and no command honours it for that name, when the name has
+a rule, an owner (`also`, `drill`, a row's `holds` or `verifies`, a profile, a site, a module), a
+standing exception, a `vaultwarden.include` glob of its own (not only `*`), or a file that reads
+it. Also refused: an entry that matches no name any more, a `match` of `*` alone and an empty
+`why`. Only `plan --strict` and `audit` see registry, profile, site and module owners: `seed` does
+not.
+
+A file counts as reading a name when it is under `roles`, `defaults`, `vars`, `tasks`,
+`handlers`, `templates`, `playbooks`, `group_vars` or `host_vars`, is a `.j2`, is a play or a
+gateway spec, or the name's line holds `hnx_secret` or a `..._ref:` setting. That is read from
+paths and shapes: a program that takes the name some other way is not seen, so the review of the
+entry is the control.
+
 An exception past its `expires` covers nothing under `--strict` and fails `audit`. A spec that git
 ignores is refused when it has a transitional one. An older `hnx` refuses a spec that uses these
 keys.
@@ -344,7 +368,7 @@ keys.
 **What a site does.** Nothing has to change: without the new options and keys `plan`, `seed` and
 `registry validate` read a lab as before. To pass `plan --strict`:
 
-1. Add a rule for each `unclassified` name.
+1. Add a rule for each `unclassified` name that something reads; list the rest under `mentioned`.
 2. Give each `unowned` name an owner: `credentials.holds` on its service's row (the `edge_tls`
    files and `metrics.auth` secrets are not counted by themselves), or `also:` for the deploy's.
 3. For two owners, keep one, and list a checker under `verifies`.
