@@ -67,7 +67,7 @@ credentials:
   - secret: secret:misp/indicator-key
     identity: token
     holder: provider
-    purpose: the API key of a read-only account of its own, used by the indicator job; read only when misp_indicators_enabled
+    purpose: the API key of an account of its own (a read only role with perm_sync), used by the indicator job; read only when misp_indicators_enabled
   - secret: secret:misp/lake-password
     identity: password
     holder: provider

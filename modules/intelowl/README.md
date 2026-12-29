@@ -46,8 +46,9 @@ creates the files once before the first start.
 ## The `ioc-enrichment` contract
 
 The adapter (`homelabnext.conform.adapters.ioc_enrichment:make`) analyses one observable and exports
-finished jobs as JSON lines. It was built from the product's public source and is tested on a
-hand-made stand-in, **not measured on an instance**:
+finished jobs as JSON lines. It was run against a real IntelOwl v6.7.0 (2026-12-29: the upstream
+images above, throwaway containers on a network without a way out) and its tests use a stand-in made
+to behave as that one did:
 
     hnx conform run ioc-enrichment --strict --target modules/intelowl/conformance/target.yml
 
@@ -57,7 +58,16 @@ lists in `intelowl_required_analyzers` are what health verifies) and its own `su
 Until the ceiling is declared every job is `red`, so only an analyzer whose `maximum_tlp` is `RED`
 is asked.
 
-Check first on a real instance:
+What the real instance showed. No shipped analyzer of observables looks only at the value on that
+machine. With no way out, an analyzer that asks a service either fails (`Rdap`) or reports
+`SUCCESS` all the same (`PhishingArmy` with no list downloaded, the hash lookup `Cymru`): **an `ok`
+report does not show that anything was looked at.** A job whose analyzers all failed is `failed`,
+which `analyse` raises and the export leaves out. The kind of a result is what the product keeps the
+job under (`büch.example.test` sent as a domain comes back `generic`). An export holds the jobs the
+token's account can see. An address that is not public is refused; the documentation ranges are
+such, and a value of kind `ip` that is no address is HTTP 500.
+
+Check before naming analyzers:
 
 1. **the `maximum_tlp` of every analyzer named.** It is the platform's setting that carries the
    declaration (ADR-0033 decision 13), and a shipped configuration may say `RED` for an analyzer
@@ -65,11 +75,7 @@ Check first on a real instance:
 2. **switch pivots off, or check each one.** Without a playbook the product still starts the
    follow-up jobs its pivot settings match to the analyzers that ran. Such a job carries the first
    job's TLP and runs a playbook with its own analyzers and connectors, each held only by its own
-   `maximum_tlp`; nothing here checks what they send. A result names them in `pivots`;
-3. `GET /api/analyzer/<name>` answers the configuration with `maximum_tlp`, and `GET /api/jobs/<id>`
-   carries `tlp`, `observable_name`, `observable_classification` and `analyzer_reports`;
-4. `GET /api/jobs?page=N&page_size=100` answers `count`, `total_pages` and `results`, newest first:
-   the export refuses a list it cannot hold whole.
+   `maximum_tlp`; nothing here checks what they send. A result names them in `pivots`.
 
 The export holds the finished observable jobs the token's account can see, not file jobs, reads
 each one and takes 1,000 jobs at most (more is refused, none read); the product flushes old jobs (`intelowl_old_jobs_retention_days`). The database export

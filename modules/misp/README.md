@@ -173,12 +173,23 @@ A list that is on also shows a warning on matching values in the platform's own 
 
 The adapter (`homelabnext.conform.adapters.threat_intel:make`) looks up an indicator, lists what
 changed since a mark and exports STIX 2.1. It only reads. It was built from the product's public API
-documentation and is tested on a hand-made stand-in, not yet on a running instance:
+documentation and run against a real MISP 2.5.54 (2026-12-29: the images above, throwaway
+containers on a network without a way out); its tests use a stand-in made to behave as that one did:
 
     hnx conform run threat-intel --strict --target modules/misp/conformance/target.yml
 
-Before relying on it, check against an instance: the search takes `deleted: [0, 1]` and
-`includeSightings` for the account used, and returns soft-deleted attributes to it.
+What the account that reads needs, as the real instance showed:
+
+- **A role with `perm_sync`.** Without it the search returns no soft-deleted attribute and says
+  nothing of it, so the adapter refuses to walk for such an account. Make a role of permission
+  "read only" with "sync actions" on: it cannot add an event, an attribute or a sighting.
+- **The organisation that owns the events**, when a source is declared looser than `red`. Under the
+  default `Plugin.Sightings_policy` an account of another organisation is shown the records without
+  their sightings. It also sees only what an event's distribution lets it see.
+- No `restsearch_limit_result` below 1001 on the role: the walk refuses it.
+
+An address of mail is stored in lower case and looked up without regard to case. A domain with a
+sharp s, a final sigma or a zero-width joiner is refused by `lookup`: ask in its `xn--` form.
 
 What a mark cannot cover: a record that arrives with an old time (feeds and synchronisation keep the
 source's), a tag or sighting added without changing the attribute, and a record removed for good.
@@ -204,7 +215,8 @@ It needs the role `hnx_runtime` on the guest, and these from the site:
 - `misp_indicators_intel_url` (https), `misp_indicators_lake_domain`,
   `misp_indicators_lake_warehouse`, and `misp_indicators_ca_ref` / `misp_indicators_lake_ca_ref`
   for a private CA;
-- the key of a read-only account of its own, as the secret `misp/indicator-key`;
+- the key of an account of its own, a "read only" role with `perm_sync` (above), as the secret
+  `misp/indicator-key`;
 - as the secret `misp/lake-password`, a lake login that may create, read and insert in the namespace
   `threat_intel` and nothing else;
 - network access from the guest to the platform, the lake query service and the catalog.

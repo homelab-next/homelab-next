@@ -31,7 +31,7 @@ SUITE = Suite(
     "looking up indicators, listing what changed since a mark and exporting STIX, read-only",
     "conformance.protocols.threat_intel:ThreatIntelPlatform",
     tier="extended",
-    version="1.0.1",
+    version="1.0.2",
 )
 
 

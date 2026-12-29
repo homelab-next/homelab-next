@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The ``threat-intel`` adapter on its hand-made stand-in: what it sends, the labels, the cursor
+"""The ``threat-intel`` adapter on its stand-in: what it sends, the labels, the cursor
 and what it refuses.  Synthetic values only."""
 
 from __future__ import annotations
@@ -84,6 +84,42 @@ def test_labels(intel, tags, honour, sighted, want):
     s = intel(honour_item_labels=honour)
     s.api.put("domain", "a.example.com", at=s.now() - 9, tags=tags, sighted=sighted)
     assert [i.tlp for i in walk(s)[0]] == [want]
+
+
+def test_an_account_that_is_shown_no_withdrawn_record_is_refused_for_a_walk(intel):
+    s = intel()
+    s.api.put("domain", "a.example.com", at=s.now() - 9)
+    s.api.perm_sync = False
+    for read in (s.changed_since, s.export_stix):
+        with pytest.raises(ThreatIntelError, match="perm_sync"):
+            read()
+    assert [i.value for i in s.lookup("a.example.com", type="domain")] == ["a.example.com"]
+
+
+def test_a_label_on_a_tag_that_is_not_exportable_counts(intel):
+    s = intel(honour_item_labels=True)
+    s.api.put(
+        "domain",
+        "a.example.com",
+        at=s.now() - 9,
+        tags=("tlp:clear",),
+        hidden_tags=("tlp:red",),
+    )
+    assert [i.tlp for i in walk(s)[0]] == ["red"]
+
+
+def test_a_mail_address_the_platform_lower_cased_is_found(intel):
+    s = intel()
+    s.api.put("email-src", "Person@example.com", at=s.now() - 9)
+    found = s.lookup("Person@Example.com", type="email")
+    assert [i.value for i in found] == ["person@example.com"]
+
+
+def test_a_name_the_old_idna_codec_would_change_is_refused():
+    for name in ("fa\u00df.example.com", "\u03c3\u03c2.example.com", "a\u200db.example.com"):
+        with pytest.raises(ValueError, match="not a domain"):
+            normalise("domain", name)
+    assert normalise("domain", "xn--fa-hia.example.com") == "xn--fa-hia.example.com"
 
 
 def test_a_stricter_tag_is_kept_over_a_looser_declaration(intel):

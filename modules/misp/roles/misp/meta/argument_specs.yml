@@ -332,7 +332,7 @@ argument_specs:
         default: "lake-catalog"
       misp_indicators_key_ref:
         type: str
-        description: "Secret name of the API key of a read-only platform account of its own."
+        description: "Secret name of the API key of a platform account of its own, of a read only role with perm_sync."
         default: "secret:misp/indicator-key"
       misp_indicators_lake_login_ref:
         type: str

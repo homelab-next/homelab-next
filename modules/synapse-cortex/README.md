@@ -80,8 +80,9 @@ it. Read the address, never the name, before retiring or repointing either.
 ## The `cti-graph` contract
 
 The adapter (`homelabnext.conform.adapters.cti_graph:make`) runs a query of the product's own
-language and exports what it returns as STIX 2.1. It was built from the product's public API
-documentation and is tested on a hand-made stand-in, **not measured on an instance**:
+language and exports what it returns as STIX 2.1. It was run against a real Synapse Cortex
+v2.247.0 (2026-12-29: the image above, a throwaway container on a network without a way out) and
+its tests use a stand-in made to behave as that one did:
 
     hnx conform run cti-graph --strict --target modules/synapse-cortex/conformance/target.yml
 
@@ -91,18 +92,16 @@ product refuses it as read-only. Give the adapter its own account with no write 
 (`synapse_cortex_users`) all the same: `readonly` also lets through library calls the product
 marks as safe, and what a power-up's safe command does is that power-up's.
 
-Check first on a real instance:
+What the real instance showed: the probe is refused with `IsReadOnly` although it matches no node;
+the reply is one message a line ending in `fini`; `opts.limit` and `opts.repr` cut and render; a
+wrong password or a locked account is HTTP 401 and an account denied `view.read` HTTP 403; a
+server stopped in the middle of a reply is an error. The suite's checks of a product that stops
+enforcing `readonly` cannot be made to happen there and are run on the stand-in only. A graph
+that records sightings otherwise than by a `sighted` or `sighting` tag part needs that added
+before any source is declared looser than `red`.
 
-1. the probe is refused with `IsReadOnly`, although it matches no node (a release that refuses
-   only when there is something to delete would make every query refused, never run);
-2. `POST /api/v1/storm` with `stream: jsonlines` answers one message a line, ending in `fini`;
-3. `opts.limit` and `opts.repr` do what the stand-in does (a row cut is seen, an IPv4 address
-   reads as text);
-4. how tags carry labels there: the adapter reads every tag that names TLP, and takes a tag with a `sighted`
-   or `sighting` part as a sighting. A graph that records sightings another way needs that added
-   before any source is declared looser than `red`.
-
-A label is read from the node's own tags only, not from what it is linked to.
+A label is read from the node's own tags, tag properties and `tlp` properties, not from what it is
+linked to.
 
 ## Data root layout
 

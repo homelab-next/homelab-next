@@ -134,6 +134,9 @@ def normalise(type_: str, value: object) -> str:
         text = str(net.network_address) if net.prefixlen == net.max_prefixlen else str(net)
     elif type_ in ("domain", "hostname"):
         text = text.lower().removesuffix(".")
+        # the codec is IDNA 2003: it turns these into other names than a resolver of today does
+        if any(c in text for c in "\u00df\u03c2\u200c\u200d"):
+            raise bad
         if not text.isascii():
             try:
                 text = text.encode("idna").decode("ascii")

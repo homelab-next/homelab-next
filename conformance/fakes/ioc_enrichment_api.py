@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """A loopback stand-in for the part of the provider's API the ``ioc-enrichment`` adapter uses.
 
-Made by hand from the product's public API source (release 6.7.0: the analyzer configuration, the
-request for analysis, one job and the list of jobs), with synthetic values; nothing was recorded
-from an instance.
+Written from the product's public API source (release 6.7.0: the analyzer configuration, the
+request for analysis, one job and the list of jobs) and made to behave as an IntelOwl v6.7.0 did
+(2026-12-29), with synthetic values: a job whose analyzers all failed is ``failed``, one with some
+is ``reported_with_fails``; the kind a job is kept under is read from the observable, not taken
+from the request (a domain that is not a plain ASCII name is ``generic``).  It does not copy one
+thing: the product answers HTTP 500 to kind ``ip`` with a value that is no address.
 
 It obeys every field of a request: the token, ``observable_name``, ``observable_classification``,
 ``tlp`` (``CLEAR`` when absent, as the product has it), ``analyzers_requested``,
@@ -19,6 +22,7 @@ newest first at no more than 100 to a page, and answers 404 past the last page.
 from __future__ import annotations
 
 import ipaddress
+import re
 from typing import Any
 
 from homelabnext import tlp
@@ -31,6 +35,7 @@ __all__ = ["TOKEN", "RecordedEnrichment", "StandInEnrichment"]
 TOKEN = "cd" * 20  # 40 characters, built from a short piece
 _TLP = ("CLEAR", "GREEN", "AMBER", "RED")
 _PAGE_CAP = 100
+_DOMAIN = re.compile(r"[a-z0-9_-]+(?:\.[a-z0-9_-]+)+")
 
 
 class StandInEnrichment(LoopbackAPI):
@@ -130,13 +135,19 @@ class StandInEnrichment(LoopbackAPI):
     ) -> dict[str, Any]:
         ident = len(self.jobs) + 1
         reported = [a for a in [*running, *self.extra] if a not in self.silent]
+        if kind == "domain" and not _DOMAIN.fullmatch(name):
+            kind = "generic"
+        failed = self.failing & set(running)
+        status = "reported_with_fails" if failed else "reported_without_fails"
+        if failed and failed == set(running):
+            status = "failed"
         job = {
             "id": ident,
             "observable_name": name,
             "observable_classification": kind,
             "tlp": self.says or label,
             "is_sample": False,
-            "status": "running" if self.stalled else "reported_without_fails",
+            "status": "running" if self.stalled else status,
             "analyzers_to_execute": list(running),
             "connectors_to_execute": connectors,
             "pivots_to_execute": list(self.pivots),

@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """A loopback stand-in for the part of the provider's API the ``cti-graph`` adapter uses.
 
-Made by hand from the product's public API documentation (the query call, its ``readonly``,
-``limit`` and ``repr`` options and its stream of ``init``, ``node``, ``err`` and ``fini``
-messages), with synthetic values; nothing was recorded from an instance.
+Written from the product's public API documentation (the query call, its ``readonly``, ``limit``
+and ``repr`` options and its stream of ``init``, ``node``, ``err`` and ``fini`` messages) and made
+to behave as a Synapse Cortex v2.247.0 did (2026-12-29), with synthetic values: ``fini`` follows
+``err``; a sign-in that is not one is 401 and an account without ``view.read`` 403; a domain is
+stored in its ``xn--`` form and shown (``repr``) in Unicode; tag properties are beside the tags.
 
 It obeys every field of a request: the path and method, the sign-in, ``query``, each of the three
 options, and ``stream`` (without ``jsonlines`` the messages have no line breaks).  Without
@@ -55,6 +57,7 @@ class StandInGraph(LoopbackAPI):
         self.nodes: list[tuple[str, str, dict[str, Any]]] = []  # form, value, info
         self.bodies: list[dict[str, Any]] = []
         self.enforces = True
+        self.may_read = True  # the account has view.read
         self.pause = 0.0  # seconds before each node message
         self.other_error = False  # a delete fails for a reason that is not read-only
         self.doubles = False  # give each node twice
@@ -65,8 +68,15 @@ class StandInGraph(LoopbackAPI):
             def do_POST(self):
                 length = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(length) or b"null")
-                if self.path != "/api/v1/storm" or not graph.signed_in(self.headers):
-                    self.send_response(401 if self.path == "/api/v1/storm" else 404)
+                status = 200
+                if self.path != "/api/v1/storm":
+                    status = 404
+                elif not graph.signed_in(self.headers):
+                    status = 401
+                elif not graph.may_read:
+                    status = 403
+                if status != 200:
+                    self.send_response(status)
                     self.end_headers()
                     return
                 graph.bodies.append(body)
@@ -96,9 +106,18 @@ class StandInGraph(LoopbackAPI):
         want = base64.b64encode(f"{USER}:{PASSWORD}".encode()).decode()
         return headers.get("Authorization") == f"Basic {want}"
 
-    def put(self, form: str, value: str, *, tags: Sequence[str] = ()) -> str:
+    def put(
+        self,
+        form: str,
+        value: str,
+        *,
+        tags: Sequence[str] = (),
+        props: dict[str, Any] | None = None,
+        tagprops: dict[str, dict[str, Any]] | None = None,
+    ) -> str:
         iden = f"{len(self.nodes) + 1:064x}"
-        info = {"iden": iden, "props": {".created": 1_800_000_000_000 + len(self.nodes)}}
+        made = {".created": 1_800_000_000_000 + len(self.nodes), **(props or {})}
+        info = {"iden": iden, "props": made, "tagprops": tagprops or {}}
         self.nodes.append((form, value, info))
         self.tag(iden, tags)
         return iden
@@ -111,6 +130,12 @@ class StandInGraph(LoopbackAPI):
                 info["tags"] = {t: [None, None] for t in sorted(chain)}
 
     def _packed(self, form: str, value: str, info: dict[str, Any], opts: dict[str, Any]):
+        if form == "inet:fqdn" and "xn--" in value and opts.get("repr"):
+            shown = ".".join(
+                p[4:].encode().decode("punycode") if p.startswith("xn--") else p
+                for p in value.split(".")
+            )
+            return ["node", [[form, value], {**info, "repr": shown}]]
         if form != "inet:ipv4":
             return ["node", [[form, value], info]]
         number = int(ipaddress.IPv4Address(value))
@@ -124,9 +149,11 @@ class StandInGraph(LoopbackAPI):
         add = _ADD.fullmatch(head)
         if not (add or _LIFT.fullmatch(head)) or command not in ("", "delnode"):
             yield ["err", ["BadSyntax", {"mesg": f"cannot read {text}"}]]
+            yield ["fini", {"count": 0}]
             return
         if readonly and (add or command):
             yield ["err", ["IsReadOnly", {"mesg": "not safe for readonly use"}]]
+            yield ["fini", {"count": 0}]
             return
         if add:
             self.put(add.group(1), add.group(2))
@@ -136,6 +163,7 @@ class StandInGraph(LoopbackAPI):
         found = [n for n in self.nodes if n[0] == form and (not value or n[1] == value)]
         if command == "delnode" and self.other_error:
             yield ["err", ["StormRuntimeError", {"mesg": "something else"}]]
+            yield ["fini", {"count": 0}]
             return
         if command == "delnode":
             self.nodes = [n for n in self.nodes if n not in found]
