@@ -17,13 +17,17 @@
         name: "{{ item }}"
         state: stopped
         enabled: false
-      loop: [hnx-st2-bridge.service, hnx-st2-broker.socket, hnx-st2-broker-tunnel.service]
+      loop: [hnx-st2-failed-runs.timer, hnx-st2-bridge.service, hnx-st2-broker.socket, hnx-st2-broker-tunnel.service]
       failed_when: false
     - name: Remove their units, key and secrets
       ansible.builtin.file:
         path: "{{ item }}"
         state: absent
       loop:
+        - /etc/systemd/system/hnx-st2-failed-runs.service
+        - /etc/systemd/system/hnx-st2-failed-runs.timer
+        - /etc/hnx-st2-failed-runs/secrets.env
+        - /usr/local/libexec/homelabnext/hnx-st2-failed-runs
         - /etc/systemd/system/hnx-st2-bridge.service
         - /etc/systemd/system/hnx-st2-broker.socket
         - /etc/systemd/system/hnx-st2-broker@.service

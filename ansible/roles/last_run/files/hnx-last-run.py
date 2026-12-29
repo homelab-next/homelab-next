@@ -65,6 +65,7 @@
 #     - timer:rkhunter/scan
 #     - timer:searxng/canary
 #     - timer:source_census/source-census-run
+#     - timer:stackstorm/hnx-st2-failed-runs
 #     - timer:status_hub/hnx-hub-collect
 #     - timer:status_hub/hnx-hub-login-token
 #     - timer:status_hub/hnx-hub-pull
