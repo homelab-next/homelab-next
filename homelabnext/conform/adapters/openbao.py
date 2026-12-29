@@ -55,10 +55,17 @@ export that finds no secret is refused unless ``allow_empty_export`` is set.
 An export also needs ``export_ceiling``, the TLP ceiling of the place it is written to; this
 adapter shows no labels, so only ``red`` lets one through.
 
-Before the first change the token's rights are asked for (``sys/capabilities-self``): create and
-update on ``<mount>/data/<path>``, read and delete on ``<mount>/metadata/<path>`` (create and
-update where settings are kept), update on ``<mount>/destroy/<path>`` where there is a gap; and
-it reads ``<mount>/config``.  A gap's placeholder is destroyed before the next version is
+**The token** needs, below ``<mount>`` and the namespace: ``list`` on ``metadata/`` (the namespace's
+own folder and every one under it), and ``read`` on ``metadata/<path>`` and ``data/<path>``, which
+is all an export needs.  An import needs those and ``create`` and ``update`` on ``data/<path>``,
+``delete`` on ``metadata/<path>`` (``create`` and ``update`` where settings are kept), ``update`` on
+``destroy/<path>``, ``read`` on ``<mount>/config`` and ``update`` on ``sys/capabilities-self`` (the
+``default`` policy has it).  ``lease`` also needs to write its policy, ``sudo`` on
+``auth/token/create`` (without it OpenBao answers 400: the child's policy is not the caller's) and
+``update`` on ``auth/token/lookup-accessor`` and ``revoke-accessor``.
+
+Before the first change the rights to write, destroy and remove are asked for
+(``sys/capabilities-self``), and ``<mount>/config`` is read.  A gap's placeholder is destroyed before the next version is
 written.  Paths are written before any is removed.  If anything stops a path's rewrite, its
 versions are destroyed and its settings kept, and one error names the path and says whether it is
 absent or partly written; run the import again.  Where the versions cannot be destroyed the

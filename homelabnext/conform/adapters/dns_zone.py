@@ -24,6 +24,12 @@ Findings (what the product does differently from the contract, handled here):
   existing name alike, so NXDOMAIN is "no record of any type at the name".
 * The API keeps the case a record was first added with; names are compared case-insensitively
   here, as DNS does.
+* A name that is not ASCII is held and listed in its ``xn--`` form, and an address in its short
+  form; values are compared, looked up and exported that way.
+* A second CNAME at a name is refused (``Record already exists``); the target replaces the record,
+  as the contract's in-memory zone does.
+* A ttl of 0 is taken by the server and not by the contract: an export of such a zone is refused,
+  naming the record.
 
 **Export and import** (ADR-0040 decision 6; feature ``portable``, off unless the target sets
 ``portable``) is the ``zone-file`` format: every enabled A, AAAA, CNAME and TXT record of
@@ -33,6 +39,10 @@ Findings (what the product does differently from the contract, handled here):
 not hold.**  On a zone that is not ``disposable`` it is refused before the first change, naming
 how many and the first of them, unless ``allow_removal`` is set.  An export that finds no record
 is refused unless ``allow_empty_export`` is set.
+
+To import, the user needs the zone's view, modify and delete rights (modify to add, delete to
+take out or to change a ttl); a missing one is refused before the first change.  An export needs
+view alone, on a zone that is there: the adapter creates a missing zone when it is built.
 
 An export also needs ``export_ceiling``, the TLP ceiling of the place it is written to; this
 adapter shows no labels, so only ``red`` lets one through.
@@ -46,7 +56,8 @@ so neither a comparison nor a delete by text would be true), a name outside the 
 as RFC 2181 asks), a ttl above the zone's SOA expire, a clash with a record it must leave, or a
 zone that is not a primary one.  The server's own source for TXT records and one ttl per set:
 https://github.com/TechnitiumSoftware/DnsServer (``DnsServerCore/WebServiceZonesApi.cs``,
-``Dns/Zones/AuthZone.cs``).  It is not atomic: one a server error stops is finished by
+``Dns/Zones/AuthZone.cs``).  Checked against Technitium 15.4.0.  The dns suite's two-store
+checks need two servers: two stores made for one zone of one server see each other.  It is not atomic: one a server error stops is finished by
 running it again.  A zone the adapter created is kept after an import unless the store is
 ``disposable``.
 """
@@ -55,6 +66,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -97,11 +109,20 @@ _ARG = {"A": "ipAddress", "AAAA": "ipAddress", "CNAME": "cname", "TXT": "text"}
 _EXPORT_LIMITS = Limits(max_files=2, max_bytes=1 << 26, max_file_bytes=1 << 26)
 
 
+def _ascii(name: str) -> str:
+    """A name as the server holds and lists it: lower case, no dot, each label that is not ASCII
+    in its ``xn--`` form."""
+    labels = unicodedata.normalize("NFC", norm(name)).split(".")
+    return ".".join(
+        x if x.isascii() else "xn--" + x.encode("punycode").decode("ascii") for x in labels
+    )
+
+
 def _value(rtype: str, value: str) -> str:
-    """One spelling of a value: an address in its short form, a name lower case without the dot."""
+    """The server's spelling of a value: an address in its short form, a name as :func:`_ascii`."""
     if rtype == "TXT":
         return value
-    return norm(value) if rtype == "CNAME" else str(ipaddress.ip_address(value))
+    return _ascii(value) if rtype == "CNAME" else str(ipaddress.ip_address(value))
 
 
 class ApiError(DnsError):
@@ -216,17 +237,10 @@ class ApiZone:
         out = []
         for r in doc["response"].get("records", []):
             rtype = r.get("type")
-            if rtype not in TYPES or norm(r.get("name", "")) != norm(name):
+            if rtype not in TYPES or norm(r.get("name", "")) != _ascii(name):
                 continue
-            value = str(r["rData"][_RDATA[rtype]])
-            out.append(
-                Record(
-                    norm(name),
-                    rtype,
-                    value if rtype == "TXT" else norm(value),
-                    int(r["ttl"]),
-                )
-            )
+            value = _value(rtype, str(r["rData"][_RDATA[rtype]]))
+            out.append(Record(norm(name), rtype, value, int(r["ttl"])))
         return out
 
     def add(self, name: str, rtype: str, value: str, ttl: int = 300) -> Record:
@@ -250,10 +264,12 @@ class ApiZone:
                 ) from None
             if "already exists" not in text:
                 raise
-            same = [r for r in self._stored(name) if (r.rtype, r.value) == (want.rtype, want.value)]
+            stored = _value(rtype, value)
+            same = [r for r in self._stored(name) if (r.rtype, r.value) == (rtype, stored)]
             if same and same[0].ttl == ttl:
                 return want
-            self.remove(name, rtype, value)
+            # a name has one CNAME: the new target takes the old one's place
+            self.remove(name, rtype, None if rtype == "CNAME" else value)
             self._call("zones/records/add", **args)
         return want
 
@@ -264,6 +280,11 @@ class ApiZone:
         rtype = rtype.upper()
         if rtype not in TYPES:
             return 0
+        if value is not None and rtype != "TXT":
+            try:
+                value = _value(rtype, value)
+            except ValueError:
+                return 0  # not an address: no record has it
         doomed = [r for r in self._stored(name) if r.rtype == rtype and value in (None, r.value)]
         for r in doomed:
             self._call(
@@ -335,7 +356,13 @@ class ApiZone:
                     f"export: {record.name} is a TXT record of several strings, which this "
                     f"adapter cannot write back; {_ONE_STRING}"
                 )
-            check_record(record.rtype, record.value, record.ttl)
+            try:
+                check_record(record.rtype, record.value, record.ttl)
+            except ValueError as exc:  # the server takes a ttl of 0; the contract does not
+                raise DnsError(
+                    f"export: {record.name} has a {record.rtype} record the contract cannot "
+                    f"hold ({exc}); change it on the server"
+                ) from None
             held.add(record)
         refuse_empty(self, bool(held), f"record in the zone {self.zone!r}", DnsError)
         lines = [record_line(r.name, r.rtype, r.value, r.ttl) for r in self._sorted(held)]
@@ -354,7 +381,7 @@ class ApiZone:
         for line in lines:
             name, rtype, value, ttl = parse_line(line)
             check_record(rtype, value, ttl)
-            record = Record(norm(name), rtype, _value(rtype, value), ttl)
+            record = Record(_ascii(name), rtype, _value(rtype, value), ttl)
             if record.name != self.zone and not record.name.endswith("." + self.zone):
                 raise ImportRefused([f"{record.name!r} is not in the zone {self.zone!r}"])
             if ttls.setdefault((record.name, rtype), ttl) != ttl:
@@ -395,6 +422,27 @@ class ApiZone:
                         [f"{r.name!r} holds a record that stays and clashes with the export"]
                     )
 
+    def _refuse_missing_rights(self, delete: bool, add: bool) -> None:
+        """Ask before the first change: the server checks the right before it looks at what was
+        sent, so a delete of a record that is not there and an add with no value change nothing."""
+        name = f"_hnx-rights-probe.{self.zone}"
+        probes = (
+            (delete, "delete", "records/delete", {"text": "hnx-rights-probe"}, "no such record"),
+            (add, "modify", "records/add", {}, "'text' missing"),
+        )
+        for needed, right, path, args, allowed in probes:
+            if not needed:
+                continue
+            try:
+                self._call(f"zones/{path}", domain=name, zone=self.zone, type="TXT", **args)
+            except ApiError as exc:
+                if "access was denied" in str(exc).lower():
+                    raise ImportRefused(
+                        [f"the user may not {right} in {self.zone!r}; nothing was changed"]
+                    ) from None
+                if allowed not in str(exc).lower():
+                    raise
+
     def import_(self, src: Path, manifest: Mapping[str, Any], limits: Limits | None = None) -> int:
         self._need_portable()
         staged = read_export(self, src, manifest, _EXPORT_LIMITS.tighten(limits))
@@ -413,6 +461,7 @@ class ApiZone:
                 if (r.name, r.rtype, r.value) not in keep
             ],
         )
+        self._refuse_missing_rights(bool(held - wanted), bool(wanted - held))
         for r in self._sorted(held - wanted):  # first: a CNAME takes the place of another record
             self._call(
                 "zones/records/delete",
