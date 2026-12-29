@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Apache NiFi, the dataflow provider (modules/nifi): a single node (no cluster, no ZooKeeper) on the
 # lake's guest, HTTPS with a certificate from the lab CA, one sign-in, the lake's endpoints and
-# credentials supplied to flows as parameters. The image is pinned by tag and digest (2.12.0 was
-# published 2026-09-14).
+# credentials supplied to flows as parameters. The image is pinned by tag and digest (2.13.0 was
+# published 2026-11-26).
 # nifi_logical_id (required): the instance's registry id, e.g. dataflow
-nifi_image: "docker.io/apache/nifi:2.12.0@sha256:6f7f2840dbf178c6dd3fa13435b9b358f3be3c6fb7417de467a35a267f4d28ad"
+nifi_image: "docker.io/apache/nifi:2.13.0@sha256:bc4f695c6ae29c51b68062a16463fb4f6c93ccac8609e774d5097af0be034672"
 # published on the guest's own address (the inventory's ansible_host), never on all interfaces; 8443
 # is the query engine's on the same guest
 nifi_bind: "{{ ansible_host }}"

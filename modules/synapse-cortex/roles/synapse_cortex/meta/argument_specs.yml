@@ -11,7 +11,7 @@ argument_specs:
       synapse_cortex_image: &id002
         type: str
         description: repository:vX.Y.Z@sha256:<digest> of the Synapse Cortex image.
-        default: docker.io/vertexproject/synapse-cortex:v2.247.0@sha256:8fffe67bfb88dcaece63f175e4d254ca685eb3749e301aabaf725349f4d22bd8
+        default: docker.io/vertexproject/synapse-cortex:v2.260.0@sha256:f5437472d6d99bb0617c68eae0b40f68051bab723f8e895595e39cbce74e48e7
       synapse_cortex_bind: &id003
         type: str
         description: The guest's own IPv4 address the ports are published on (never all interfaces).

@@ -1280,7 +1280,7 @@ def _upgrade(tmp_path, core=None, modules=None):
     v = dv(tmp_path, target_core=None)
     v.pop(P + "target_core")
     v[P + "target_core_image"] = core or CORE_REPO + ":v2.5.55@sha256:" + "b" * 64
-    v[P + "target_modules_image"] = modules or MODULES_REPO + ":v3.0.9@sha256:" + "c" * 64
+    v[P + "target_modules_image"] = modules or MODULES_REPO + ":v3.1.11@sha256:" + "c" * 64
     v[P + "target_nginx_image"] = NGINX_REPO + ":v2.5.55@sha256:" + "e" * 64
     return run_role(tmp_path, ROLE, "upgrade", v, env=SECRETS)
 
@@ -1403,7 +1403,7 @@ def test_restore_refuses_an_import_that_expects_nothing_or_names_no_sha(tmp_path
 def test_upgrade_refuses_an_unpinned_foreign_or_older_target(tmp_path):
     (tmp_path / "app").mkdir(exist_ok=True)
     new_core = CORE_REPO + ":v2.5.55@sha256:" + "b" * 64
-    new_mods = MODULES_REPO + ":v3.0.9@sha256:" + "c" * 64
+    new_mods = MODULES_REPO + ":v3.1.11@sha256:" + "c" * 64
     base = dv(tmp_path)
     base[P + "target_core_image"], base[P + "target_modules_image"] = new_core, new_mods
     base[P + "target_nginx_image"] = NGINX_REPO + ":v2.5.55@sha256:" + "e" * 64

@@ -15,7 +15,7 @@ argument_specs:
       intelowl_image:
         type: str
         description: repository:tag@sha256:<digest> of the application image (its four processes).
-        default: docker.io/intelowlproject/intelowl:v6.7.0@sha256:b5d5c36466b5046600f98a5edf67ec3d6ae8d3a3fe8dbe7ae13b3d142890ab04
+        default: docker.io/intelowlproject/intelowl:v6.8.0@sha256:b4807c96be23c5a52aa126cce5108a713a0954d64ea0f4bdda169322fce3981f
       intelowl_build_repositories:
         type: list
         elements: str
@@ -32,7 +32,7 @@ argument_specs:
       intelowl_nginx_image:
         type: str
         description: repository:tag@sha256:<digest> of the web front's image (the application's release).
-        default: docker.io/intelowlproject/intelowl_nginx:v6.7.0@sha256:e8e7c8128579b91c5f84c1ef411d27d6705c8ae16338e53c2e37bcd1ce8405c3
+        default: docker.io/intelowlproject/intelowl_nginx:v6.8.0@sha256:d79e3bef1116f11f5adda18392cd6b864c636d14f5c597bbffee65c61a3f3a4d
       intelowl_postgres_image:
         type: str
         description: repository:tag@sha256:<digest> of the PostgreSQL image.
@@ -240,7 +240,7 @@ argument_specs:
       intelowl_image:
         type: str
         description: repository:tag@sha256:<digest> of the application image (its four processes).
-        default: docker.io/intelowlproject/intelowl:v6.7.0@sha256:b5d5c36466b5046600f98a5edf67ec3d6ae8d3a3fe8dbe7ae13b3d142890ab04
+        default: docker.io/intelowlproject/intelowl:v6.8.0@sha256:b4807c96be23c5a52aa126cce5108a713a0954d64ea0f4bdda169322fce3981f
       intelowl_build_repositories:
         type: list
         elements: str
@@ -257,7 +257,7 @@ argument_specs:
       intelowl_nginx_image:
         type: str
         description: repository:tag@sha256:<digest> of the web front's image (the application's release).
-        default: docker.io/intelowlproject/intelowl_nginx:v6.7.0@sha256:e8e7c8128579b91c5f84c1ef411d27d6705c8ae16338e53c2e37bcd1ce8405c3
+        default: docker.io/intelowlproject/intelowl_nginx:v6.8.0@sha256:d79e3bef1116f11f5adda18392cd6b864c636d14f5c597bbffee65c61a3f3a4d
       intelowl_postgres_image:
         type: str
         description: repository:tag@sha256:<digest> of the PostgreSQL image.
@@ -466,7 +466,7 @@ argument_specs:
       intelowl_image:
         type: str
         description: repository:tag@sha256:<digest> of the application image (its four processes).
-        default: docker.io/intelowlproject/intelowl:v6.7.0@sha256:b5d5c36466b5046600f98a5edf67ec3d6ae8d3a3fe8dbe7ae13b3d142890ab04
+        default: docker.io/intelowlproject/intelowl:v6.8.0@sha256:b4807c96be23c5a52aa126cce5108a713a0954d64ea0f4bdda169322fce3981f
       intelowl_build_repositories:
         type: list
         elements: str
@@ -483,7 +483,7 @@ argument_specs:
       intelowl_nginx_image:
         type: str
         description: repository:tag@sha256:<digest> of the web front's image (the application's release).
-        default: docker.io/intelowlproject/intelowl_nginx:v6.7.0@sha256:e8e7c8128579b91c5f84c1ef411d27d6705c8ae16338e53c2e37bcd1ce8405c3
+        default: docker.io/intelowlproject/intelowl_nginx:v6.8.0@sha256:d79e3bef1116f11f5adda18392cd6b864c636d14f5c597bbffee65c61a3f3a4d
       intelowl_postgres_image:
         type: str
         description: repository:tag@sha256:<digest> of the PostgreSQL image.
@@ -691,7 +691,7 @@ argument_specs:
       intelowl_image:
         type: str
         description: repository:tag@sha256:<digest> of the application image (its four processes).
-        default: docker.io/intelowlproject/intelowl:v6.7.0@sha256:b5d5c36466b5046600f98a5edf67ec3d6ae8d3a3fe8dbe7ae13b3d142890ab04
+        default: docker.io/intelowlproject/intelowl:v6.8.0@sha256:b4807c96be23c5a52aa126cce5108a713a0954d64ea0f4bdda169322fce3981f
       intelowl_build_repositories:
         type: list
         elements: str
@@ -708,7 +708,7 @@ argument_specs:
       intelowl_nginx_image:
         type: str
         description: repository:tag@sha256:<digest> of the web front's image (the application's release).
-        default: docker.io/intelowlproject/intelowl_nginx:v6.7.0@sha256:e8e7c8128579b91c5f84c1ef411d27d6705c8ae16338e53c2e37bcd1ce8405c3
+        default: docker.io/intelowlproject/intelowl_nginx:v6.8.0@sha256:d79e3bef1116f11f5adda18392cd6b864c636d14f5c597bbffee65c61a3f3a4d
       intelowl_postgres_image:
         type: str
         description: repository:tag@sha256:<digest> of the PostgreSQL image.
@@ -916,7 +916,7 @@ argument_specs:
       intelowl_image:
         type: str
         description: repository:tag@sha256:<digest> of the application image (its four processes).
-        default: docker.io/intelowlproject/intelowl:v6.7.0@sha256:b5d5c36466b5046600f98a5edf67ec3d6ae8d3a3fe8dbe7ae13b3d142890ab04
+        default: docker.io/intelowlproject/intelowl:v6.8.0@sha256:b4807c96be23c5a52aa126cce5108a713a0954d64ea0f4bdda169322fce3981f
       intelowl_build_repositories:
         type: list
         elements: str
@@ -933,7 +933,7 @@ argument_specs:
       intelowl_nginx_image:
         type: str
         description: repository:tag@sha256:<digest> of the web front's image (the application's release).
-        default: docker.io/intelowlproject/intelowl_nginx:v6.7.0@sha256:e8e7c8128579b91c5f84c1ef411d27d6705c8ae16338e53c2e37bcd1ce8405c3
+        default: docker.io/intelowlproject/intelowl_nginx:v6.8.0@sha256:d79e3bef1116f11f5adda18392cd6b864c636d14f5c597bbffee65c61a3f3a4d
       intelowl_postgres_image:
         type: str
         description: repository:tag@sha256:<digest> of the PostgreSQL image.
@@ -1142,7 +1142,7 @@ argument_specs:
       intelowl_image:
         type: str
         description: repository:tag@sha256:<digest> of the application image (its four processes).
-        default: docker.io/intelowlproject/intelowl:v6.7.0@sha256:b5d5c36466b5046600f98a5edf67ec3d6ae8d3a3fe8dbe7ae13b3d142890ab04
+        default: docker.io/intelowlproject/intelowl:v6.8.0@sha256:b4807c96be23c5a52aa126cce5108a713a0954d64ea0f4bdda169322fce3981f
       intelowl_build_repositories:
         type: list
         elements: str
@@ -1159,7 +1159,7 @@ argument_specs:
       intelowl_nginx_image:
         type: str
         description: repository:tag@sha256:<digest> of the web front's image (the application's release).
-        default: docker.io/intelowlproject/intelowl_nginx:v6.7.0@sha256:e8e7c8128579b91c5f84c1ef411d27d6705c8ae16338e53c2e37bcd1ce8405c3
+        default: docker.io/intelowlproject/intelowl_nginx:v6.8.0@sha256:d79e3bef1116f11f5adda18392cd6b864c636d14f5c597bbffee65c61a3f3a4d
       intelowl_postgres_image:
         type: str
         description: repository:tag@sha256:<digest> of the PostgreSQL image.
@@ -1367,7 +1367,7 @@ argument_specs:
       intelowl_image:
         type: str
         description: repository:tag@sha256:<digest> of the application image (its four processes).
-        default: docker.io/intelowlproject/intelowl:v6.7.0@sha256:b5d5c36466b5046600f98a5edf67ec3d6ae8d3a3fe8dbe7ae13b3d142890ab04
+        default: docker.io/intelowlproject/intelowl:v6.8.0@sha256:b4807c96be23c5a52aa126cce5108a713a0954d64ea0f4bdda169322fce3981f
       intelowl_build_repositories:
         type: list
         elements: str
@@ -1384,7 +1384,7 @@ argument_specs:
       intelowl_nginx_image:
         type: str
         description: repository:tag@sha256:<digest> of the web front's image (the application's release).
-        default: docker.io/intelowlproject/intelowl_nginx:v6.7.0@sha256:e8e7c8128579b91c5f84c1ef411d27d6705c8ae16338e53c2e37bcd1ce8405c3
+        default: docker.io/intelowlproject/intelowl_nginx:v6.8.0@sha256:d79e3bef1116f11f5adda18392cd6b864c636d14f5c597bbffee65c61a3f3a4d
       intelowl_postgres_image:
         type: str
         description: repository:tag@sha256:<digest> of the PostgreSQL image.

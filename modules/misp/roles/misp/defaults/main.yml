@@ -2,7 +2,7 @@
 # The threat-intel provider (modules/misp): one compose_app project of five containers: the
 # application (PHP-FPM and the supervisor that runs its background workers), its web server (nginx),
 # its modules service, MariaDB and a Valkey cache. The application is pinned at v2.5.54 (a security release; it
-# migrates an older database's schema forward when it first starts). The modules service (v3.0.9),
+# migrates an older database's schema forward when it first starts). The modules service (v3.1.10) keeps no data.
 # MariaDB (10.11.19) and Valkey (7.2.14) are the versions the old instance runs, so a database dump
 # from it loads into the same engine. Required, with no default (the site's): misp_logical_id (the
 # instance's registry id), misp_admin_email and misp_admin_org (the first account's address and the
@@ -27,7 +27,7 @@ misp_nginx_image_archive_sha256: ""
 # The role refuses to replace a running container by an image with an older PHP. true: replace it
 # anyway (going back to an older image on purpose).
 misp_allow_older_php: false
-misp_modules_image: "ghcr.io/misp/misp-docker/misp-modules:v3.0.9@sha256:99572d207973f804e153861bfa9d7b0da0c69c8687babc8e5534a360e1156613"
+misp_modules_image: "ghcr.io/misp/misp-docker/misp-modules:v3.1.10@sha256:4e10ba9b95ff3a9b3ae148ab76be45b375a1b30ef56fe3e0add03e07253cc86d"
 misp_db_image: "docker.io/library/mariadb:10.11.19@sha256:e5fe75b2b9de0eb9f6f9a4d9c97272fb3a7480e389ccd487a786bab2a12cc0d7"
 misp_redis_image: "docker.io/valkey/valkey:7.2.14@sha256:ef0f9fb533b1f06fb7aba6478d758ca1c077d49e2bcb2b4365a4ea7f50b6d42e"
 # published on the guest's own address (the inventory's ansible_host), never all interfaces; the
