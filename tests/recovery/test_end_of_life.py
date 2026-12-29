@@ -21,7 +21,7 @@ MODULE = ROOT / "modules" / "core-recovery"
 CHECK = MODULE / "checks" / "end-of-life.py"
 TABLE = eol.load(MODULE / "data" / "end-of-life.yml")
 END = datetime.date(2030, 1, 31)
-TODAY = datetime.date(2026, 12, 27)
+TODAY = datetime.date(2026, 12, 29)
 DB = "registry.example.com/example-db"
 DIGEST = "@sha256:" + "a" * 64
 
@@ -192,7 +192,6 @@ def test_the_lines_are_the_vendors_own_so_an_ended_one_cannot_hide():
         "10.11",
         "17",
         "18",
-        "2.12",
         "3.13",
         "3.17",
         "5.0",
@@ -212,7 +211,7 @@ def test_the_rows_that_fail_and_warn_today():
     }
     assert states == {
         "fail": set(),
-        "warn": {"8.10", "5.0", "6.0", "3.13", "2.12", "3.17"},
+        "warn": {"8.10", "5.0", "6.0", "3.13", "3.17"},
         "unknown": set(),
     }
 

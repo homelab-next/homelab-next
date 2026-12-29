@@ -5,7 +5,7 @@
 # upstream's. FROM is the reference the role's default pins (tests hold the two together); move them in
 # one change.
 #   docker build --provenance=false --sbom=false -t <repository>:<tag> modules/intelowl/image
-FROM docker.io/intelowlproject/intelowl:v6.7.0@sha256:b5d5c36466b5046600f98a5edf67ec3d6ae8d3a3fe8dbe7ae13b3d142890ab04
+FROM docker.io/intelowlproject/intelowl:v6.8.0@sha256:b4807c96be23c5a52aa126cce5108a713a0954d64ea0f4bdda169322fce3981f
 # The Python package and the sha256 of its wheel for linux x86_64, CPython 3.11 (from
 # https://pypi.org/pypi/brotli/<version>/json). Move the two together.
 ARG BROTLI_VERSION=1.2.1

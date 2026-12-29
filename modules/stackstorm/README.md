@@ -226,6 +226,28 @@ Both are systemd services on the guest, off with `stackstorm_bridge_enabled: fal
   refuses a pack whose config names another). An older `hnx-st2-broker-tunnel.service` (`ssh -L`)
   is stopped and removed on the next run.
 
+## Failed runs to the audit trail
+
+StackStorm forgets an execution after its retention, and why a run went wrong often stands nowhere
+else. `stackstorm_failed_runs_enabled: true` (off by default) installs `hnx-st2-failed-runs.timer`,
+which copies such runs to the audit trail (module `audit-trail`, lake table `soc.agent_audit`). It
+needs `stackstorm_failed_runs_ingest_url` and `..._ingest_ref`.
+
+* One row per run (a top-level execution with its children) that failed, timed out, was abandoned,
+  or had a step refused, denied or errored, or an event refused as invalid. Successful runs make none.
+  A step `dropped` by the pack's own declaration is not a refusal. A reason that is the design (the
+  approved-run rule's `not-st2-submitted`) is named in `stackstorm_failed_runs_ignore_reasons`.
+* The row: `uid` `st2:<execution id>`, `source_app` `stackstorm`, `actor_type` `rule` or `user`,
+  `tool_name` the action, `action_outcome` the state or refusal. `raw_data.stackstorm` has the start,
+  end, failed step, reason (screened for secrets, then cut to 500 characters), the parameters' names
+  and a hash of them. Output is not copied beyond the error text.
+* It reads with the status key (list and view only). The first pass reads `stackstorm_failed_runs_days`
+  back. A resend is the same row. A run that stays unfinished for over 7 days can be missed.
+* It fails (and its last-run record says so) when StackStorm cannot be read or the receiver refuses an
+  event, and after more than 3 passes without reaching the receiver. "0 failed or refused" is success.
+* See what it did: `journalctl -u hnx-st2-failed-runs`. Query:
+  `SELECT time, tool_name, action_outcome, raw_data FROM soc.agent_audit WHERE source_app = 'stackstorm'`.
+
 ## Health, backup, restore, upgrade
 
 * **Health** (read-only but for one no-op execution): every container healthy (the rules engine and

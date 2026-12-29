@@ -148,14 +148,19 @@ def check(
 ) -> list[str]:
     desired = load_git(directory)
     live = {r["name"]: r for r in fetch(repo)}
+    # GitHub leaves the key out for a caller who may not see it: not the same as "no bypass actor"
+    hidden = sorted(name for name, r in live.items() if r.get("bypass_actors") is None)
+    if hidden:
+        raise MeasureError(
+            f"{repo}: {', '.join(hidden)}: this login may not see who may bypass it (no bypass_actors in the answer)"
+        )
     lines: list[str] = []
     for name in sorted(desired.keys() - live.keys()):
         lines.append(f"{name}: ruleset in git, not live")
     for name in sorted(live.keys() - desired.keys()):
         lines.append(f"{name}: ruleset live, not in git")
         lines.extend(
-            f"{name}: bypass actor present live: {_actor(a)}"
-            for a in live[name].get("bypass_actors") or []
+            f"{name}: bypass actor present live: {_actor(a)}" for a in live[name]["bypass_actors"]
         )
     for name in sorted(desired.keys() & live.keys()):
         lines.extend(compare(desired[name], live[name]))

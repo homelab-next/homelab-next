@@ -3,8 +3,8 @@
 
 ``make(**config)`` returns a :class:`PlatformGraph`, a
 :class:`conformance.protocols.cti_graph.CtiGraph` over the product's query call, the one path it
-posts to.  Built from the product's public API documentation;
-``conformance/fakes/cti_graph_api.py`` is the hand-made stand-in of it.
+posts to.  Built from the product's public API documentation and run against a real Synapse Cortex
+v2.247.0 (2026-12-29); ``conformance/fakes/cti_graph_api.py`` is its stand-in.
 
 **Read-only.**  Every query is sent with the product's ``readonly`` option.  A reply does not say
 that the option was kept, so in every call the adapter first sends a query that writes, with the
@@ -21,7 +21,9 @@ Mapping: a node of the forms ``inet:fqdn``, ``inet:ipv4``, ``inet:ipv6``, ``inet
 ``inet:email`` and ``hash:{md5,sha1,sha256}`` is an indicator.  Its labels are every tag that
 names TLP in any spelling (:func:`homelabnext.tlp.tag_label`; ``tlp.amber.strict`` is
 ``amber+strict``), the strictest of them; one that names it and cannot be read is ``red``, and so
-is a tag with a ``sighted`` or ``sighting`` part.  Nothing is kept between calls.
+is a tag with a ``sighted`` or ``sighting`` part.  A tag property or a node property (``_tlp``)
+whose name holds ``tlp`` is a label too.  An indicator's value is the stored one (a domain in its
+``xn--`` form), not the product's display form, which is Unicode.  Nothing is kept between calls.
 
 Settings: ``base_url`` (else ``HNX_ENDPOINT_GRAPH_STORE``, the module's one row; never a
 default), ``user``, ``credential`` (``secret:<name>``, the password, read from
@@ -194,8 +196,9 @@ class PlatformGraph:
         raise ReadOnlyUnconfirmed("the platform did not refuse a write under readonly")
 
     # -- records -------------------------------------------------------------------------------
-    def _label(self, tags: dict[str, Any]) -> str:
-        if len(tags) > _MAX_TAGS:
+    def _label(self, tags: dict[str, Any], marks: list[Any]) -> str:
+        """``marks`` are the values of the node's ``tlp`` properties."""
+        if len(tags) + len(marks) > _MAX_TAGS:
             return tlp.Label.RED.value
         split = {t: t.lower().split(".") for t in tags}
         if any(_SIGHTED & set(parts) for parts in split.values()):
@@ -212,6 +215,9 @@ class PlatformGraph:
             if "tlp" in spelled:
                 found.append(tlp.read("+".join(spelled[spelled.index("tlp") + 1 :])))
             carried += [f for f in found if f is not None] or [tlp.Label.RED]
+        carried += [
+            tlp.read(_STRICT.sub("amber+strict", m) if isinstance(m, str) else m) for m in marks
+        ]
         item = {"item": max(carried)} if carried else {}
         return tlp.item_label(self._declared, honour_item_labels=self._honour, **item).value
 
@@ -221,7 +227,14 @@ class PlatformGraph:
         try:
             (form, raw), info = data
             iden, tags = info["iden"], info["tags"]
-            made = info.get("props", {}).get(".created", 0)
+            props = info.get("props", {})
+            made = props.get(".created", 0)
+            marks = [
+                value
+                for held in (props, *info.get("tagprops", {}).values())
+                for name, value in held.items()
+                if "tlp" in name.lower()
+            ]
             shown = info.get("repr", raw)
         except (TypeError, ValueError, KeyError, AttributeError):
             raise bad from None
@@ -236,16 +249,19 @@ class PlatformGraph:
             and 0 <= made < 10**14
         ):
             raise bad
+        type_ = FORM_TYPES.get(form)
+        # repr is for reading: a domain's is Unicode, and encoding it again can name another one
+        if type_ is not None and isinstance(raw, str):
+            shown = raw
         value = shown if isinstance(shown, str) else json.dumps(shown)
         if len(value) > MAX_VALUE:
             return None
-        type_ = FORM_TYPES.get(form)
         if type_ is not None:
             try:
                 value = normalise(type_, value)
             except ValueError:
                 type_ = None
-        return Node(iden, form, value, type_, made // 1000, self._label(tags))
+        return Node(iden, form, value, type_, made // 1000, self._label(tags, marks))
 
     # -- the contract --------------------------------------------------------------------------
     def query(self, text: str, *, rows: int = 100, seconds: int = 30) -> Answer:
@@ -330,7 +346,7 @@ def make(
 
 
 def make_recorded(**settings: Any) -> PlatformGraph:
-    """The adapter on a fresh loopback instance of the hand-made API
+    """The adapter on a fresh loopback instance of the stand-in API
     (``conformance.fakes.cti_graph_api``), with that stand-in's seeding hooks, stopped when the
     harness closes the subject."""
     try:

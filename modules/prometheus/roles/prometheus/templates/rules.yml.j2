@@ -956,6 +956,17 @@ groups:
 {% raw %}
           summary: "model role {{ $labels.role }} has answered no call successfully in {% endraw %}{{ prometheus_alert_gateway_role_window }} ({{ prometheus_alert_gateway_role_min_failures | int }} or more failed): every caller of it is getting errors (upstream_unavailable or hang-ups)"
           runbook: "modules/prometheus/README.md#gateway-role-alert: compare the role's bound model with the backend's /v1/models, read hnx_gateway_upstream_attempts_total for the failing deployment, then the gateway log's 'deployment failed' reason"
+      # a prompt the gateway's prompt check refused: the job that sent it got nothing and nobody else is told.
+      # The series of every role that leaves the lab starts at 0, so the first refusal is an increase.
+      - alert: GatewayPromptRefused
+        expr: sum by (role) (increase(hnx_gateway_prompt_refused_total[{{ prometheus_alert_gateway_prompt_refused_window }}])) > 0
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "model role {{ $labels.role }}: the prompt check refused a call in the last {% endraw %}{{ prometheus_alert_gateway_prompt_refused_window }}: nothing was sent and the job that asked got no answer"
+          runbook: "modules/prometheus/README.md#gateway-prompt-refusal-alert: the gateway's log line 'prompt check' with verdict=refused names the caller, classes and digest; a held prompt is listed by hnx prompt-check held and an operator releases it once with hnx prompt-check release; if the refusal was right, nothing needs doing"
       # one deployment whose every real attempt failed while the others carry the role (the role is fine, so
       # GatewayRoleAllFailing is silent); not while its own probe already says it is down (GatewayBackendDown
       # pages that), nor while it is drained. Catches a backend that answers health but not calls (a wrong model).

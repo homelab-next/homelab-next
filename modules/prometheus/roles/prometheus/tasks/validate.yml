@@ -125,6 +125,7 @@
         [prometheus_alert_gateway_role_window, prometheus_alert_gateway_role_for]
         | reject('match', prometheus_duration_pattern) | list | length == 0
       - prometheus_alert_gateway_role_min_failures | int >= 1
+      - prometheus_alert_gateway_prompt_refused_window is match(prometheus_duration_pattern)
       # gateway backend probes: only beside the blackbox exporter, from an absolute spec path
       - prometheus_gateway_backend_probes is boolean
       - not (prometheus_gateway_backend_probes | bool) or prometheus_probes_enabled | bool

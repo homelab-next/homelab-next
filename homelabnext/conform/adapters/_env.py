@@ -19,7 +19,7 @@ from __future__ import annotations
 import os
 import re
 import secrets
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from homelabnext.registry import Endpoint, ResolutionError, Resolver
@@ -33,6 +33,7 @@ __all__ = [
     "optional_credential",
     "resolve",
     "run_token",
+    "settings_of",
 ]
 
 _RUN_TOKEN: str | None = None
@@ -143,3 +144,16 @@ def run_token() -> str:
     if _RUN_TOKEN is None:
         _RUN_TOKEN = secrets.token_hex(3)
     return _RUN_TOKEN
+
+
+def settings_of(
+    slot: str, config: Mapping[str, Any] | None, settings: Mapping[str, Any], *known: str
+) -> dict[str, Any]:
+    """An adapter's settings: ``config`` as one mapping, or each as a keyword, which is how a
+    target file's ``config`` arrives (``conform/target.py`` calls ``factory(**config)``).  One
+    that the adapter does not know is refused: ignored, a misspelt one would look set."""
+    cfg = {**(config or {}), **settings}
+    unknown = sorted(set(cfg) - set(known))
+    if unknown:
+        raise AdapterConfigError(f"{slot}: unknown setting(s) {', '.join(unknown)}")
+    return cfg

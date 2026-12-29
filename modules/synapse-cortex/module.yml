@@ -25,7 +25,7 @@ origin: {kind: in-tree}
 product:
   name: synapse-cortex
   display: Synapse Cortex
-  version: 2.247.0
+  version: 2.260.0
 licence:
   kind: open-source
   spdx: Apache-2.0

@@ -59,6 +59,32 @@ def test_the_two_numbers_are_the_rows_of_the_table(tmp_path):
     assert (entry["build"], entry["build_done"], entry["build_total"]) == ("partly", 2, 6)
 
 
+def test_a_dropped_row_is_not_one_of_the_rows(tmp_path):
+    tail = TABLE.replace("| 4 The bell | Not built |", "| 4 The bell | Dropped: not needed |")
+    front = "build: partly\nbuild_done: 2\nbuild_total: 5\n"
+    entry, problems = read_adr(page(tmp_path / "a", 1, front, tail=tail))
+    assert not problems and (entry["build_done"], entry["build_total"]) == (2, 5)
+
+
+def test_a_page_whose_other_rows_are_all_built_may_say_built(tmp_path):
+    tail = (
+        "\n### Status of the build\n\n| Step | State |\n|---|---|\n"
+        "| 1 | Built |\n| 2 | Built; dropped: its second half |\n| 3 | Dropped (2026-01-20) |\n"
+    )
+    front = "build: built\nbuild_done: 2\nbuild_total: 2\n"
+    entry, problems = read_adr(page(tmp_path / "a", 1, front, tail=tail))
+    assert not problems and entry["build"] == "built"
+
+
+def test_a_table_in_which_every_row_is_dropped_is_not_built(tmp_path):
+    tail = "\n### Status of the build\n\n| Step | State |\n|---|---|\n| 1 | Dropped |\n"
+    for front in ("build: built\n", "build: built\nbuild_done: 0\nbuild_total: 0\n", ""):
+        entry, problems = read_adr(page(tmp_path / "a", 1, front, tail=tail))
+        assert entry["build"] is None and len(problems) == 1, front
+    front = "build: not_needed\n"
+    assert "every row" in read_adr(page(tmp_path / "a", 1, front, tail=tail))[1][0]
+
+
 @pytest.mark.parametrize(
     ("front", "tail", "says"),
     [

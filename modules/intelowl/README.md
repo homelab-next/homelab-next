@@ -17,7 +17,7 @@ overlay.
 |---|---|
 | Slots | `enrichment` (provisional: the probe) and `ioc-enrichment` 1.0 ([contract](../../docs/capabilities/ioc-enrichment.md): one observable analysed at its TLP label; export `jsonl`), one service and one registry row, stateful |
 | Adapter | `homelabnext.conform.adapters.enrichment:make` (a read-only probe: the front's liveness, an anonymous API call refused) |
-| Product | IntelOwl 6.7.0 (the application image and its web front, one release), PostgreSQL 17.10, Redis 7.2.17, all pinned by tag and digest |
+| Product | IntelOwl 6.8.0 (the application image and its web front, one release), PostgreSQL 17.10, Redis 7.2.17, all pinned by tag and digest |
 | Host role | `server`: kind `vm`, baseline `base`, footprint 2 vCPU, 6144 MB, 30 GB |
 | Role | `intelowl` (role interface v1), a wrapper of the core `compose_app` |
 | Requires | `cap:secrets` (the credentials, read by name at deploy time) |
@@ -46,8 +46,9 @@ creates the files once before the first start.
 ## The `ioc-enrichment` contract
 
 The adapter (`homelabnext.conform.adapters.ioc_enrichment:make`) analyses one observable and exports
-finished jobs as JSON lines. It was built from the product's public source and is tested on a
-hand-made stand-in, **not measured on an instance**:
+finished jobs as JSON lines. It was run against a real IntelOwl v6.7.0 (2026-12-29: the upstream
+images above, throwaway containers on a network without a way out) and its tests use a stand-in made
+to behave as that one did:
 
     hnx conform run ioc-enrichment --strict --target modules/intelowl/conformance/target.yml
 
@@ -57,7 +58,16 @@ lists in `intelowl_required_analyzers` are what health verifies) and its own `su
 Until the ceiling is declared every job is `red`, so only an analyzer whose `maximum_tlp` is `RED`
 is asked.
 
-Check first on a real instance:
+What the real instance showed. No shipped analyzer of observables looks only at the value on that
+machine. With no way out, an analyzer that asks a service either fails (`Rdap`) or reports
+`SUCCESS` all the same (`PhishingArmy` with no list downloaded, the hash lookup `Cymru`): **an `ok`
+report does not show that anything was looked at.** A job whose analyzers all failed is `failed`,
+which `analyse` raises and the export leaves out. The kind of a result is what the product keeps the
+job under (`büch.example.test` sent as a domain comes back `generic`). An export holds the jobs the
+token's account can see. An address that is not public is refused; the documentation ranges are
+such, and a value of kind `ip` that is no address is HTTP 500.
+
+Check before naming analyzers:
 
 1. **the `maximum_tlp` of every analyzer named.** It is the platform's setting that carries the
    declaration (ADR-0033 decision 13), and a shipped configuration may say `RED` for an analyzer
@@ -65,11 +75,7 @@ Check first on a real instance:
 2. **switch pivots off, or check each one.** Without a playbook the product still starts the
    follow-up jobs its pivot settings match to the analyzers that ran. Such a job carries the first
    job's TLP and runs a playbook with its own analyzers and connectors, each held only by its own
-   `maximum_tlp`; nothing here checks what they send. A result names them in `pivots`;
-3. `GET /api/analyzer/<name>` answers the configuration with `maximum_tlp`, and `GET /api/jobs/<id>`
-   carries `tlp`, `observable_name`, `observable_classification` and `analyzer_reports`;
-4. `GET /api/jobs?page=N&page_size=100` answers `count`, `total_pages` and `results`, newest first:
-   the export refuses a list it cannot hold whole.
+   `maximum_tlp`; nothing here checks what they send. A result names them in `pivots`.
 
 The export holds the finished observable jobs the token's account can see, not file jobs, reads
 each one and takes 1,000 jobs at most (more is refused, none read); the product flushes old jobs (`intelowl_old_jobs_retention_days`). The database export
@@ -88,11 +94,11 @@ the broker are unchanged. Using it is optional: with the upstream pin the role w
 image store):
 
 ```bash
-docker build --provenance=false --sbom=false -t localhost/hnx-intelowl:v6.7.0-brotli1.2.1 modules/intelowl/image
-docker run --rm --network none --entrypoint python3 localhost/hnx-intelowl:v6.7.0-brotli1.2.1 -c 'import brotli; print(brotli.__version__)'
-docker image inspect --format '{{.Id}}' localhost/hnx-intelowl:v6.7.0-brotli1.2.1      # sha256:<digest>, the pin
-docker save -o hnx-intelowl-v6.7.0-brotli1.2.1.tar localhost/hnx-intelowl:v6.7.0-brotli1.2.1
-sha256sum hnx-intelowl-v6.7.0-brotli1.2.1.tar
+docker build --provenance=false --sbom=false -t localhost/hnx-intelowl:v6.8.0-brotli1.2.1 modules/intelowl/image
+docker run --rm --network none --entrypoint python3 localhost/hnx-intelowl:v6.8.0-brotli1.2.1 -c 'import brotli; print(brotli.__version__)'
+docker image inspect --format '{{.Id}}' localhost/hnx-intelowl:v6.8.0-brotli1.2.1      # sha256:<digest>, the pin
+docker save -o hnx-intelowl-v6.8.0-brotli1.2.1.tar localhost/hnx-intelowl:v6.8.0-brotli1.2.1
+sha256sum hnx-intelowl-v6.8.0-brotli1.2.1.tar
 ```
 
 The build stops if the Python package or a Debian `brotli` package is not the wanted version, or if
@@ -103,8 +109,8 @@ rebuild need not give the same digest; the pin is the one you built and saved.
 **Pin** (copy the archive to the guest first):
 
 ```yaml
-intelowl_image: localhost/hnx-intelowl:v6.7.0-brotli1.2.1@sha256:<digest>
-intelowl_image_archive: /var/lib/hnx-images/hnx-intelowl-v6.7.0-brotli1.2.1.tar
+intelowl_image: localhost/hnx-intelowl:v6.8.0-brotli1.2.1@sha256:<digest>
+intelowl_image_archive: /var/lib/hnx-images/hnx-intelowl-v6.8.0-brotli1.2.1.tar
 intelowl_image_archive_sha256: <sha256>
 ```
 
@@ -204,7 +210,7 @@ about 90 s, restore counts equal, health green, a second `main` `changed=0`, a r
 ## What the overlay adds
 
 The slot instance and selection (`slots.enrichment: [{provider: intelowl, instance: <row>, placement:
-{server: <host>}}]`); the registry row bound exactly as `registry/services.yml` (host, `version: 6.7.0`);
+{server: <host>}}]`); the registry row bound exactly as `registry/services.yml` (host, `version: 6.8.0`);
 the guest (`baseline: [base]`, 2 vCPU, 6 GB, 30 GB); **grants** `egress.intelowl.server: [internet]`; group
 variables `intelowl_logical_id`; the five secrets above in the secret store; the firewall (the port to the
 consumers' guests only); consumers' grants to read `secret:intelowl/api-token`. A route to the web UI is

@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: Apache-2.0
+# The failed-run feed (README.md, "Failed runs to the audit trail"): a timer runs
+# files/hnx_st2_failed_runs.py as a throw-away user. It reads executions with the status key (list
+# and view, nothing else) on this guest's own address and posts the failed and refused runs to the
+# audit trail's receiver. Off unless stackstorm_failed_runs_enabled; turning it off stops the timer.
+- name: Install the failed-run feed
+  when: stackstorm_failed_runs_enabled | bool
+  block:
+    - name: Validate the feed's inputs
+      ansible.builtin.assert:
+        that:
+          - stackstorm_failed_runs_ingest_url is match('^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/api/v1/audit/ingest\Z')
+          - stackstorm_failed_runs_ingest_ref is match(stackstorm_ref_pattern)
+          - stackstorm_failed_runs_oncalendar is match('^[A-Za-z0-9*:/,. -]+\Z')
+          - stackstorm_failed_runs_days | int >= 1
+          - stackstorm_failed_runs_ignore_reasons | reject('match', '^[a-z0-9_-]+\Z') | list | length == 0
+        fail_msg: >-
+          stackstorm: the failed-run feed needs the audit trail's ingest URL (https://.../api/v1/audit/ingest), the
+          secret:<name> of its ingest key, a calendar, a first window in days and reasons of [a-z0-9_-]
+
+    - name: Install the shared last-run writer and the record directory (role last_run)
+      ansible.builtin.include_role:
+        name: last_run
+      vars:
+        last_run_dir: "{{ stackstorm_last_run_dir }}"
+        last_run_group: "{{ stackstorm_last_run_group }}"
+        last_run_writer: "{{ stackstorm_last_run_writer }}"
+
+    - name: The folder of the lab's own programs
+      ansible.builtin.file:
+        path: "{{ stackstorm_failed_runs_script | dirname }}"
+        state: directory
+        mode: "0755"
+
+    - name: The feed's program
+      ansible.builtin.copy:
+        src: hnx_st2_failed_runs.py
+        dest: "{{ stackstorm_failed_runs_script }}"
+        mode: "0755"
+
+    - name: The runtime has the code the program imports
+      ansible.builtin.command:
+        argv: ["{{ stackstorm_failed_runs_python }}", -I, "{{ stackstorm_failed_runs_script }}", --help]
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: The feed's configuration directory
+      ansible.builtin.file:
+        path: "{{ stackstorm_failed_runs_conf_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: Write the feed's keys (owner-only, read by systemd)
+      ansible.builtin.copy:
+        dest: "{{ stackstorm_failed_runs_conf_dir }}/secrets.env"
+        content: |
+          {{ 'HNX_SECRET_' ~ (stackstorm_status_key_ref | regex_replace('^secret:', '') | upper | regex_replace('[^A-Z0-9]', '_')) }}={{ lookup('hnx_secret', stackstorm_status_key_ref) }}
+          {{ 'HNX_SECRET_' ~ (stackstorm_failed_runs_ingest_ref | regex_replace('^secret:', '') | upper | regex_replace('[^A-Z0-9]', '_')) }}={{ lookup('hnx_secret', stackstorm_failed_runs_ingest_ref) }}
+        mode: "0600"
+      no_log: true
+
+    - name: Write the feed's service and timer
+      ansible.builtin.template:
+        src: "hnx-st2-failed-runs.{{ item }}.j2"
+        dest: "{{ stackstorm_unit_dir }}/hnx-st2-failed-runs.{{ item }}"
+        mode: "0644"
+      loop: [service, timer]
+      register: stackstorm_failed_runs_units
+
+    - name: The feed's timer runs
+      ansible.builtin.systemd_service:
+        name: hnx-st2-failed-runs.timer
+        enabled: true
+        state: "{{ 'restarted' if stackstorm_failed_runs_units is changed else 'started' }}"
+        daemon_reload: "{{ stackstorm_failed_runs_units is changed }}"
+      when: stackstorm_start | bool and not ansible_check_mode
+
+- name: Stop a failed-run feed that was turned off
+  when: not stackstorm_failed_runs_enabled | bool
+  block:
+    - name: Look for its timer
+      ansible.builtin.stat:
+        path: "{{ stackstorm_unit_dir }}/hnx-st2-failed-runs.timer"
+      register: stackstorm_failed_runs_old
+
+    - name: Stop and disable it
+      ansible.builtin.systemd_service:
+        name: hnx-st2-failed-runs.timer
+        enabled: false
+        state: stopped
+      when: stackstorm_failed_runs_old.stat.exists and not ansible_check_mode

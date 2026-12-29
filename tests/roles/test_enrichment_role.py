@@ -820,19 +820,19 @@ def test_upgrade_records_only_a_pinned_target_of_the_same_repository(first):
     first_result, tmp_path = first
     v = first.setup["v"]
     assert first_result.returncode == 0
-    app = repo("image") + ":v6.8.0@sha256:" + "c" * 64
-    front = repo("nginx_image") + ":v6.8.0@sha256:" + "d" * 64
+    app = repo("image") + ":v6.9.0@sha256:" + "c" * 64
+    front = repo("nginx_image") + ":v6.9.0@sha256:" + "d" * 64
     good = {"target_image": app, "target_nginx_image": front}
     r = run_role(tmp_path, ROLE, "upgrade", {**v, **P(good)}, env=SECRETS)
     assert r.returncode == 0, r.stdout + r.stderr
     rec = json.loads((tmp_path / "app" / "pending-upgrade.json").read_text())
-    assert rec == {"service": "uwsgi", "tag": "v6.8.0", "digest": "sha256:" + "c" * 64}
+    assert rec == {"service": "uwsgi", "tag": "v6.9.0", "digest": "sha256:" + "c" * 64}
     for bad in (
         {"target_image": app},  # the front moves with it
         {"target_nginx_image": front},
-        {**good, "target_nginx_image": repo("nginx_image") + ":v6.7.1@sha256:" + "d" * 64},
-        {**good, "target_image": repo("image") + ":v6.8.0"},
-        {**good, "target_image": "docker.io/other/app:v6.8.0@sha256:" + "c" * 64},
+        {**good, "target_nginx_image": repo("nginx_image") + ":v6.8.1@sha256:" + "d" * 64},
+        {**good, "target_image": repo("image") + ":v6.9.0"},
+        {**good, "target_image": "docker.io/other/app:v6.9.0@sha256:" + "c" * 64},
         # older than the running release: the database cannot go back
         {"target_image": repo("image") + ":v6.6.0@sha256:" + "c" * 64,
          "target_nginx_image": repo("nginx_image") + ":v6.6.0@sha256:" + "d" * 64},

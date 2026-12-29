@@ -16,7 +16,7 @@ import urllib.request
 import wave
 from typing import Any
 
-from homelabnext.conform.adapters._env import resolve
+from homelabnext.conform.adapters._env import resolve, settings_of
 
 __all__ = ["TtsProbe", "make"]
 
@@ -67,9 +67,13 @@ class TtsProbe:
 
 
 def make(
-    config: dict[str, Any] | None = None, *, resolver: Any = None, domain: str | None = None
+    config: dict[str, Any] | None = None,
+    *,
+    resolver: Any = None,
+    domain: str | None = None,
+    **settings: Any,
 ) -> TtsProbe:
-    cfg = config or {}
+    cfg = settings_of("tts", config, settings, "timeout", "synth_timeout")
     ep = resolve(
         "tts",
         resolver=resolver,

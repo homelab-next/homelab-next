@@ -1,11 +1,11 @@
 ---
 summary: The old lab cuts over through a ledger, one record per service, flow, agent, timer and dataset, each moved old to retired by gated, recorded transitions.
 summary_of: outline:sha256:e66f33ebadfab4c7
-build: partly
+build: built
 ---
 # ADR-0043: The cutover from the old lab is a ledger, one row per service
 
-- **Status:** accepted (by the operator, 2026-12-22)
+- **Status:** accepted (by the operator, 2026-12-22; what is built stays, the rest is dropped)
 - **Date:** 2026-11-07
 - **Related:** ADR-0005 (the swap procedure), ADR-0008 (export hooks), ADR-0010 (the records
   lifecycle), ADR-0011 (what is public), ADR-0013 (the status hub), ADR-0014 (conflict-free
@@ -25,6 +25,10 @@ build: partly
 - **Depends-on:** ADR-0005, ADR-0014, ADR-0019, ADR-0039, ADR-0040, ADR-0042, ADR-0044, ADR-0046,
   ADR-0049
 - **Amends:** ADR-0026
+- **Amended:** 2026-12-29, decided by the operator: the tools for moving off the old site that are not
+  built are dropped (plan steps 3, 5, 8, 10 and 11, `hnx cutover seed`, `check --old-inventory` and
+  the rest of the revocation ledger), and steps 12 to 15 are not done in this form, because the new
+  site was built beside the old one, not moved row by row
 
 ## Context
 
@@ -484,12 +488,14 @@ and a security audit. Overlay and old-repository pull requests are merged by the
    lesson and runbook states. Tests: a transition on either register is accepted with evidence
    and refused without it; a transition on an unlisted register is still refused; the existing
    lesson and runbook transitions are unchanged.
+   *Dropped (2026-12-29, decided by the operator):* the ledger's transitions in the registers library are not built, because the new site was built beside the old one, not moved row by row. It can come back.
 4. **`homelabnext/cutover`: the model and `hnx cutover check`**, over the `cutover` register read
    with the registers library. State is derived from `transition` events. Tests: one fixture per
    refusal in decision 4 (duplicate uid, a doubly claimed `old`, a cycle, a dangling `requires`, a
    state that disagrees with its events, `undecided` past due, an agent principal granted on the
    archive catalog), each failing on the parent. `--old-inventory`: a role in the export with no
    row fails, and a fully claimed export passes. The fictional examples pass.
+   *Dropped (2026-12-29, decided by the operator):* `--old-inventory`, because the new site was built beside the old one, not moved row by row. It can come back.
 5. **The gates** (`gates.py` under `homelabnext/cutover/`), wired into `TransitionDecider` as a
    per-register gate, plus the ledger's review policy and its branch rule. Tests, one per row of
    decision 3's table, refused on missing or failing evidence:
@@ -509,6 +515,7 @@ and a security audit. Overlay and old-repository pull requests are merged by the
    - a batch intent with one row missing evidence: that row is denied and the others applied.
 
    With full evidence, each transition is applied.
+   *Dropped (2026-12-29, decided by the operator):* the transition gates are not built, because the new site was built beside the old one, not moved row by row. It can come back.
 6. **Revocations and the archive gate**: `hnx cutover revocations check --old-names FILE` and
    `hnx cutover check --archive-gate`, with its `--rows` filter. Tests: a name with no record
    fails; an unverified record fails the archive gate; with `--rows`, a named row not
@@ -524,6 +531,8 @@ and a security audit. Overlay and old-repository pull requests are merged by the
    [--rows UID ...]`. Tests are in `tests/cutover/test_cutover_revocations.py`. Not built here: the
    swap record's `credentials_revoked` move (it needs the decider, step 5) and a refusal-log
    evidence check beyond the `verified_by.source` field.
+   *Dropped (2026-12-29, decided by the operator):* those two, the rest of the revocation ledger,
+   because the new site was built beside the old one, not moved row by row. They can come back.
 7. **The roster check**: `hnx cutover roster check`. Tests: a name that only one source has fails;
    a `dropped` name with a reason passes; a renamed key is refused when job-row fixtures cite the
    old one; a keyring name the roster of record lacks fails.
@@ -536,17 +545,21 @@ and a security audit. Overlay and old-repository pull requests are merged by the
    (`hnx status views check`, views schema unchanged) gains the rule that this source sits only on
    views whose ceiling is amber or above. Tests: a golden render of the fictional ledger; item
    states for every case in decision 5; the source is refused on a public view.
+   *Dropped (2026-12-29, decided by the operator):* the status hub mapping is not built (`hnx cutover render` is, and stays), because the new site was built beside the old one, not moved row by row. It can come back.
 9. **Seeding**: `hnx cutover seed` from names-only exports of every grain in decision 4 (roles,
    playbooks, timers, MCP servers, generated pages, scripts, agents, datasets, credentials) and
    the registry. Tests: a second run is byte-identical; an existing row is untouched; a `legacy`
    registry row produces a row; an agent row gets `requires` on its inference rows.
+    *Dropped (2026-12-29, decided by the operator):* `hnx cutover seed` is not built, because the new site was built beside the old one, not moved row by row. It can come back.
 10. **The kanban importer**: `hnx projects import-kanban`, against the projects fake and the
     OpenProject adapter's recorded target. Tests: a board that fails the old board's validator is
     refused; a dry run writes nothing; a re-run adds nothing; a done card is not imported.
+   *Dropped (2026-12-29, decided by the operator):* the tracker importer is not built, because the new site was built beside the old one, not moved row by row. It can come back.
 11. **The checklist**: E-12's observable becomes `hnx cutover check --archive-gate`, and a new
     Modularity row, X-13 ("the cutover ledger is well formed"; X-12 is ADR-0039's), runs `hnx
     cutover check` as a plugin criterion. Tests: the examples pass, a broken fixture fails, and
     the checklist totals are restamped.
+   *Dropped (2026-12-29, decided by the operator):* the checklist rows are not changed, because the new site was built beside the old one, not moved row by row. It can come back.
 12. **Overlay: the ledger seeded** (operator merges). This adds `lab/registers/cutover/`,
     `lab/registers/cutover-revocations/`, `lab/cutover/` (policy, review policy, the inventory
     exports, evidence) and `lab/agents/roster-of-record.yml`. It adds the dataset rows of decision
@@ -567,6 +580,9 @@ and a security audit. Overlay and old-repository pull requests are merged by the
     host, with no recorded exemption (decision 10). The overlay's documented failure is
     deleted. Test: `hnx guests validate lab/guests --site
     lab/site.yml` exits 0.
+
+**Dropped (2026-12-29, decided by the operator):** steps 12 to 15 are not done in this form, and no
+row moves by transition intents, because the new site was built beside the old one, not moved row by row.
 
 After step 15, rows move by transition intents, singly or in batches, each row with its own
 evidence, as the work of ADR-0026, ADR-0044 and ADR-0049 lands.

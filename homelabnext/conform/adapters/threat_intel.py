@@ -5,12 +5,21 @@
 :class:`conformance.protocols.threat_intel.ThreatIntelPlatform` over the product's attribute
 search, the one path it posts to, plus a GET of the version call for the platform's clock.  It has
 no method that adds, edits, tags or reports a sighting.  Built from the product's public API
-documentation; ``conformance/fakes/threat_intel_api.py`` is the hand-made stand-in of it.
+documentation and run against a real MISP 2.5.54 (2026-12-29);
+``conformance/fakes/threat_intel_api.py`` is its stand-in.
 
 Mapping: an *indicator* is one part of an attribute (a composite type such as ``domain|ip`` gives
 two).  ``changed`` is the attribute's ``timestamp``, ``actionable`` its ``to_ids`` and ``deleted``
 its soft-delete flag (asked for with ``deleted: [0, 1]``).  Its labels are the ``tlp:`` tags of the
-attribute and its event; any sighting makes it ``red``.
+attribute and its event, those marked not exportable included (``includeAllTags``); any sighting
+makes it ``red``.
+
+**The account.**  The product returns soft-deleted attributes only to a role with the sync
+permission (``perm_sync``); to any other it answers the same search without them.  So
+``changed_since`` refuses an account whose version reply does not say ``perm_sync``.  A role with
+"read only" and that permission writes nothing.  Under the product's default sighting policy an
+account sees only the sightings on its own organisation's events (and its own), so give it an
+account of the organisation that owns the events before a source is declared looser than ``red``.
 
 The mark holds a time and an attribute id (the last record given), how many rows of that second
 were passed and when the walk began.  A call takes one search, from the mark's second to the walk's
@@ -197,7 +206,13 @@ class PlatformIntel:
             raise ThreatIntelError("the platform's reply was too large or not JSON") from None
 
     def _clock(self) -> int:
-        _, headers = self._call(CLOCK_PATH)
+        doc, headers = self._call(CLOCK_PATH)
+        # without it the search leaves the withdrawn records out and says nothing of it
+        if not isinstance(doc, dict) or doc.get("perm_sync") is not True:
+            raise ThreatIntelError(
+                "the platform shows this account no withdrawn record; give its role the sync "
+                "permission (perm_sync), read only otherwise"
+            )
         try:
             return int(email.utils.parsedate_to_datetime(headers["Date"]).timestamp())
         except (TypeError, ValueError, KeyError):
@@ -209,6 +224,7 @@ class PlatformIntel:
             {
                 "returnFormat": "json",
                 "includeEventTags": 1,
+                "includeAllTags": 1,  # else a tag marked not exportable is left out, a TLP too
                 "includeSightings": 1,
                 "includeCorrelations": 0,
                 "withAttachments": 0,
@@ -287,11 +303,13 @@ class PlatformIntel:
         if len(rows) > MAX_MATCHES:
             # the platform reads % as a wildcard, so a short list cannot be told from a whole one
             raise TooManyMatches(f"more than {MAX_MATCHES} records match")
+        # the product stores an address of mail in lower case and matches without it
+        same = str.lower if type == "email" else str
         return tuple(
             r
             for row in rows
             for r in self._records(row)[0]
-            if r.type == type and r.value == wanted and not r.deleted
+            if r.type == type and same(r.value) == same(wanted) and not r.deleted
         )
 
     def _read(self, body: Mapping[str, Any]) -> tuple[list[dict[str, Any]], bool]:
@@ -420,7 +438,7 @@ def make(
 
 
 def make_recorded(**settings: Any) -> PlatformIntel:
-    """The adapter on a fresh loopback instance of the hand-made API (``conformance.fakes.threat_intel_api``),
+    """The adapter on a fresh loopback instance of the stand-in API (``conformance.fakes.threat_intel_api``),
     with that stand-in's seeding hooks, stopped when the harness closes the subject."""
     try:
         from conformance.fakes.threat_intel_api import RecordedIntel

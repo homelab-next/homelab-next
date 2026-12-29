@@ -20,7 +20,7 @@ it. Read the address, never the name, before retiring or repointing either.
 | | |
 |---|---|
 | Slots | `graph-store` (provisional: no contract yet; what writes to the graph) and `cti-graph` 1.0 ([contract](../../docs/capabilities/cti-graph.md): read-only queries and STIX export), one service and one registry row, stateful, object-tree export |
-| Product | Synapse Cortex 2.247.0 (the version the old lab runs), `docker.io/vertexproject/synapse-cortex` pinned by tag and digest |
+| Product | Synapse Cortex 2.260.0, `docker.io/vertexproject/synapse-cortex` pinned by tag and digest |
 | Host role | `server`: kind `vm`, baseline `base`, footprint 2 vCPU, 8 GB, 100 GB (the graph is 23 GB and two sealed backups are kept) |
 | Role | `synapse_cortex` (role interface v1), a wrapper of the core `compose_app` |
 | Secrets | `secret:synapse-cortex/root-password`; every other account's **name** and **password** are the site's references (below) |
@@ -29,11 +29,12 @@ it. Read the address, never the name, before retiring or repointing either.
 
 ## Decisions that matter
 
-- **Same version as the old lab.** 2.247.0, pinned by digest (the digest of the tag's manifest on
-  the registry, pushed more than a month before this module). The service migrates its own storage
-  forward on first start and cannot be taken back, so a restore into an older image is refused and
-  an upgrade to an older tag is refused. Bump the tag and the digest together with
-  `product.version` and the lab registry's `version`.
+- **Storage moves forward only.** 2.260.0, pinned by digest (the digest of the tag's manifest on the
+  registry). The service migrates its own storage on first start (2.251.0 and 2.258.0 also rewrite or
+  remove invalid nodes, keeping a record in a queue) and cannot be taken back: the way back is a
+  restore of the export taken before the upgrade, into the older image. A restore of a newer backup
+  into an older image and an upgrade to an older tag are refused. Bump the tag and the digest
+  together with `product.version` and the lab registry's `version`.
 - **The HTTPS API is the consumers' interface; telepath is optional.** The lab's consumers (the CTI
   pipeline's graph sync and graph report, and the MISP indicator ingest) call the HTTPS API with a
   user name and password. `synapse_cortex_telepath_port` (default 0, none) adds the service's native
@@ -80,8 +81,9 @@ it. Read the address, never the name, before retiring or repointing either.
 ## The `cti-graph` contract
 
 The adapter (`homelabnext.conform.adapters.cti_graph:make`) runs a query of the product's own
-language and exports what it returns as STIX 2.1. It was built from the product's public API
-documentation and is tested on a hand-made stand-in, **not measured on an instance**:
+language and exports what it returns as STIX 2.1. It was run against a real Synapse Cortex
+v2.247.0 (2026-12-29: the image above, a throwaway container on a network without a way out) and
+its tests use a stand-in made to behave as that one did:
 
     hnx conform run cti-graph --strict --target modules/synapse-cortex/conformance/target.yml
 
@@ -91,18 +93,16 @@ product refuses it as read-only. Give the adapter its own account with no write 
 (`synapse_cortex_users`) all the same: `readonly` also lets through library calls the product
 marks as safe, and what a power-up's safe command does is that power-up's.
 
-Check first on a real instance:
+What the real instance showed: the probe is refused with `IsReadOnly` although it matches no node;
+the reply is one message a line ending in `fini`; `opts.limit` and `opts.repr` cut and render; a
+wrong password or a locked account is HTTP 401 and an account denied `view.read` HTTP 403; a
+server stopped in the middle of a reply is an error. The suite's checks of a product that stops
+enforcing `readonly` cannot be made to happen there and are run on the stand-in only. A graph
+that records sightings otherwise than by a `sighted` or `sighting` tag part needs that added
+before any source is declared looser than `red`.
 
-1. the probe is refused with `IsReadOnly`, although it matches no node (a release that refuses
-   only when there is something to delete would make every query refused, never run);
-2. `POST /api/v1/storm` with `stream: jsonlines` answers one message a line, ending in `fini`;
-3. `opts.limit` and `opts.repr` do what the stand-in does (a row cut is seen, an IPv4 address
-   reads as text);
-4. how tags carry labels there: the adapter reads every tag that names TLP, and takes a tag with a `sighted`
-   or `sighting` part as a sighting. A graph that records sightings another way needs that added
-   before any source is declared looser than `red`.
-
-A label is read from the node's own tags only, not from what it is linked to.
+A label is read from the node's own tags, tag properties and `tlp` properties, not from what it is
+linked to.
 
 ## Data root layout
 
@@ -167,8 +167,9 @@ freezing because the service itself is stopped.
 
 ## Migrating in from the old lab
 
-The old lab's graph is the same product and the same version, 2.247.0, in a container whose storage
-volume is the 23 GB service directory. To bring it over without a file copy of live slabs:
+The old lab's graph is the same product at 2.247.0, in a container whose storage volume is the 23 GB
+service directory. The pinned image is newer: it migrates that storage on first start, so a node
+count that the migrations change makes the count check fail, to be read and explained. To bring it over without a file copy of live slabs:
 
 1. Stop the writers (the CTI pipeline's graph sync, the MISP indicator ingest) so the graph is
    quiet, and record the node count of every form on the old instance (the same call the role makes:

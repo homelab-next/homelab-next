@@ -72,6 +72,8 @@ KEY_NAME, KEY_BYTES = "item.key", 32
 
 # --- masking a command line ------------------------------------------------------------------
 HIDDEN = "[redacted credential]"
+#: the form of an engine's error name that the report line may hold
+_ERROR_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
 _WORD = re.compile(r"""(?:"(?:\\.|[^"\\\n])*"|'[^'\n]*'|[^\s"';|&])+""")
 _QUOTED = re.compile(r""""((?:\\.|[^"\\\n])*)"|'([^'\n]*)'""")
 _SECRET_OPTION = re.compile(
@@ -633,10 +635,13 @@ def send(
                     lake.write_batch(TABLE, said, idempotency_key=batch.hexdigest())
                 record["pending_since"] = None
         except Exception as exc:  # one hunt's trouble never stops the others
-            # the kind only: a message can quote a statement or a value, which hold rows
+            # the kind and the engine's error name only: a message can quote a statement or a value,
+            # which hold rows
             record.pop("sha256", None)
             record["pending_since"] = now if since is None else since
-            why = f" ({type(exc).__name__})"
+            name = getattr(exc, "error_name", None)
+            plain = type(name) is str and _ERROR_NAME.fullmatch(name)
+            why = f" ({type(exc).__name__}{f' {name}' if plain else ''})"
             if isinstance(exc, KeyFileError):
                 why = f": the key file {KEY_NAME} is unusable"
             line = f"hunt {hunt_id}: not sent{why}"

@@ -335,6 +335,18 @@ sudo /opt/hnx/bin/hnx prompt-check release <sha256> --by NAME --settings $S
   account can delete. "One use" protects against accident and shows in the records (two lines with one
   `release_id`), not against a hostile job.
 
+## What was refused
+
+A job whose prompt was refused only lacks its item; nothing tells anyone. To see what a lane's jobs
+were refused and no release has let through since (digest, times, caller, classes; never text):
+
+```sh
+# <data root>: cti_pipeline_data_root; the lane is real or shadow
+sudo /opt/hnx/bin/hnx prompt-check refused --record-file <data root>/real/hnx-prompt-check/records.jsonl --hours 24
+```
+
+Exit 0 none, 1 some, 2 could not measure ([the command](../../docs/modules/egress.md#prompt-check-model-requests)).
+
 ## What the overlay sets
 
 - the selection: `cti-pipeline` (the instance id, a slug of up to 24 characters: it is the unit

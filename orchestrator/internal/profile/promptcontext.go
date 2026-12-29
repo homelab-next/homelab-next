@@ -86,6 +86,9 @@ type PromptContext struct {
 	// RunPack makes a run's prompt the pack the platform's helper records (ADR-0068). It needs the
 	// controller's run_pack block, local_only and the agent runner.
 	RunPack bool `yaml:"run_pack"`
+	// RunPackParts sends that pack the run's text in named parts, the register records among them
+	// by uid. Only with RunPack.
+	RunPackParts bool `yaml:"run_pack_parts"`
 
 	// Resolved at load (never from YAML).
 	FactsCommand   FactsCommand `yaml:"-"` // the catalog entry Facts names

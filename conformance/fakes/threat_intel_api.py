@@ -1,12 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """A loopback stand-in for the part of the provider's API the ``threat-intel`` adapter uses.
 
-Made by hand from the product's public API documentation (the attribute search and the version
-call), with synthetic values; nothing was recorded from an instance.  The search keeps both time
+Written from the product's public API documentation (the attribute search and the version call)
+and made to behave as a MISP 2.5.54 did (2026-12-29), with synthetic values.  Without
+``perm_sync`` the version reply says so and the search leaves soft-deleted rows out; a tag that is
+not exportable is left out unless ``includeAllTags``; a value is matched without regard to case;
+mail addresses are stored in lower case; an empty page has ``X-Result-Count`` 1.  The search keeps both time
 bounds (inclusive), the ``order`` asked for (none asked: newest first), pages of ``limit`` rows,
 ``deleted`` (soft-deleted rows only when asked for), ``value`` with ``%`` as a wildcard over either
 half of a composite, sightings and event tags only when asked for, and the ``X-Result-Count``
-header: the rows of the page, one more when it is full.  ``role_limit`` cuts a page below what was
+header: the rows of the page (1 for none), one more when it is full.  ``role_limit`` cuts a page below what was
 asked, ``nested_event_tags`` gives the event's tags under ``Event``, and ``before_search`` is
 called before every search, so a test can change the platform between two requests.
 ``requests`` records each request, ``bodies`` each search, so a test can see that nothing else was
@@ -39,6 +42,7 @@ class StandInPlatform(LoopbackAPI):
         self._ids = itertools.count(1)
         self.role_limit: int | None = None
         self.nested_event_tags = False
+        self.perm_sync = True  # the account's role has the sync permission
         self.before_search: Any = None
         self._count: int | None = None
         api, base = self, self.server.RequestHandlerClass
@@ -63,8 +67,11 @@ class StandInPlatform(LoopbackAPI):
         event_tags: Sequence[str] = (),
         sighted: bool = False,
         to_ids: bool = True,
+        hidden_tags: Sequence[str] = (),
     ) -> str:
         ident = next(self._ids)
+        if type_.startswith("email"):
+            value = value.lower()
         row = {
             "id": str(ident),
             "uuid": str(uuid.UUID(int=ident)),
@@ -78,6 +85,8 @@ class StandInPlatform(LoopbackAPI):
             row["Tag"] = [{"name": t} for t in tags]
         if event_tags:
             row["event_tags"] = [{"name": t} for t in event_tags]
+        if hidden_tags:
+            row["hidden_tags"] = [{"name": t} for t in hidden_tags]
         if sighted:
             row["Sighting"] = [{"type": "0"}]
         self.rows[ident] = row
@@ -97,7 +106,7 @@ class StandInPlatform(LoopbackAPI):
         if headers.get("Authorization") != KEY:
             return 403, {"message": "Authentication failed."}
         if path == "/servers/getVersion":
-            return 200, {"version": "2.5.54"}
+            return 200, {"version": "2.5.54", "perm_sync": self.perm_sync}
         return 404, {"message": "Not found."}
 
     def answer_post(
@@ -111,21 +120,23 @@ class StandInPlatform(LoopbackAPI):
             self.before_search()
         self.bodies.append(body)
         rows = self.search(body)
-        self._count = len(rows) + (1 if len(rows) >= self._page_size(body) else 0)
+        self._count = max(len(rows), 1) + (1 if len(rows) >= self._page_size(body) else 0)
         return 200, {"response": {"Attribute": [self._shown(r, body) for r in rows]}}
 
     def _page_size(self, body: dict[str, Any]) -> int:
         return min(body["limit"], self.role_limit or body["limit"])
 
     def _shown(self, row: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
-        out = {k: v for k, v in row.items() if k != "event_tags"}
+        out = {k: v for k, v in row.items() if k not in ("event_tags", "hidden_tags")}
+        if body.get("includeAllTags") and row.get("hidden_tags"):
+            out["Tag"] = [*row.get("Tag", []), *row["hidden_tags"]]
         if not body.get("includeSightings"):
             out.pop("Sighting", None)
         if body.get("includeEventTags") and row.get("event_tags"):
             if self.nested_event_tags:
                 out["Event"] = {"Tag": row["event_tags"]}
             else:
-                out["Tag"] = [*row.get("Tag", []), *row["event_tags"]]
+                out["Tag"] = [*out.get("Tag", []), *row["event_tags"]]
         return out
 
     def search(self, body: dict[str, Any]) -> list[dict[str, Any]]:
@@ -133,6 +144,8 @@ class StandInPlatform(LoopbackAPI):
         kinds = body.get("type")
         deleted = body.get("deleted", 0)
         allowed = {bool(d) for d in deleted} if isinstance(deleted, list) else {bool(deleted)}
+        if not self.perm_sync:
+            allowed = {False}
         rows = [r for r in rows if r["type"] in kinds and r["deleted"] in allowed]
         if "timestamp" in body:
             lo, hi = body["timestamp"]

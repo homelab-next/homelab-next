@@ -15,6 +15,11 @@ checks it in observe mode whatever the settings say, writes one record line (to 
 else stderr) and exits 0. It never refuses and never starts anything. Exit 4: the record line could
 not be written to ``--record-file`` (it went to stderr).
 
+``refused --record-file FILE [--hours N]``: prints one JSON line per digest that ``exec`` refused in
+the last N hours (default 24) and no release has let through since: digest, first and last time,
+times, callers, classes. The count goes to stderr. Exit 0 none, 1 some, 2 could not measure (the
+file or its folder cannot be read, or a line of it is not a record).
+
 ``held``, ``show <sha256>``, ``release <sha256> --by NAME`` and ``withdraw <sha256>`` are the
 operator's: they read the guard's settings file (``--settings``) for the hold and release folders.
 ``held`` lists digests, never text. ``show`` and ``release`` run only as a user id in
@@ -30,12 +35,17 @@ import sys
 import unicodedata
 from collections.abc import Sequence
 from dataclasses import asdict
+from datetime import UTC, datetime
 
 from homelabnext import prompt_egress as pe
 from homelabnext import prompt_release as pr
 
 EXIT_REFUSED = pe.EXIT_REFUSED
 EXIT_NOT_DONE = 1
+EXIT_SOME_REFUSED = 1
+EXIT_NOT_MEASURED = 2
+#: the longest window ``refused`` takes, about a hundred years
+MAX_HOURS = 876_000
 _OPERATOR_COMMANDS = ("held", "show", "release", "withdraw")
 #: categories that are not seen on a screen: controls, format characters (zero width, direction,
 #: tags), private use, unassigned, surrogates
@@ -86,6 +96,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     ob.add_argument("--model", default="", help="destination model name")
     ob.add_argument("--record-file", default=None, help="append the record line here (else stderr)")
     ob.add_argument("--release-id", default=None, help="release id when one was used")
+    rf = sub.add_parser("refused", help="list the refused prompts no release has let through")
+    rf.add_argument("--record-file", required=True, help="the file exec appends its records to")
+    rf.add_argument("--hours", type=_hours, default=24, help="how far back to look (default 24)")
     for name, text in (
         ("held", "list the held prompts: digest, time, size, classes"),
         ("show", "print one held prompt (operator only)"),
@@ -106,6 +119,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _exec(args)
     if args.cmd == "observe":
         return _observe(args)
+    if args.cmd == "refused":
+        return _refused(args)
     if args.cmd in _OPERATOR_COMMANDS:
         return _operator(args)
     try:
@@ -121,6 +136,36 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     print(json.dumps(record, sort_keys=True))
     return EXIT_REFUSED if verdict.refused else 0
+
+
+def _hours(text: str) -> int:
+    hours = int(text)
+    if not 1 <= hours <= MAX_HOURS:
+        raise argparse.ArgumentTypeError(f"hours must be 1 to {MAX_HOURS}")
+    return hours
+
+
+def _refused(args: argparse.Namespace, now: datetime | None = None) -> int:
+    now = now or datetime.now(UTC)
+    try:
+        entries, bad, there = pe.refused_records(args.record_file, args.hours, now)
+    except pe.RecordFileError as exc:
+        print(f"prompt-check: {exc}", file=sys.stderr)
+        return EXIT_NOT_MEASURED
+    for entry in entries:
+        print(json.dumps(asdict(entry), sort_keys=True))
+    if not there:
+        print("prompt-check: no call recorded yet", file=sys.stderr)
+        return 0
+    print(
+        f"prompt-check: {len(entries)} refused and not released in the last {args.hours} h",
+        file=sys.stderr,
+    )
+    if bad:
+        named = ", ".join(map(str, bad[:20])) + (", ..." if len(bad) > 20 else "")
+        print(f"prompt-check: {len(bad)} lines are not records: line {named}", file=sys.stderr)
+        return EXIT_NOT_MEASURED
+    return EXIT_SOME_REFUSED if entries else 0
 
 
 def _operator(args: argparse.Namespace) -> int:

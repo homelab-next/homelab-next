@@ -102,7 +102,7 @@ def test_main_renders_the_gateway_only_app_with_its_headers_and_sign_in(first):
         4100,
     )  # the row's alias and port, from the registry
     assert env["OPENAI_API_BASE_URLS"] == f"http://{gateway[0]}:{gateway[1]}/v1"
-    assert env["ENABLE_DIRECT_CONNECTIONS"] == "false"
+    assert env["ENABLE_TETHER"] == env["ENABLE_RUNTIMES"] == "false"
     assert env["ENABLE_WEB_SEARCH"] == "false" and env["OFFLINE_MODE"] == "true"
     assert env["ENABLE_SIGNUP"] == "false" and env["ENABLE_PERSISTENT_CONFIG"] == "false"
     # the one connection's headers: a label the gateway reads, and a per-user usage tag
@@ -125,7 +125,8 @@ def test_main_renders_the_gateway_only_app_with_its_headers_and_sign_in(first):
 
 def test_shim_off_renders_exactly_what_the_pre_shim_role_rendered(tmp_path):
     """The digests were taken from the role's render before the shim existed (the temp directory
-    normalised to @TMP@): off must change nothing, byte for byte."""
+    normalised to @TMP@): off must change nothing, byte for byte. Re-taken when the pinned image or the
+    core role's fixed environment moves, after checking that nothing else in the render did."""
     r = run_role(tmp_path, ROLE, "main", vs(tmp_path), env=ENV)
     assert r.returncode == 0, r.stdout + r.stderr
     want = json.loads(
@@ -427,11 +428,11 @@ def test_upgrade_records_a_bump_of_the_same_repository_and_refuses_another(first
     first_result, tmp_path = first
     v = first.setup["v"]
     assert first_result.returncode == 0
-    same = "ghcr.io/open-webui/open-webui:v0.12.6@sha256:" + "a" * 64
+    same = "ghcr.io/open-webui/open-webui:v0.14.4@sha256:" + "a" * 64
     ok = run_role(tmp_path, ROLE, "upgrade", {**v, "openwebui_target_image": same})
     assert ok.returncode == 0, ok.stdout + ok.stderr
     for bad in (
-        "registry.example.internal/other/open-webui:v0.12.6@sha256:" + "a" * 64,
+        "registry.example.internal/other/open-webui:v0.14.4@sha256:" + "a" * 64,
         "ghcr.io/open-webui/open-webui:latest",
     ):
         r = run_role(tmp_path, ROLE, "upgrade", {**v, "openwebui_target_image": bad})

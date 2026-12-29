@@ -436,6 +436,9 @@ func buildRegistry(files []profileFile, opts LoadOptions) (*Registry, error) {
 				return nil, fmt.Errorf("profile file %s: inject_own_state needs prompt_context.state_file", full)
 			}
 		}
+		if pc := p.PromptContext; pc.RunPackParts && !pc.RunPack {
+			return nil, fmt.Errorf("profile file %s: prompt_context.run_pack_parts needs run_pack", full)
+		}
 		extra, err := p.PromptContext.resolve(penv, p.AgentKey)
 		if err != nil {
 			return nil, fmt.Errorf("profile file %s: %w", full, err)

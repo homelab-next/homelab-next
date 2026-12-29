@@ -5,7 +5,9 @@ Shaped after what the pinned server (15.4.0) answered when the module was built,
 answers that are not obvious: every reply is ``{"status": "ok"|"error"|"invalid-token", ...}``; a
 sign-in answers a flat ``token``; a new primary zone holds its NS and SOA records (so a zone's
 record count is never zero); adding an identical record is an error (``record already exists``);
-a CNAME cannot share a name with other records; a record set has one ttl, the last one added
+a CNAME cannot share a name with other records, and a second CNAME at a name is refused as a
+record that exists; a name that is not ASCII is listed in its ``xn--`` form and an address in its
+short form; a record set has one ttl, the last one added
 (``AuthZone.AddRecord`` in the server's source); a TXT record of several strings has
 ``splitText`` and its ``text`` joins them, and a delete by ``text`` alone does not match it
 (``WebServiceZonesApi.cs`` and ``DnsTXTRecordData.cs``); a name with no record is an empty list, not an
@@ -30,6 +32,23 @@ __all__ = ["FakeDnsAdmin"]
 
 LOOPBACK = socket.gethostbyname("localhost")  # the stand-in listens here; resolved, never a literal
 _FIELD = {"A": "ipAddress", "AAAA": "ipAddress", "CNAME": "cname", "TXT": "text"}
+
+
+def _punycode(name: str) -> str:
+    """A name that is not ASCII is held and listed in its ``xn--`` form."""
+    return ".".join(
+        x if x.isascii() else "xn--" + x.lower().encode("punycode").decode("ascii")
+        for x in name.split(".")
+    )
+
+
+def _held(rtype: str, value: str) -> str:
+    """The server's spelling: an address in its short form, a name in ASCII without the dot."""
+    if rtype == "TXT" or not value:
+        return value
+    if rtype == "CNAME":
+        return _punycode(value.rstrip("."))
+    return str(ipaddress.ip_address(value))
 
 
 def _rec(name: str, rtype: str, rdata: dict[str, Any], ttl: int = 3600) -> dict[str, Any]:
@@ -84,6 +103,7 @@ class FakeDnsAdmin:
         self.zone_types: dict[str, str] = {}  # zones that are not Primary
         self.tokens: set[str] = set()
         self.logins = 0
+        self.rights = {"modify", "delete"}  # what the user holds on every zone, beside view
         self.recursion = "AllowOnlyForPrivateNetworks"
         self.apps: dict[str, dict[str, Any]] = {}
         self.app_install_requests: list[tuple[str, str]] = []
@@ -199,6 +219,7 @@ class FakeDnsAdmin:
     def _records(self, op: str, zone: str, form: dict[str, str]) -> tuple[int, Any, str]:
         have = self.zones[zone]
         domain = form.get("domain", "").rstrip(".")
+        domain = _punycode(domain)
         same = [r for r in have if r["name"].lower() == domain.lower()]
 
         def err(msg: str) -> tuple[int, Any, str]:
@@ -215,7 +236,11 @@ class FakeDnsAdmin:
         if rtype not in _FIELD:
             return err(f"Requested value '{rtype}' was not found.")
         value = form.get(_FIELD[rtype], "")
+        if ("modify" if op == "add" else "delete") not in self.rights:  # asked before all else
+            return err("Access was denied.")
         if op == "add":
+            if not value:
+                return err(f"Parameter '{_FIELD[rtype]}' missing.")
             try:
                 if rtype == "A":
                     ipaddress.IPv4Address(value)
@@ -223,11 +248,17 @@ class FakeDnsAdmin:
                     ipaddress.IPv6Address(value)
             except ValueError:
                 return err("An invalid IP address was specified.")
+            value = _held(rtype, value)
             if any(
                 r["type"] == rtype and r["rData"][_FIELD[rtype]].lower() == value.lower()
                 for r in same
             ):
                 return err("Cannot add record: record already exists.")
+            if rtype == "CNAME" and any(r["type"] == "CNAME" for r in same):
+                return err(
+                    "Record already exists. Use overwrite option if you wish to overwrite "
+                    "existing record."
+                )
             if (rtype == "CNAME" and same) or (
                 rtype != "CNAME" and any(r["type"] == "CNAME" for r in same)
             ):
@@ -241,6 +272,7 @@ class FakeDnsAdmin:
                 if r["type"] == rtype:
                     r["ttl"] = rec["ttl"]
             return 200, {"response": {"addedRecord": rec}, "status": "ok"}, "json"
+        value = _held(rtype, value)
         for r in same:  # delete
             if r["rData"].get("splitText"):  # the server compares the list of strings
                 continue

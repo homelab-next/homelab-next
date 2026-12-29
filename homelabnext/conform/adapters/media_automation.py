@@ -14,7 +14,7 @@ import json
 import urllib.request
 from typing import Any
 
-from homelabnext.conform.adapters._env import resolve
+from homelabnext.conform.adapters._env import resolve, settings_of
 
 __all__ = ["MediaAutomationProbe", "make"]
 
@@ -37,9 +37,13 @@ class MediaAutomationProbe:
 
 
 def make(
-    config: dict[str, Any] | None = None, *, resolver: Any = None, domain: str | None = None
+    config: dict[str, Any] | None = None,
+    *,
+    resolver: Any = None,
+    domain: str | None = None,
+    **settings: Any,
 ) -> MediaAutomationProbe:
-    cfg = config or {}
+    cfg = settings_of("media-automation", config, settings, "timeout")
     ep = resolve(
         "media-automation",
         resolver=resolver,

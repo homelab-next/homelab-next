@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.example.internal/homelabnext/agent/run_pack_request/1.0",
+  "$id": "https://schemas.example.internal/homelabnext/agent/run_pack_request/1.1",
   "title": "Run pack request",
-  "x-draft": "ADR-0068 (step 2): no controller sends or reads it yet; frozen once one does",
-  "description": "What `hnx agent run pack` is asked for (ADR-0068 decision 3): one dispatch of one run. agent_key names the compiled profile (profile:<agent_key>). grants are the toolsets and MCP servers (id and kind) the run is about to be dispatched with; a kind the profile is not granted fails the pack. dispatch is the text built for the run, with its digest; a memory pass (purpose consolidate) needs none, and one given is not used. runs, for a memory pass only, are the finished job rows of this agent key, from the controller's own database; at 5000 the list is taken as cut and the pack fails.",
+  "x-draft": "ADR-0068 (step 7): a controller sends it; not frozen until a site has run dispatch.parts",
+  "description": "What `hnx agent run pack` is asked for (ADR-0068 decision 3): one dispatch of one run. agent_key names the compiled profile (profile:<agent_key>). grants are the toolsets and MCP servers (id and kind) the run is about to be dispatched with; a kind the profile is not granted fails the pack. dispatch is the text built for the run, with its digest; a memory pass (purpose consolidate) needs none, and one given is not used. runs, for a memory pass only, are the finished job rows of this agent key, from the controller's own database; at 5000 the list is taken as cut and the pack fails. 1.1 adds, additively, dispatch.parts (ADR-0068 step 7): text cut into named parts, in this order, each at most once, an empty one left out. bytes is a part's UTF-8 length; the parts joined by a blank line are text, byte for byte. items, on dispatch-2-registers only, names each record the part shows by its uid and the sha256 of its record file; each uid stands in the part. Without parts the text is one section.",
   "type": "object",
   "properties": {
     "run_id": {
@@ -78,6 +78,66 @@
         },
         "sha256": {
           "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/sha256"
+        },
+        "parts": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "enum": [
+                  "dispatch-1-task",
+                  "dispatch-2-registers",
+                  "dispatch-3-facts",
+                  "dispatch-4-state",
+                  "dispatch-5-live",
+                  "dispatch-6-rules"
+                ]
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1048576
+              },
+              "items": {
+                "type": "array",
+                "maxItems": 64,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "uid": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$(?!\\n)"
+                    },
+                    "digest": {
+                      "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/sha256"
+                    }
+                  },
+                  "required": [
+                    "uid",
+                    "digest"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "name",
+              "bytes"
+            ],
+            "additionalProperties": false,
+            "dependentSchemas": {
+              "items": {
+                "properties": {
+                  "name": {
+                    "const": "dispatch-2-registers"
+                  }
+                }
+              }
+            }
+          }
         }
       },
       "required": [

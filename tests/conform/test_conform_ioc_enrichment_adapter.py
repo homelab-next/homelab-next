@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The ``ioc-enrichment`` adapter on its hand-made stand-in: what it sends, what it refuses and
+"""The ``ioc-enrichment`` adapter on its stand-in: what it sends, what it refuses and
 what it makes of replies the contract does not cover.  Synthetic values only."""
 
 from __future__ import annotations
@@ -242,6 +242,22 @@ def test_a_reply_that_drips_its_headers_ends_with_the_time():
         with pytest.raises(EnrichmentError, match="time given"):
             other.analyse(NAME, "domain", tlp="clear", seconds=1)
     assert time.monotonic() - start < 3
+
+
+def test_a_job_whose_analyzers_all_failed_is_an_error_not_a_result(platform):
+    s = platform()
+    s.analyzer("Only_One", "domain", "red")
+    s.fail("Only_One")
+    s.fail("Open_One")  # the fixture's own
+    with pytest.raises(EnrichmentError, match="did not produce a result"):
+        s.analyse("a.example.com", "domain", tlp="red")
+    assert s.export_jsonl().records == 0
+
+
+def test_the_kind_is_the_one_the_platform_keeps_the_job_under(platform):
+    s = platform()
+    s.analyzer("Any", "domain", "red")
+    assert s.analyse("trail.example.com.", "domain", tlp="red").kind == "generic"
 
 
 def test_settings_that_are_wrong_or_missing_are_refused(monkeypatch):

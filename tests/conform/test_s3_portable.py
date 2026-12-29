@@ -406,3 +406,37 @@ def test_the_target_factory_passes_the_export_ceiling_on(server, monkeypatch):
         domain="example.internal", portable=True, bucket_prefix="", export_ceiling="amber"
     )
     assert made.export_ceiling == "amber"
+
+
+def test_a_second_import_writes_nothing_and_a_changed_object_is_written(server, tmp_path):
+    a, b = _store(server, "a-"), _store(server, "b-", allow_removal=True)
+    _seed(a)
+    d, manifest = _exported(a, tmp_path)
+    b.import_(d, manifest)
+
+    def written():
+        sent = len(server.requests)
+        b.import_(d, manifest)
+        return [p for m, p in server.requests[sent:] if m != "GET" and m != "HEAD"]
+
+    assert written() == []
+    b.put("one", "../x", b"2", metadata={"kind": "note"})  # as long, other bytes
+    b.put("two", "a/b", b"", metadata={"kind": "other"})  # same bytes, other metadata
+    assert len(written()) == 2
+    assert _held(b) == _held(a)
+
+
+def test_each_scratch_store_of_a_portable_target_has_buckets_of_its_own(server, monkeypatch):
+    # the portable checks move between two stores of one run; on one prefix they see each other
+    monkeypatch.setenv("HNX_ENDPOINT_OBJECT_STORE", server.url)
+    monkeypatch.setenv("LAB_S3_ACCESS_KEY", ACCESS)
+    monkeypatch.setenv("LAB_S3_SECRET_KEY", SECRET)
+    monkeypatch.setenv("LAB_S3_REGION", REGION)
+
+    def made():
+        return make_object_store(
+            domain="example.internal", portable=True, disposable=True, export_ceiling="red"
+        )
+
+    res = run_checks(load_suite("object-store", ROOT), made)
+    assert [(r.check, r.evidence) for r in res if r.status != "pass"] == []

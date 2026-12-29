@@ -5,7 +5,10 @@ build: partly
 ---
 # ADR-0046: Repository governance: agents are not the operator
 
-- **Status:** accepted (by the operator, 2026-12-22; the GitHub App build is January)
+- **Status:** accepted (by the operator, 2026-12-22; the App, review bots, organisation rule sets and
+  tiers file are dropped; the leak watch is built in the private overlay; open: the changelog rules
+  (step 9), a tag ruleset file, and the drift check's secret and pin-variable checks and nightly
+  run)
 - **Date:** 2026-11-07
 - **Related:** ADR-0011 decision 3 (the three leak layers), ADR-0021 decisions 5 and 7 (the deploy
   and the pin), ADR-0026 decision 1 (CODEOWNERS owns `/orchestrator/`), ADR-0027 (the module review
@@ -23,6 +26,10 @@ build: partly
   `tools/check_changelog.py`, `TODO.md`
 - **Depends-on:** ADR-0021
 - **Amends:** ADR-0011, ADR-0021
+- **Amended:** 2026-12-29, decided by the operator: the review bots, the GitHub App as every
+  agent's identity and organisation-wide rule sets are dropped (one owner and one small repository;
+  not needed yet), and with the review gate the tiers file and `hnx governance codeowners`, which
+  only it would read; CODEOWNERS stays as it is, written by hand
 
 ## Context
 
@@ -379,6 +386,18 @@ audit; that overlay pull requests are merged only by the operator; and that no a
   rewritten with the steps below.
 
 ### Implementation plan
+
+**Dropped (2026-12-29, decided by the operator):** with one owner and one small repository these are
+not needed yet, and each can come back: the GitHub App as every agent's identity (decision 1, and
+with it the preflight of step 5 and the App permission and deploy limits of decisions 6 and 7), the
+review bots (`review-gate` and `agent-reviews`, decisions 4 and 5, steps 3 and 4), turning their rule
+on (step 7), the organisation-wide required-workflow rule (decision 2), and `.github/review-tiers.yml`
+with `hnx governance codeowners` (decision 3, step 2), whose one reader is the review gate; CODEOWNERS
+stays as it is, written by hand. What is built stays.
+
+**Built in the private overlay (2026-12-29):** the leak watch of decision 8 and step 8 (its workflow,
+its environment with the sealed deny-list, and a check that goes red after three hours without a
+successful run), and the overlay's rulesets as files.
 
 Each step is one pull request in this repository unless it says otherwise; overlay steps are the
 operator's to merge.

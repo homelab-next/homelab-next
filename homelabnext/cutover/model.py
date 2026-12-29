@@ -12,7 +12,7 @@ decider: schema, uid = file name, an ``old`` name claimed by two rows, a danglin
 ``requires``, a state that is impossible for the row (``new-primary`` or ``old-retired`` of a
 ``carry``/``replace`` row without its data and consumer checks, ``new-primary`` while a ``requires``
 row is not), and ``gate: none-yet`` on a row past ``new-shadow``.  It does not apply transitions or
-review them: the decider gates (ADR-0043 step 5) are the follow-up, and until then every ledger
+review them: the decider gates (ADR-0043 step 5) were dropped (2026-12-29), so every ledger
 change is operator-merged.
 
 Derived, never stored: ``soaking`` (old side stopped, ``soak_ends`` still ahead), and the

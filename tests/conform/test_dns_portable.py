@@ -244,3 +244,71 @@ def test_an_export_to_a_destination_with_no_declared_ceiling_reads_nothing(serve
     z._all = lambda: pytest.fail("the zone was read")
     with pytest.raises(ValueError, match="no TLP ceiling is declared"):
         _exported(z, tmp_path)
+
+
+# -- what a run against the real server showed ---------------------------------------------------
+
+
+def test_a_new_cname_target_takes_the_old_ones_place(servers):
+    z = _zone(servers())
+    z.add(f"sw.{ZONE}", "CNAME", "one.example.com")
+    z.add(f"sw.{ZONE}", "CNAME", "two.example.com")
+    assert [r.value for r in z.lookup(f"sw.{ZONE}", "CNAME")] == ["two.example.com"]
+
+
+def test_a_name_that_is_not_ascii_is_found_and_moved(servers, tmp_path):
+    a, b = _zone(servers()), _zone(servers())
+    name = f"caf\u00e9.{ZONE}"
+    a.add(name, "A", A)
+    a.add(name, "A", A)
+    a.add(f"to.{ZONE}", "CNAME", "b\u00fccher.example.com")
+    a.add(f"to.{ZONE}", "CNAME", "b\u00fccher.example.com")
+    assert [r.value for r in a.lookup(name, "A")] == [A]
+    d, manifest = _exported(a, tmp_path)
+    assert b"xn--caf-dma." in (d / "zone.db").read_bytes()
+    b.import_(d, manifest)
+    assert b.records() == a.records()
+    # a file that spells the names as they are read is the same zone: nothing is removed
+    hand = _written(
+        tmp_path,
+        f"caf\\195\\169.{ZONE}. 300 IN A {A}",
+        f"to.{ZONE}. 300 IN CNAME b\\195\\188cher.example.com.",
+    )
+    b.import_(*hand)
+    assert b.records() == a.records()
+
+
+def test_an_address_written_long_is_the_same_record(servers):
+    z = _zone(servers())
+    z.add(HOST, "AAAA", "2001:DB8:0:0::9")
+    z.add(HOST, "AAAA", "2001:DB8:0:0::9")
+    assert z.remove(HOST, "AAAA", "2001:DB8:0:0:0::9") == 1
+
+
+def test_an_export_names_the_record_whose_ttl_is_zero(servers, tmp_path):
+    srv = servers()
+    z = _zone(srv)
+    srv.zones[ZONE].append({**_row(HOST, "A", {"ipAddress": A}), "ttl": 0})
+    d = tmp_path / "out"
+    d.mkdir()
+    with pytest.raises(DnsError, match=rf"{HOST} has a A record.*ttl"):
+        z.export(d, "zone-file")
+
+
+@pytest.mark.parametrize(("held", "right"), [("modify", "delete"), ("delete", "modify")])
+def test_a_missing_right_is_refused_before_anything_changes(servers, tmp_path, held, right):
+    a, srv = _zone(servers()), servers()
+    b = _zone(srv, allow_removal=True)
+    a.add(HOST, "A", A)
+    b.add(HOST, "A", B)  # to be taken out, and A to be added: both rights are needed
+    d, manifest = _exported(a, tmp_path)
+    before = b.records()
+    srv.rights = {held}
+    with pytest.raises(ImportRefused, match=f"may not {right}"):
+        b.import_(d, manifest)
+    assert b.records() == before
+    srv.rights = {"modify", "delete"}
+    b.import_(d, manifest)
+    srv.rights = set()
+    b.import_(d, manifest)  # nothing to change, so no right is asked for
+    assert b.records() == a.records()

@@ -16,7 +16,8 @@ REST API's own format, and a read-only check compares it with what GitHub holds.
 - `.github/rulesets/org-required-workflows.json`: the desired organisation ruleset that requires
   `pr-guard.yml` from `main`. A file only, never applied by the check. It is unverified whether the
   organisation's plan offers the "require workflows" rule; the file says so in its `_comment`.
-  Remove that field and set `repository_id` before applying it (the operator does).
+  Remove that field and set `repository_id` before applying it (the operator does). Organisation-wide
+  rule sets were dropped on 2026-12-29 (ADR-0046); the file stays for whoever wants them.
 
 ## The check
 
@@ -34,6 +35,8 @@ every bypass actor, live or in git.
 | 0 | live equals git and no ruleset has a bypass actor |
 | 1 | at least one difference (one line each) |
 | 2 | could not measure: an API error such as a 403, an unreadable or empty `--dir` (never green) |
+
+GitHub leaves `bypass_actors` out of its answer for a login that may not see it; that is exit 2, never "no bypass actor".
 
 Files named `org-*.json` are not repository rulesets and are skipped. Tests run it against recorded
 responses (`tests/fixtures/rulesets/`) through a fake `gh`.

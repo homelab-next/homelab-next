@@ -1,0 +1,21 @@
+{
+  "budget_chars": 4000,
+  "delimiter": "=====",
+  "id": "run-pack",
+  "memory_scopes": [
+    "analyst"
+  ],
+  "persona": "persona:analyst",
+  "sections": [
+    {
+      "name": "dispatch-2-registers",
+      "tier": "session",
+      "source": "dispatch",
+      "required": false,
+      "max_chars": 100000
+    }
+  ],
+  "skills": [],
+  "tools": [],
+  "pregates": []
+}

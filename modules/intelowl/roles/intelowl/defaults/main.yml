@@ -4,7 +4,7 @@
 # seven compose_app containers in the module's slice. The front listens in plain http on the guest's
 # own address and nowhere else; the database and the broker publish no port.
 # Required, with no default (the site's): intelowl_logical_id (the instance's registry id).
-intelowl_image: "docker.io/intelowlproject/intelowl:v6.7.0@sha256:b5d5c36466b5046600f98a5edf67ec3d6ae8d3a3fe8dbe7ae13b3d142890ab04"
+intelowl_image: "docker.io/intelowlproject/intelowl:v6.8.0@sha256:b4807c96be23c5a52aa126cce5108a713a0954d64ea0f4bdda169322fce3981f"
 # The lab's own application image with a fixed Brotli (modules/intelowl/image/Dockerfile; README, "Own
 # image with a fixed Brotli") is pinned in intelowl_image as <repository>:<version>-brotli<brotli
 # version>@sha256:<digest>, the repository one of these; the front stays the upstream's. It is on no
@@ -13,7 +13,7 @@ intelowl_image: "docker.io/intelowlproject/intelowl:v6.7.0@sha256:b5d5c36466b504
 intelowl_build_repositories: [localhost/hnx-intelowl]
 intelowl_image_archive: ""
 intelowl_image_archive_sha256: ""
-intelowl_nginx_image: "docker.io/intelowlproject/intelowl_nginx:v6.7.0@sha256:e8e7c8128579b91c5f84c1ef411d27d6705c8ae16338e53c2e37bcd1ce8405c3"
+intelowl_nginx_image: "docker.io/intelowlproject/intelowl_nginx:v6.8.0@sha256:d79e3bef1116f11f5adda18392cd6b864c636d14f5c597bbffee65c61a3f3a4d"
 intelowl_postgres_image: "docker.io/library/postgres:17.10@sha256:7958605b474b3d264a969cb3a123d6aa00ad1e1fe9da8a69984dabb704d93317"
 intelowl_redis_image: "docker.io/library/redis:7.2.17@sha256:6a8e28edea75d4d5e9c98447447cc6c69f5ddb451f79177b10d76e877a6bdee5"
 # plain HTTP (a token and a login cross it), so loopback: the edge, which serves the TLS, forwards to it

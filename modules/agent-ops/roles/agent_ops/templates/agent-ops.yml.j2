@@ -3,7 +3,11 @@
 # No secret here: secrets.env holds them.
 lake:
   domain: {{ agent_ops_lake_domain | to_json }}
+{% if agent_ops_lake_engine_only | bool %}
+  engine_only: true
+{% else %}
   warehouse: {{ agent_ops_lake_warehouse | to_json }}
+{% endif %}
   catalog: {{ agent_ops_lake_catalog | to_json }}
   user: {{ agent_ops_lake_user | to_json }}
   password_secret: {{ agent_ops_lake_cred | to_json }}
@@ -16,11 +20,17 @@ gateway:
 {% if agent_ops_gateway_ca_file %}
   ca_file: {{ agent_ops_gateway_ca_file | to_json }}
 {% endif %}
+{% if agent_ops_gateway_allow_plaintext | bool %}
+  allow_plaintext: true
+{% endif %}
 controller:
   url: {{ agent_ops_controller_url | to_json }}
   token: {{ agent_ops_read_cred | to_json }}
 {% if agent_ops_controller_ca_file %}
   ca_file: {{ agent_ops_controller_ca_file | to_json }}
+{% endif %}
+{% if agent_ops_controller_allow_plaintext | bool %}
+  allow_plaintext: true
 {% endif %}
 events:
   stream: {{ agent_ops_events_stream | to_json }}
@@ -29,6 +39,12 @@ events:
   password_secret: {{ agent_ops_events_cred | to_json }}
 {% if agent_ops_events_ca_file %}
   ca_file: {{ agent_ops_events_ca_file | to_json }}
+{% endif %}
+{% if agent_ops_events_api_prefix %}
+  api_prefix: {{ agent_ops_events_api_prefix | to_json }}
+{% endif %}
+{% if agent_ops_events_allow_plaintext | bool %}
+  allow_plaintext: true
 {% endif %}
 broker_audit: {{ agent_ops_audit_dir | to_json }}
 profiles_dir: {{ agent_ops_profiles_dir | to_json }}

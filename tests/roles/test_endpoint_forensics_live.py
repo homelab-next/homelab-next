@@ -9,6 +9,8 @@ unit-level tests stand in for, run by hand before a change to the role or an ima
   made, the server restarted once) and ``health`` passes, which runs the host script's probes in
   the real container: both ports verified against the server's own authority, the principal's
   effective policy equal to the allow-list, ``execve`` and ``artifact_set`` refused;
+* the ``endpoint-forensics`` adapter drives the installed program's calls, first with no client and
+  then with one, and passes the suite's checks that need no seeding hook;
 * the cycle reads a real client's hunt, sources included (the unit-level stand-in answered ``source=``
   with rows; the real server gives none): each source's rows are the count the server's flows state;
   a hunt left without them is read again;
@@ -34,6 +36,21 @@ import pytest
 import yaml
 from rolerun import fake, run_role
 
+from conformance.protocols.endpoint_forensics import (
+    Artifact,
+    Client,
+    Fleet,
+    Hunt,
+    HuntState,
+    KeyConflict,
+    NotAllowed,
+    NotInHunt,
+    Page,
+    TooMany,
+    UnknownHunt,
+)
+from conformance.suites.endpoint_forensics import SUITE
+from homelabnext.conform.adapters.endpoint_forensics import ProgramEndpointForensics, make
 from tests.modules.endpoint_forensics_module import MID, SERVER, SP, env_for, ref, server_defaults
 from tests.modules.endpoint_forensics_script import CYCLE, catalog_doc, load
 
@@ -116,36 +133,56 @@ def wait_for(what, seconds: int = 180):
     raise AssertionError("not seen in time")
 
 
+def adapter(tmp_path: Path) -> ProgramEndpointForensics:
+    """The contract's adapter on the installed program and its config."""
+    return make(
+        program=str(tmp_path / "libexec" / "cycle"),
+        config=str(tmp_path / "etc" / "config.json"),
+    )
+
+
+#: the suite's checks that need no seeding hook (the rest seed clients, rows or a fault)
+SUITE_CHECKS = (
+    "the-catalogue-is-stated",
+    "an-unknown-hunt-is-an-error",
+    "not-in-the-hunt-is-an-error",
+)
+
+
+def walk(forensics: ProgramEndpointForensics, hunt: str, artifact: str, **kw) -> list[Page]:
+    """Every page of one source, two rows at a time."""
+    pages, offset = [], 0
+    while offset is not None:
+        pages.append(forensics.results(hunt, artifact, offset=offset, limit=2, **kw))
+        offset = pages[-1].next_offset
+    return pages
+
+
 def contract_calls(tmp_path: Path) -> None:
-    """The five ``api`` calls of the endpoint-forensics contract against the real server, first
-    with no client, then with one: the image's own program, inside the server's container."""
+    """The five calls of the endpoint-forensics contract against the real server, through the
+    adapter, first with no client, then with one: the image's own program, inside the server's
+    container."""
     app, config = tmp_path / "app", tmp_path / "etc" / "config.json"
-    program = str(tmp_path / "libexec" / "cycle")
     record = tmp_path / "data" / "state" / "hunt-keys.json"
+    forensics = adapter(tmp_path)
 
-    def api(*args: str) -> dict:
-        p = subprocess.run(
-            [program, "--config", str(config), "api", *args],
-            capture_output=True, text=True, check=False, timeout=300,
-        )  # fmt: skip
-        out = json.loads(p.stdout)
-        print(f"API {args} rc={p.returncode} {p.stdout[:600]}")
-        assert p.returncode == (1 if "error" in out else 0), p.stderr
-        return out
-
-    def hunts() -> list[dict]:
-        out = server_query(app, "SELECT * FROM hunts()").stdout
+    def rows_of(text: str) -> list[dict]:
+        out = server_query(app, text).stdout
         return [json.loads(x) for x in out.splitlines() if x.startswith("{")]
 
-    def start(key: str, *names: str) -> dict:
-        return api("hunt-start", "--key", key, *(x for n in names for x in ("--artifact", n)))
+    def hunts() -> list[dict]:
+        return rows_of("SELECT * FROM hunts()")
 
     users, cron, groups = "Linux.Sys.Users", "Linux.Sys.Crontab", "Linux.Sys.Groups"
-    assert api("clients", "--limit", "10") == {"clients": [], "total": 0, "cut": False}
-    assert {users, cron, groups} <= {a["name"] for a in api("catalogue")["artifacts"]}
-    first = start("live-1", users, cron)
-    hunt = first["hunt_id"]
-    assert first["started"] is True
+    shell = "Linux.Sys.BashShell"  # the server has it, the catalogue does not
+    both = (cron, users)  # the catalogue's order, whatever the caller's
+    assert forensics.clients(limit=10) == Fleet((), 0, False)
+    assert forensics.catalogue() == tuple(
+        Artifact(a["name"], a["category"], tuple(a["sources"])) for a in catalog_doc()["artifacts"]
+    )
+    first = forensics.start_hunt([users, cron], key="live-1")
+    hunt = first.hunt_id
+    assert first == Hunt(hunt, both, True)
     row = next(h for h in hunts() if h["hunt_id"] == hunt)
     assert {"state", "artifacts", "artifact_sources", "hunt_description", "stats"} <= set(row)
     assert row["state"] == "RUNNING" and users in row["artifact_sources"]
@@ -155,29 +192,49 @@ def contract_calls(tmp_path: Path) -> None:
     )
     assert wrong.stdout == "" and errors_in(wrong.stderr), wrong.stderr
     count = len(hunts())
-    again = start("live-1", users, cron)
-    assert (again["hunt_id"], again["started"]) == (hunt, False)
-    assert start("live-1", users)["error"] == "key-conflict"
-    state = api("hunt-state", "--hunt-id", hunt)
-    assert state["state"] == "running" and sorted(state["artifacts"]) == [cron, users]
-
-    def results(artifact: str, source: str = "", hunt_id: str = hunt, limit: int = 100) -> dict:
-        return api("hunt-results", "--hunt-id", hunt_id, "--artifact", artifact,
-                   "--source", source, "--offset", "0", "--limit", str(limit))  # fmt: skip
-
-    empty = results(cron, "CronTabs")
-    assert (empty["rows"], empty["settled"], empty["next_offset"]) == ([], False, None)
-    assert results(groups)["error"] == "not-in-hunt"
-    assert results(users, hunt_id="H.NOBODY00")["error"] == "unknown-hunt"
-    assert api("hunt-state", "--hunt-id", "H.NOBODY00")["error"] == "unknown-hunt"
+    assert forensics.start_hunt([cron, users], key="live-1") == Hunt(hunt, both, False)
+    with pytest.raises(KeyConflict):
+        forensics.start_hunt([users], key="live-1")
+    for refused in (
+        lambda: forensics.start_hunt([shell], key="live-shell"),
+        lambda: forensics.start_hunt([users, shell], key="live-shell"),
+        lambda: forensics.results(hunt, shell),
+        lambda: forensics.results(hunt, cron, source="NoSuchSource"),
+    ):
+        with pytest.raises(NotAllowed):
+            refused()
+    assert len(hunts()) == count
+    # the server's own stats of a hunt no client has
+    assert forensics.hunt_state(hunt) == HuntState(hunt, "running", both, 0, 0, 0)
+    assert forensics.results(hunt, cron, source="CronTabs") == Page((), 0, None, False, False)
+    with pytest.raises(NotInHunt):
+        forensics.results(hunt, groups)
+    with pytest.raises(UnknownHunt):
+        forensics.results("H.NOBODY00", users)
+    with pytest.raises(UnknownHunt):
+        forensics.hunt_state("H.NOBODY00")
+    # a hunt the server has and the module did not start (paused: no client gets it)
+    (made,) = rows_of(
+        f"SELECT hunt(description='by hand', artifacts=['{users}'], pause=TRUE) AS r FROM scope()"
+    )
+    with pytest.raises(UnknownHunt):
+        forensics.hunt_state(made["r"]["HuntId"])
+    with pytest.raises(UnknownHunt):
+        forensics.results(made["r"]["HuntId"], users)
+    for check in SUITE_CHECKS:  # one of them starts a hunt of the catalogue's first artifact
+        result = SUITE.bind(check)(forensics)
+        print("SUITE", result)
+        assert result.status == "pass", result
+    count = len(hunts())
     record.unlink()
-    adopted = start("live-1", users, cron)
-    assert (adopted["hunt_id"], adopted["started"]) == (hunt, False)
+    assert forensics.start_hunt([users, cron], key="live-1") == Hunt(hunt, both, False)
     assert len(hunts()) == count
     settings = json.loads(config.read_text())
-    config.write_text(json.dumps({**settings, "api_hunts_per_day": 1}))
-    assert start("live-2", users)["error"] == "too-many"
-    assert start("live-1", users, cron)["hunt_id"] == hunt
+    for per_day in (1, 0):
+        config.write_text(json.dumps({**settings, "api_hunts_per_day": per_day}))
+        with pytest.raises(TooMany):
+            forensics.start_hunt([users], key="live-2")
+        assert forensics.start_hunt([users, cron], key="live-1") == Hunt(hunt, both, False)
     assert len(hunts()) == count
     config.write_text(json.dumps(settings))
 
@@ -193,23 +250,38 @@ def contract_calls(tmp_path: Path) -> None:
     doc["Client"]["tempdir_linux"] = "/tmp"
     local = tmp_path / "data" / "etc" / "live-client.yaml"
     local.write_text(yaml.safe_dump(doc))
+    before = int(time.time())  # hermetic: allow the real server states last_seen by the real clock
     ran = compose(app, "exec", "-d", "-T", MID, f"/bin/{MID}", "--config",
                   f"/etc/{MID}/live-client.yaml", "client")  # fmt: skip
     assert ran.returncode == 0, ran.stderr
-    (seen,) = wait_for(lambda: api("clients", "--limit", "10")["clients"])
-    assert seen["client_id"].startswith("C.") and seen["last_seen"]
-    page = wait_for(lambda: (p := results(users, limit=2))["rows"] and p)
-    assert page["settled"] is False and page["next_offset"] == 2
-    assert [r["client_id"] for r in page["rows"]] == [seen["client_id"]] * 2
-    assert "User" in page["rows"][0]["data"]
-    assert api("hunt-state", "--hunt-id", hunt)["with_results"] == 1
+    fleet = wait_for(lambda: (f := forensics.clients(limit=10)).clients and f)
+    (seen,) = fleet.clients
+    (listed,) = rows_of("SELECT client_id FROM clients()")
+    assert fleet == Fleet((Client(listed["client_id"], seen.last_seen),), 1, False)
+    now = time.time()  # hermetic: allow the real clock, as above
+    assert type(seen.last_seen) is int and before <= seen.last_seen <= now + 1, seen
+    assert forensics.clients(limit=1).cut is False
+
+    page = wait_for(lambda: (p := forensics.results(hunt, users, limit=2)).rows and p)
+    assert page == Page(page.rows, 0, 2, False, False), page
+    assert [(r.client_id, r.source) for r in page.rows] == [(seen.client_id, "")] * 2
+    assert "User" in page.rows[0].data
+    wait_for(lambda: forensics.hunt_state(hunt) == HuntState(hunt, "running", both, 1, 1, 0), 60)
     # the contract has no stop; the hunt principal's START_HUNT permits it all the same. (A query
     # with the server's own --config answered, and did not stop the running hunt.)
     stop = server_query(app, f"SELECT hunt_update(hunt_id='{hunt}', stop=TRUE) FROM scope()")
     assert stop.returncode == 0 and hunt in stop.stdout, stop.stderr
-    wait_for(lambda: api("hunt-state", "--hunt-id", hunt)["state"] == "stopped", 60)
-    done = results(users, limit=2)
-    assert done["settled"] is True and len(done["rows"]) == 2
+    wait_for(lambda: forensics.hunt_state(hunt).state == "stopped", 60)
+
+    pages = walk(forensics, hunt, users)
+    whole = forensics.results(hunt, users, limit=500)
+    assert whole == Page(whole.rows, 0, None, True, False, 0, "source"), whole
+    assert tuple(r for p in pages for r in p.rows) == whole.rows and len(pages) > 1
+    assert "root" in [r.data["User"] for r in whole.rows]
+    assert all(p.settled and not p.cut and not p.too_large for p in pages)
+    assert [p.counted for p in pages] == [None] * (len(pages) - 1) + ["source"]
+    past = forensics.results(hunt, users, offset=len(whole.rows), limit=2)
+    assert past == Page((), len(whole.rows), None, True, False, 0, "source"), past
     # the contract's hunt is none of the cycle's
     state = tmp_path / "data" / "state"
     assert hunt not in (state / "hunts.json").read_text()
@@ -276,11 +348,8 @@ def a_second_hunt(tmp_path: Path, cycle: list[str], first: str) -> None:
     scripts, uploaded = of_source("CronScripts"), of_source("Uploaded")
     print("CRON COUNT", both, len(scripts), len(uploaded), uploaded[:1] and sorted(uploaded[0]))
     assert len(scripts) + len(uploaded) == both
-    call = [str(tmp_path / "libexec" / "cycle"), "--config", str(config), "api", "hunt-results",
-            "--hunt-id", first, "--artifact", "Linux.Sys.Crontab", "--source", "CronScripts",
-            "--offset", "0", "--limit", "500"]  # fmt: skip
-    page = json.loads(subprocess.run(call, capture_output=True, text=True, timeout=300).stdout)
-    assert (len(page["rows"]), page["counted"]) == (len(scripts), "some"), page
+    page = adapter(tmp_path).results(first, "Linux.Sys.Crontab", source="CronScripts", limit=500)
+    assert (len(page.rows), page.counted) == (len(scripts), "some"), page
 
     put_script(app, daily, b"#!/bin/sh\necho daily two\n")
     as_root(app, f"sleep 1 && touch {weekly}")
@@ -394,14 +463,10 @@ def read_a_real_hunt(tmp_path: Path, cycle: list[str], hunt: str) -> None:
     for name, n in said.items():
         if "/" in name:
             artifact, source = name.split("/")
-            call = [str(tmp_path / "libexec" / "cycle"), "--config", str(config), "api",
-                    "hunt-results", "--hunt-id", hunt, "--artifact", artifact,
-                    "--source", source, "--offset", "0", "--limit", "500"]  # fmt: skip
-            done = subprocess.run(call, capture_output=True, text=True, check=False, timeout=300)
-            page = json.loads(done.stdout)
-            print(f"API {name} of {n}: {done.stdout[:300]}")
-            assert {r["source"] for r in page["rows"]} == {source}, page
-            assert len(page["rows"]) == n or page["next_offset"] == len(page["rows"])
+            page = adapter(tmp_path).results(hunt, artifact, source=source, limit=500)
+            print(f"API {name} of {n}: {page.rows[:1]}")
+            assert {r.source for r in page.rows} == {source}, page
+            assert len(page.rows) == n or page.next_offset == len(page.rows)
     # as the earlier code left it: the sources' rows gone, no mark: read again, and only once
     kept = [x for x in out.read_text().splitlines() if not json.loads(x)["source"]]
     out.write_text("".join(x + "\n" for x in kept))

@@ -440,7 +440,9 @@ caller's) and fields the Messages translation drops (they are not sent).
 **The answer** is 403 `permission_error`, code `prompt_refused`, with the class names and the
 SHA-256 of the body, and nothing that was found. It uses no limit and no other role answers instead.
 Each decision on a leaving role is one log line (`prompt check`: request id, caller, role, verdict,
-classes with counts, digest, size, rule version), never text.
+classes with counts, digest, size, rule version), never text. A refused call also adds to
+`hnx_gateway_prompt_refused_total{role}` on `/metrics`, which the prometheus module
+[alerts on](../modules/prometheus/README.md#gateway-prompt-refusal-alert).
 
 **Settings** are `-prompt-check FILE`, the same JSON file `hnx prompt-check` reads. Without the flag
 the built-in settings apply: `enforce`, nothing held. A file that cannot be used stops the gateway.

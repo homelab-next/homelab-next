@@ -7,7 +7,7 @@
 # openwebui_public_url (https://<the row's public_hostname>),
 # openwebui_oidc_issuer_url (https://<sso name>/realms/<realm>), openwebui_oidc_client_secret_ref
 # (the realm generator's name for this row's client secret) and openwebui_admin_email.
-openwebui_image: "ghcr.io/open-webui/open-webui:v0.12.5@sha256:03443b8de6b617da9d900edd09b4bf1cb0ddbfdcba6afb42c548336a0b821ded"
+openwebui_image: "ghcr.io/open-webui/open-webui:v0.14.3@sha256:49abb55aed2a250949a39c37078a997b8ab3df6a4dee1affc3e52f706349d076"
 # this app's own key at the gateway (the gateway spec's `keys:` entry for it); outside this module's
 # namespace, since the gateway's spec names it, and read by name at deploy time
 openwebui_gateway_key_ref: secret:gateway/key-openwebui

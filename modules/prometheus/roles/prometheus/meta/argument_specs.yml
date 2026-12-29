@@ -200,6 +200,10 @@ argument_specs:
         type: str
         description: 'GatewayRoleAllFailing: how long the condition must hold before it fires.'
         default: 15m
+      prometheus_alert_gateway_prompt_refused_window: &alert_gateway_prompt_refused_window
+        type: str
+        description: 'GatewayPromptRefused: the window in which a refusal by the gateway''s prompt check keeps the alert firing.'
+        default: 1h
       prometheus_gateway_backend_probes: &gateway_backend_probes
         type: bool
         description: 'Probe every local deployment of the LLM gateway directly (job gateway-backend, rule GatewayBackendDown); the targets are rendered from prometheus_gateway_spec. Needs prometheus_probes_enabled.'
@@ -761,6 +765,7 @@ argument_specs:
       prometheus_alert_gateway_role_window: *alert_gateway_role_window
       prometheus_alert_gateway_role_min_failures: *alert_gateway_role_min_failures
       prometheus_alert_gateway_role_for: *alert_gateway_role_for
+      prometheus_alert_gateway_prompt_refused_window: *alert_gateway_prompt_refused_window
       prometheus_gateway_backend_probes: *gateway_backend_probes
       prometheus_gateway_spec: *gateway_spec
       prometheus_gateway_spec_root: *gateway_spec_root
@@ -911,6 +916,7 @@ argument_specs:
       prometheus_alert_gateway_role_window: *alert_gateway_role_window
       prometheus_alert_gateway_role_min_failures: *alert_gateway_role_min_failures
       prometheus_alert_gateway_role_for: *alert_gateway_role_for
+      prometheus_alert_gateway_prompt_refused_window: *alert_gateway_prompt_refused_window
       prometheus_gateway_backend_probes: *gateway_backend_probes
       prometheus_gateway_spec: *gateway_spec
       prometheus_gateway_spec_root: *gateway_spec_root
@@ -1059,6 +1065,7 @@ argument_specs:
       prometheus_alert_gateway_role_window: *alert_gateway_role_window
       prometheus_alert_gateway_role_min_failures: *alert_gateway_role_min_failures
       prometheus_alert_gateway_role_for: *alert_gateway_role_for
+      prometheus_alert_gateway_prompt_refused_window: *alert_gateway_prompt_refused_window
       prometheus_gateway_backend_probes: *gateway_backend_probes
       prometheus_gateway_spec: *gateway_spec
       prometheus_gateway_spec_root: *gateway_spec_root
@@ -1212,6 +1219,7 @@ argument_specs:
       prometheus_alert_gateway_role_window: *alert_gateway_role_window
       prometheus_alert_gateway_role_min_failures: *alert_gateway_role_min_failures
       prometheus_alert_gateway_role_for: *alert_gateway_role_for
+      prometheus_alert_gateway_prompt_refused_window: *alert_gateway_prompt_refused_window
       prometheus_gateway_backend_probes: *gateway_backend_probes
       prometheus_gateway_spec: *gateway_spec
       prometheus_gateway_spec_root: *gateway_spec_root
