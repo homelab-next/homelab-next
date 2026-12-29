@@ -45,7 +45,7 @@ fakes. Contracts live in `schemas/agent/` and `schemas/broker/`; code in `homela
 | `broker/audit` | one audit record of the broker service: operation, outcome, machine reason, redacted args |
 
 All are versioned 1.0 except `agent/profile` (1.9), `agent/report_result` (1.3),
-`agent/context_manifest` (1.5), `agent/golden_task` (1.2), `broker/manifest` (1.15),
+`agent/context_manifest` (1.6), `agent/golden_task` (1.2), `broker/manifest` (1.15),
 `broker/handler` (1.3), `broker/audit` (1.10) and `broker/decision` (1.2); every later minor is
 additive, and each schema's `description` says what each minor added. Every version is
 frozen under `schemas/_frozen/`, and registered with `tools/schema_check.py`
@@ -459,9 +459,9 @@ a note. Stable content is never cut, so a block that does not fit `budget_chars`
 
 ## The pack of a run
 
-ADR-0068 builds this in steps. So far there is the command alone: **nothing uses it yet**. The
-controller still builds each run's prompt itself and no report comes back into memory. By hand, an
-operator can build the pack a run of a profile would be given, and read it:
+ADR-0068: the controller has this command build a run's pack for a profile with
+`prompt_context.run_pack` (see [orchestration controller](orchestration-controller.md), "A job's
+prompt"). By hand, an operator can build the pack a run of a profile would be given, and read it:
 
 ```
 hnx agent run pack REQUEST.json --profile COMPILED.json ... --policy P --lock L --registry R \
@@ -472,12 +472,33 @@ hnx agent run show RUN_ID --records RUNS [--prompt | --pack]
 `REQUEST.json` (`agent/run_pack_request`) names the run, the agent (`profile:<agent_key>`), the
 lane, the trace, the toolsets and MCP servers the run would be given, and `dispatch`, the run's
 own text with its digest. The pack holds `access` and `terms`, that text as one `dispatch` section
-(fenced and escaped, not screened, nothing in it can be cited), `report-form` (how to hand a report
+(fenced and escaped, not screened; without parts, below, nothing in it can be cited), `report-form` (how to hand a report
 back, with a random mark of this dispatch) and, for a profile with an index file, `memory-index`
 with its rows in the memory block. Linked knowledge (`include:`) is not in it. With `purpose:
 consolidate` it is the memory pass's pack instead, with no grants. The finished job rows come in
 the request (`runs`), and the command needs `--agents` (the config that names the activity store)
 and `--sources FILE` (below).
+
+**The text in parts** (request 1.1, `dispatch.parts`; ADR-0068 step 7). The text may be cut into
+named parts, each a section of its own, in this order, an empty one left out: `dispatch-1-task`,
+`dispatch-2-registers` (the matched lessons and runbooks), `dispatch-3-facts`, `dispatch-4-state`,
+`dispatch-5-live` and `dispatch-6-rules`. `text` stays the whole text, the parts joined by a blank
+line; `bytes` is each part's length in it. The register part may list `items`: a record's uid and
+the digest of its file. The command checks the order, the lengths, that each uid stands in the part
+and that no uid or digest is listed twice (`mismatch` otherwise).
+
+- A section of source `dispatch` may declare items (context manifest 1.6). They are in the pack's
+  `provenance.inputs`, so a report may name a record's uid or digest in `memory_updates[].sources`,
+  and a memory update resting on it is retired when the record is retracted. A cite may name any
+  section, the six included. A state block or a fact is no item and cannot be a source.
+- The item's digest is the `sha256` of the record file as the controller read it, the same as the
+  library's `file_digest`. It covers the record file, not its `<uid>.events/` folder.
+- `hnx agent memory retract <uid>` leaves the whole register part out of later packs while the
+  controller still matches the record, and the result's `left_out` names it (`retracted`). The run
+  goes on. Withdrawing the record in the register is not a retraction: the controller stops
+  matching it at its next start.
+- The parts keep the source `dispatch`, so they are not screened, and an agent that
+  `reads_untrusted: false` (which may be given no `input` section) is given them as before.
 
 `RUNS/<run_id>/` gets `pack.json`, `prompt` and then `result.json` (`agent/run_pack_result`), in
 that order, mode `0640` in a `0750` folder with the group of `RUNS`. A pack that cannot be built

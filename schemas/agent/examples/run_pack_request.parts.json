@@ -1,0 +1,41 @@
+{
+  "run_id": "0123456789abcdef0123456789abcdef",
+  "agent_key": "reader",
+  "lane": "real",
+  "trace_id": "fedcba9876543210fedcba9876543210",
+  "grants": {
+    "toolsets": [
+      "lake"
+    ],
+    "servers": [
+      {
+        "id": "lake",
+        "kind": "lake"
+      }
+    ]
+  },
+  "dispatch": {
+    "text": "Summarise the open findings.\n\n- lesson 019a0000-0000-7000-8000-000000000001 (score 5): A title\n\nCite every claim.",
+    "sha256": "sha256:98fc4edffebe9956a733df63f760a611b25e42eac0cc679fc2f21936f76088ad",
+    "parts": [
+      {
+        "name": "dispatch-1-task",
+        "bytes": 28
+      },
+      {
+        "name": "dispatch-2-registers",
+        "bytes": 64,
+        "items": [
+          {
+            "uid": "019a0000-0000-7000-8000-000000000001",
+            "digest": "sha256:70ce871f8a3d3fb449bc3c3ace6547cef02dfc74ffe48d912532a724bfdbe5b9"
+          }
+        ]
+      },
+      {
+        "name": "dispatch-6-rules",
+        "bytes": 17
+      }
+    ]
+  }
+}

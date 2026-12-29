@@ -18,6 +18,8 @@
 package lessons
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -233,8 +235,9 @@ type Index struct {
 	runbooks  []entry
 	lessonOf  map[string]Lesson
 	runbookOf map[string]Runbook
-	unfixed   map[string]bool // nil: every active lesson status; else only these statuses
-	nLessons  int             // records read, matchable or not
+	digests   map[string]string // sha256 of each record file as it was read, by uid
+	unfixed   map[string]bool   // nil: every active lesson status; else only these statuses
+	nLessons  int               // records read, matchable or not
 	nRunbooks int
 	skipped   int // records without a match, or inactive
 }
@@ -254,7 +257,7 @@ type Options struct {
 
 // LoadIndexWith is LoadIndex with Options.
 func LoadIndexWith(lessonsDir, runbooksDir string, opts Options) (*Index, error) {
-	ix := &Index{lessonOf: map[string]Lesson{}, runbookOf: map[string]Runbook{}}
+	ix := &Index{lessonOf: map[string]Lesson{}, runbookOf: map[string]Runbook{}, digests: map[string]string{}}
 	if len(opts.UnfixedStatuses) > 0 {
 		ix.unfixed = map[string]bool{}
 		for _, st := range opts.UnfixedStatuses {
@@ -320,6 +323,8 @@ func (ix *Index) readDir(dir, kind string) error {
 		if err := ix.add(data, uid, kind, evs); err != nil {
 			return fmt.Errorf("%s register: %s: %w", kind, path, err)
 		}
+		sum := sha256.Sum256(data)
+		ix.digests[uid] = "sha256:" + hex.EncodeToString(sum[:])
 	}
 	return nil
 }
@@ -604,6 +609,10 @@ func normSystems(systems []string) []string {
 
 // LessonByUID returns a matchable lesson by its uid.
 func (ix *Index) LessonByUID(uid string) (Lesson, bool) { l, ok := ix.lessonOf[uid]; return l, ok }
+
+// Digest is "sha256:" and the digest of the record file uid as the index read it, "" for a uid it
+// did not read. It covers the record file alone, not its events folder.
+func (ix *Index) Digest(uid string) string { return ix.digests[uid] }
 
 // RunbookByUID returns a matchable runbook by its uid.
 func (ix *Index) RunbookByUID(uid string) (Runbook, bool) { r, ok := ix.runbookOf[uid]; return r, ok }

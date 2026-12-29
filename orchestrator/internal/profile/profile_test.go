@@ -428,3 +428,20 @@ func TestLaneToolsets(t *testing.T) {
 		t.Errorf("no toolsets = %v, %v", got, err)
 	}
 }
+
+// prompt_context.run_pack_parts cuts a run pack, so a profile without one may not set it:
+// `controller check` loads the profiles and refuses it.
+func TestLoadRegistry_RunPackPartsNeedsRunPack(t *testing.T) {
+	for body, ok := range map[string]bool{
+		"prompt_context: {run_pack_parts: true}\n":                  false,
+		"prompt_context: {run_pack: true, run_pack_parts: true}\n":  true,
+		"prompt_context: {run_pack: false, run_pack_parts: true}\n": false,
+	} {
+		dir := t.TempDir()
+		writeProfileFile(t, dir, "p.yaml", "agent_key: w\ntoolsets: {real: notes, shadow: notes}\nlocal_only: true\n"+body)
+		_, err := LoadRegistry(dir, plainOptions())
+		if (err == nil) != ok || (!ok && !strings.Contains(err.Error(), "run_pack_parts needs run_pack")) {
+			t.Errorf("%q: err = %v", body, err)
+		}
+	}
+}

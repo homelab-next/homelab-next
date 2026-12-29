@@ -15,7 +15,7 @@ domain; those live in the private overlay.
 | | |
 |---|---|
 | Slot | `threat-intel` 1.0 ([contract](../../docs/capabilities/threat-intel.md)), read-only, stateful; the instance moves as an object-tree, indicators export as STIX 2.1 |
-| Product | MISP v2.5.54 with its modules service v3.0.9, MariaDB 10.11.19, Valkey 7.2.14: five images (the web server is its own, at the application's version), each pinned by tag **and** digest (`role:misp/misp_*_image` in `tools/pin_freshness.py`) |
+| Product | MISP v2.5.54 with its modules service v3.1.10, MariaDB 10.11.19, Valkey 7.2.14: five images (the web server is its own, at the application's version), each pinned by tag **and** digest (`role:misp/misp_*_image` in `tools/pin_freshness.py`) |
 | Host role | `server`: kind `vm`, baseline `base`, footprint 4 vCPU, 28 GiB, 120 GB |
 | Role | `misp` (role interface v1), a wrapper of the core `compose_app` |
 | Secrets | `secret:misp/{admin-password, admin-api-key, mysql-password, mysql-root-password, redis-password, encryption-key, gpg-passphrase}`; every consumer's key is a reference the site names (below) |

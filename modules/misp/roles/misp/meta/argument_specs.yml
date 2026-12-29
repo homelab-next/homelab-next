@@ -63,8 +63,8 @@ argument_specs:
         default: ghcr.io/misp/misp-docker/misp-nginx:v2.5.54@sha256:95e53eafffc7ad4c87fc386413354fc57b32bf2382b86048fb302aef6f895588
       misp_modules_image:
         type: str
-        description: repository:tag@sha256:<digest> of the modules service image (e.g. v3.0.9).
-        default: ghcr.io/misp/misp-docker/misp-modules:v3.0.9@sha256:99572d207973f804e153861bfa9d7b0da0c69c8687babc8e5534a360e1156613
+        description: repository:tag@sha256:<digest> of the modules service image (e.g. v3.1.10).
+        default: ghcr.io/misp/misp-docker/misp-modules:v3.1.10@sha256:4e10ba9b95ff3a9b3ae148ab76be45b375a1b30ef56fe3e0add03e07253cc86d
       misp_db_image:
         type: str
         description: repository:tag@sha256:<digest> of the database image (MariaDB).
@@ -481,8 +481,8 @@ argument_specs:
         default: ghcr.io/misp/misp-docker/misp-nginx:v2.5.54@sha256:95e53eafffc7ad4c87fc386413354fc57b32bf2382b86048fb302aef6f895588
       misp_modules_image:
         type: str
-        description: repository:tag@sha256:<digest> of the modules service image (e.g. v3.0.9).
-        default: ghcr.io/misp/misp-docker/misp-modules:v3.0.9@sha256:99572d207973f804e153861bfa9d7b0da0c69c8687babc8e5534a360e1156613
+        description: repository:tag@sha256:<digest> of the modules service image (e.g. v3.1.10).
+        default: ghcr.io/misp/misp-docker/misp-modules:v3.1.10@sha256:4e10ba9b95ff3a9b3ae148ab76be45b375a1b30ef56fe3e0add03e07253cc86d
       misp_db_image:
         type: str
         description: repository:tag@sha256:<digest> of the database image (MariaDB).
@@ -774,8 +774,8 @@ argument_specs:
         default: ghcr.io/misp/misp-docker/misp-nginx:v2.5.54@sha256:95e53eafffc7ad4c87fc386413354fc57b32bf2382b86048fb302aef6f895588
       misp_modules_image:
         type: str
-        description: repository:tag@sha256:<digest> of the modules service image (e.g. v3.0.9).
-        default: ghcr.io/misp/misp-docker/misp-modules:v3.0.9@sha256:99572d207973f804e153861bfa9d7b0da0c69c8687babc8e5534a360e1156613
+        description: repository:tag@sha256:<digest> of the modules service image (e.g. v3.1.10).
+        default: ghcr.io/misp/misp-docker/misp-modules:v3.1.10@sha256:4e10ba9b95ff3a9b3ae148ab76be45b375a1b30ef56fe3e0add03e07253cc86d
       misp_db_image:
         type: str
         description: repository:tag@sha256:<digest> of the database image (MariaDB).
@@ -1066,8 +1066,8 @@ argument_specs:
         default: ghcr.io/misp/misp-docker/misp-nginx:v2.5.54@sha256:95e53eafffc7ad4c87fc386413354fc57b32bf2382b86048fb302aef6f895588
       misp_modules_image:
         type: str
-        description: repository:tag@sha256:<digest> of the modules service image (e.g. v3.0.9).
-        default: ghcr.io/misp/misp-docker/misp-modules:v3.0.9@sha256:99572d207973f804e153861bfa9d7b0da0c69c8687babc8e5534a360e1156613
+        description: repository:tag@sha256:<digest> of the modules service image (e.g. v3.1.10).
+        default: ghcr.io/misp/misp-docker/misp-modules:v3.1.10@sha256:4e10ba9b95ff3a9b3ae148ab76be45b375a1b30ef56fe3e0add03e07253cc86d
       misp_db_image:
         type: str
         description: repository:tag@sha256:<digest> of the database image (MariaDB).
@@ -1359,8 +1359,8 @@ argument_specs:
         default: ghcr.io/misp/misp-docker/misp-nginx:v2.5.54@sha256:95e53eafffc7ad4c87fc386413354fc57b32bf2382b86048fb302aef6f895588
       misp_modules_image:
         type: str
-        description: repository:tag@sha256:<digest> of the modules service image (e.g. v3.0.9).
-        default: ghcr.io/misp/misp-docker/misp-modules:v3.0.9@sha256:99572d207973f804e153861bfa9d7b0da0c69c8687babc8e5534a360e1156613
+        description: repository:tag@sha256:<digest> of the modules service image (e.g. v3.1.10).
+        default: ghcr.io/misp/misp-docker/misp-modules:v3.1.10@sha256:4e10ba9b95ff3a9b3ae148ab76be45b375a1b30ef56fe3e0add03e07253cc86d
       misp_db_image:
         type: str
         description: repository:tag@sha256:<digest> of the database image (MariaDB).
@@ -1652,8 +1652,8 @@ argument_specs:
         default: ghcr.io/misp/misp-docker/misp-nginx:v2.5.54@sha256:95e53eafffc7ad4c87fc386413354fc57b32bf2382b86048fb302aef6f895588
       misp_modules_image:
         type: str
-        description: repository:tag@sha256:<digest> of the modules service image (e.g. v3.0.9).
-        default: ghcr.io/misp/misp-docker/misp-modules:v3.0.9@sha256:99572d207973f804e153861bfa9d7b0da0c69c8687babc8e5534a360e1156613
+        description: repository:tag@sha256:<digest> of the modules service image (e.g. v3.1.10).
+        default: ghcr.io/misp/misp-docker/misp-modules:v3.1.10@sha256:4e10ba9b95ff3a9b3ae148ab76be45b375a1b30ef56fe3e0add03e07253cc86d
       misp_db_image:
         type: str
         description: repository:tag@sha256:<digest> of the database image (MariaDB).
@@ -1945,8 +1945,8 @@ argument_specs:
         default: ghcr.io/misp/misp-docker/misp-nginx:v2.5.54@sha256:95e53eafffc7ad4c87fc386413354fc57b32bf2382b86048fb302aef6f895588
       misp_modules_image:
         type: str
-        description: repository:tag@sha256:<digest> of the modules service image (e.g. v3.0.9).
-        default: ghcr.io/misp/misp-docker/misp-modules:v3.0.9@sha256:99572d207973f804e153861bfa9d7b0da0c69c8687babc8e5534a360e1156613
+        description: repository:tag@sha256:<digest> of the modules service image (e.g. v3.1.10).
+        default: ghcr.io/misp/misp-docker/misp-modules:v3.1.10@sha256:4e10ba9b95ff3a9b3ae148ab76be45b375a1b30ef56fe3e0add03e07253cc86d
       misp_db_image:
         type: str
         description: repository:tag@sha256:<digest> of the database image (MariaDB).
@@ -2249,8 +2249,8 @@ argument_specs:
         default: ghcr.io/misp/misp-docker/misp-nginx:v2.5.54@sha256:95e53eafffc7ad4c87fc386413354fc57b32bf2382b86048fb302aef6f895588
       misp_modules_image:
         type: str
-        description: repository:tag@sha256:<digest> of the modules service image (e.g. v3.0.9).
-        default: ghcr.io/misp/misp-docker/misp-modules:v3.0.9@sha256:99572d207973f804e153861bfa9d7b0da0c69c8687babc8e5534a360e1156613
+        description: repository:tag@sha256:<digest> of the modules service image (e.g. v3.1.10).
+        default: ghcr.io/misp/misp-docker/misp-modules:v3.1.10@sha256:4e10ba9b95ff3a9b3ae148ab76be45b375a1b30ef56fe3e0add03e07253cc86d
       misp_db_image:
         type: str
         description: repository:tag@sha256:<digest> of the database image (MariaDB).

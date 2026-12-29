@@ -3,13 +3,14 @@ summary: The SIEM manager, log pipeline, lake writer, sensors and case and intel
 summary_of: outline:sha256:babcfdeff4190087
 build: partly
 build_done: 8
-build_total: 14
+build_total: 13
 ---
 # ADR-0049: The SOC data plane and the lab's checks move as modules
 
-- **Status:** accepted (by the operator, 2026-12-19; the modules are in and run in the lab;
-  decision 7's mechanism is partly built; the
-  port of step 14 is not built yet: see "Status of the build")
+- **Status:** accepted (by the operator, 2026-12-19; the modules are in and run in the lab; the
+  family-by-family port of step 14 is dropped; open in steps 3, 6, 11, 12 and 13: the old check
+  register, the SIEM agent role, unmeasured intel adapters, forensics actions and old-timer rows;
+  see "Status of the build")
 - **Date:** 2026-11-07
 - **Related:** ADR-0006 (detections as code), ADR-0008 (export hooks), ADR-0009 (the bus at the
   reaction seam), ADR-0011 (real detections stay private), ADR-0013 (the status hub), ADR-0017
@@ -28,6 +29,8 @@ build_total: 14
   `homelabnext/detections/backends/wazuh.py`, `homelabnext/modules/review_tier.py`
 - **Depends-on:** ADR-0027, ADR-0039
 - **Amends:** ADR-0006
+- **Amended:** 2026-12-29, decided by the operator: the port of the old checks family by family
+  (plan step 14) is dropped, because the new checks were written fresh
 
 ## Context
 
@@ -612,6 +615,8 @@ review and a security audit. Overlay pull requests are merged by the operator.
 14. **Then, family by family in decision 8's order**, one pull request per family. Each pull
     request moves its checks into their owner module with a control. Each ledger row is promoted
     on ADR-0043's evidence: three runs and a seeded catch.
+    **Dropped (2026-12-29, decided by the operator):** the new checks were written fresh. A port can
+    come back.
 
 ### Status of the build (2026-12-25)
 
@@ -635,7 +640,7 @@ means present in homelab-next.
 | 11 Three intel contracts (slot, contract, fake, suite, adapter each) | Built, with gaps: nothing is switched on in the lab. The three adapters ran against real servers on 2026-12-29 (throwaway containers without a way out: MISP 2.5.54, Synapse Cortex v2.247.0, IntelOwl v6.7.0); the faults found are mended, the stand-ins behave as the servers did. 11a (2026-12-27): `threat-intel` 1.0 with its fake, suite and the `misp` adapter, and the job to `threat_intel.indicators` (off by default), run since against a real MISP (the job's reading half too, never a lake write); the reading account needs `perm_sync`. 11b (same day): `cti-graph` 1.0 with its fake, suite and the adapter of `synapse-cortex`, which keeps `graph-store` for writes under the one registry row. 11c (same day): `ioc-enrichment` 1.0 with its fake, suite and the adapter of `intelowl`, on the egress list, which keeps the provisional `enrichment` slot under the one registry row; the module's backup and restore were already built. `honour_item_labels` is a role setting, not yet a manifest field |
 | 12 Endpoint forensics module and slot | Built, with gaps (2026-12-28): the module, the collect-only principal and its tests; `endpoint-forensics` 1.0 with its fake, suite and the adapter of `velociraptor`, and the slot is `privileged`. Starting a hunt is limited per day, and only the module's own hunts are read. The calls ran against the real server image in a throw-away container with one client (0.77.1, the `live` test, 2026-12-28), never against a site's server. Hunt results go to `endpoint_forensics.hunts` by a sender that is off by default, with a criterion and a query for what changed (tested on the in-memory lake, the query on a real engine over inline rows; never run on a site). Missing: the broker handlers for the three acting actions and their refusal test (only their names are in the broker), and an alert on what changed |
 | 13 Overlay content (lab detections, lab invariants, aliases, a ledger row per old timer) | Partly: lab detections exist; the old timers are one ledger row |
-| 14 Family-by-family port of the old checks | Not done in this form |
+| 14 Family-by-family port of the old checks | Dropped (2026-12-29): the new checks were written fresh; can come back |
 
 Decision 9: the two source-census checks are built and selected in the lab. The manager error
 burst check is half built: the clusterer and its fixtures exist, but no criterion runs it yet.

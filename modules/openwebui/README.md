@@ -15,7 +15,7 @@ secret value; those live only in the private overlay.
 |---|---|
 | Slot | `chat` (provisional: no contract or suite yet), stateful, object-tree export |
 | Adapter | `homelabnext.conform.adapters.chat:make`, a read-only probe (`/health`, the anonymous `/api/config`) |
-| Product | Open WebUI 0.12.5, `ghcr.io/open-webui/open-webui` pinned by tag and digest |
+| Product | Open WebUI 0.14.3, `ghcr.io/open-webui/open-webui` pinned by tag and digest |
 | Host role | `server`: kind `vm`, baseline `base`, footprint 2 vCPU, 3 GB, 10 GB |
 | Role | `openwebui` (role interface v1), a wrapper of the core [`open_webui`](../../docs/model-serving.md) role, itself a wrapper of `compose_app` |
 | Requires | `cap:secrets`, `cap:inference` (the gateway), `cap:idp` (the sign-in) |
@@ -120,8 +120,9 @@ returns to) and a stricter `health`.
 
 - **Server-side execution and fetching** is fixed off by environment: web search, code execution
   and the code interpreter (both default **on** upstream), image generation and editing,
-  automations, local web fetch (and web loader TLS verification fixed on), external apps, plugins,
-  Tools, Functions and tool servers. One path has no switch in 0.12.5: attaching a URL to a chat
+  automations and their webhooks, local web fetch (and web loader TLS verification fixed on), external
+  apps, video generation, calendar subscriptions, publishing and CalDAV sync, users' own computers
+  (Tether), model runtimes, plugins, Tools, Functions and tool servers. One path has no switch in 0.14.3: attaching a URL to a chat
   makes the server fetch it with the web loader; the guest's firewall is what bounds where.
 - **A different TLP per chat or per user.** One label for the whole app (above).
 - **Show only some of the gateway's roles to some users.** Which models appear is the gateway key's
@@ -200,7 +201,7 @@ The overlay carries every real value ([selection](../../docs/modules/selection.m
    `slots.chat: [{provider: openwebui, instance: <row name>, placement: {server: <name>}}]`, and the
    grant `grants.public_routes.openwebui: [<row name>]`. Remove `chat` from `planned`, if listed.
 3. **The registry row**: `registry/services.yml`'s `chat` row renamed to the instance, `host` the
-   guest, `version: "0.12.5"`, `public_hostname` the site's name, `roles` the site's groups (the
+   guest, `version: "0.14.3"`, `public_hostname` the site's name, `roles` the site's groups (the
    module's example groups are placeholders), plus at most `standing`, `backup_job`, `scope`.
    `upstreams: [inference]` names the gateway's row (rename it if the gateway instance is named
    otherwise). The edge needs the site on its list (`caddy_acme_domains`) and the generated realm
@@ -229,7 +230,7 @@ The overlay carries every real value ([selection](../../docs/modules/selection.m
 - The two-step sign-in (edge forward-auth, then Open WebUI's own) is a consequence of the realm
   generator rendering clients for `auth: idp` rows; it is silent while the identity provider's
   session lasts.
-- The public configuration check reads Open WebUI 0.12.5's `/api/config` shape; a release that
+- The public configuration check reads Open WebUI 0.14.3's `/api/config` shape; a release that
   changes it fails `health` loudly (a missing key), which is the signal to re-read it.
 - Open WebUI's licence is not an OSI one: its branding clause (keep the "Open WebUI" name and logo)
   applies above 50 users; the lab has two. The manifest's `spdx` is a `LicenseRef`.

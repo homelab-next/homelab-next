@@ -20,7 +20,7 @@ it. Read the address, never the name, before retiring or repointing either.
 | | |
 |---|---|
 | Slots | `graph-store` (provisional: no contract yet; what writes to the graph) and `cti-graph` 1.0 ([contract](../../docs/capabilities/cti-graph.md): read-only queries and STIX export), one service and one registry row, stateful, object-tree export |
-| Product | Synapse Cortex 2.247.0 (the version the old lab runs), `docker.io/vertexproject/synapse-cortex` pinned by tag and digest |
+| Product | Synapse Cortex 2.260.0, `docker.io/vertexproject/synapse-cortex` pinned by tag and digest |
 | Host role | `server`: kind `vm`, baseline `base`, footprint 2 vCPU, 8 GB, 100 GB (the graph is 23 GB and two sealed backups are kept) |
 | Role | `synapse_cortex` (role interface v1), a wrapper of the core `compose_app` |
 | Secrets | `secret:synapse-cortex/root-password`; every other account's **name** and **password** are the site's references (below) |
@@ -29,11 +29,12 @@ it. Read the address, never the name, before retiring or repointing either.
 
 ## Decisions that matter
 
-- **Same version as the old lab.** 2.247.0, pinned by digest (the digest of the tag's manifest on
-  the registry, pushed more than a month before this module). The service migrates its own storage
-  forward on first start and cannot be taken back, so a restore into an older image is refused and
-  an upgrade to an older tag is refused. Bump the tag and the digest together with
-  `product.version` and the lab registry's `version`.
+- **Storage moves forward only.** 2.260.0, pinned by digest (the digest of the tag's manifest on the
+  registry). The service migrates its own storage on first start (2.251.0 and 2.258.0 also rewrite or
+  remove invalid nodes, keeping a record in a queue) and cannot be taken back: the way back is a
+  restore of the export taken before the upgrade, into the older image. A restore of a newer backup
+  into an older image and an upgrade to an older tag are refused. Bump the tag and the digest
+  together with `product.version` and the lab registry's `version`.
 - **The HTTPS API is the consumers' interface; telepath is optional.** The lab's consumers (the CTI
   pipeline's graph sync and graph report, and the MISP indicator ingest) call the HTTPS API with a
   user name and password. `synapse_cortex_telepath_port` (default 0, none) adds the service's native
@@ -166,8 +167,9 @@ freezing because the service itself is stopped.
 
 ## Migrating in from the old lab
 
-The old lab's graph is the same product and the same version, 2.247.0, in a container whose storage
-volume is the 23 GB service directory. To bring it over without a file copy of live slabs:
+The old lab's graph is the same product at 2.247.0, in a container whose storage volume is the 23 GB
+service directory. The pinned image is newer: it migrates that storage on first start, so a node
+count that the migrations change makes the count check fail, to be read and explained. To bring it over without a file copy of live slabs:
 
 1. Stop the writers (the CTI pipeline's graph sync, the MISP indicator ingest) so the graph is
    quiet, and record the node count of every form on the old instance (the same call the role makes:

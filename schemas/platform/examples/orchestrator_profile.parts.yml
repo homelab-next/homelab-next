@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# A fictional dispatch profile whose run pack holds the run's text in parts.
+agent_key: watcher
+toolsets: {real: notes-watcher, shadow: notes-watcher}
+local_only: true
+prompt_context:
+  run_pack: true
+  run_pack_parts: true

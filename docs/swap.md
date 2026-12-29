@@ -220,7 +220,8 @@ version of a moving slot that none of them proves.
   `env_var` and `tlp_ceiling`, or a plan that differs from the one `plan_promote` recomputes from
   the registry (`PromotePlan.from_dict` does not validate). It returns the registry *text*; the
   switch step writes the selection and the registry in one commit.
-- The rollback window is bounded until ADR-0043's ledger row binds it: `rollback_days` is 1 to 90
+- The rollback window is bounded here (binding it to an ADR-0043 ledger row was dropped on 2026-12-29):
+  `rollback_days` is 1 to 90
   (`flip.MAX_ROLLBACK_DAYS`), and `apply_switch` refuses a promotion not dated the day it is applied
   (`today`, default `HNX_TODAY` or today's UTC date), dated after today's real date, or dated more
   than 3 days before it (`MAX_PROMOTION_AGE_DAYS`): an overridden date can neither post-date the

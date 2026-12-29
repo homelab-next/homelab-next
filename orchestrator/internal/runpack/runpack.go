@@ -131,6 +131,24 @@ type Server struct {
 type Dispatch struct {
 	Text   string `json:"text"`
 	SHA256 string `json:"sha256"`
+	// Parts cut Text into the pack's sections; none = Text is one section.
+	Parts []Part `json:"parts,omitempty"`
+}
+
+// Part is one part of Text: its name, its length in bytes and the records it shows.
+type Part struct {
+	Name  string        `json:"name"`
+	Bytes int           `json:"bytes"`
+	Items []prompt.Item `json:"items,omitempty"`
+}
+
+// DispatchOf is text as a request's dispatch, cut into parts when there are any.
+func DispatchOf(text string, parts []prompt.Part) *Dispatch {
+	d := &Dispatch{Text: text, SHA256: Digest(text)}
+	for _, p := range parts {
+		d.Parts = append(d.Parts, Part{Name: p.Name, Bytes: len(p.Text), Items: p.Items})
+	}
+	return d
 }
 
 // Digest is a text's digest in the records' form.
