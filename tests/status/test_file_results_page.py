@@ -282,3 +282,60 @@ def test_a_hostile_block_drops_the_line(tmp_path, bad):
 def test_a_running_line_may_not_carry_a_block(tmp_path):
     running = sub(1, 0, WORD, running=True, completed_utc=None)
     assert "1 line was dropped" in body(tmp_path, of(running))
+
+
+# ---------------------------------------------------------------- opened, not monitored
+OPENED = box(not_run=1, opened=1)
+
+
+@pytest.mark.parametrize("score", [-50, 0, 99])
+def test_an_opened_file_says_so_and_nothing_calm(tmp_path, score):
+    html = body(tmp_path, of(sub(1, score, OPENED)))
+    assert (
+        '<div class="hcard warn"><span class="k"><span class="s warn">opened, not monitored</span>'
+        in html
+    )
+    assert (
+        "<p>1 file was opened in the sandbox, but what it did there was not recorded, "
+        "so this is no all-clear.</p>"
+    ) in html
+    assert html.count('<span class="s ') == 1 and "not run" not in html
+
+
+def test_an_opened_file_with_a_bad_score_keeps_its_word(tmp_path):
+    html = body(tmp_path, of(sub(1, 1500, box(ran=1, not_run=2, opened=2))))
+    assert (
+        '<span class="s warn">opened, not monitored</span> <span class="s warn">malicious</span>'
+        in html
+    )
+    assert "score 1500, without what was not recorded" in html
+    assert "2 files were opened in the sandbox, but what they did there" in html
+
+
+def test_opened_beside_a_file_that_did_not_run_stays_not_run(tmp_path):
+    some = box(not_run=3, no_program=1, missing=["word"], opened=1)
+    html = body(tmp_path, of(sub(1, 0, some)))
+    assert '<span class="s warn">not run</span>' in html
+    assert (
+        "1 file was not opened: the sandbox has no Word. What it does when opened is not known. "
+        "1 other file did not run in the sandbox; the reason is not known here. 1 other file was "
+        "opened in the sandbox, but"
+    ) in html
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {**OPENED, "opened": 2},
+        {**OPENED, "opened": True},
+        {**OPENED, "opened": "HOSTILE"},
+        {**WORD, "opened": 1},
+    ],
+)
+def test_a_bad_opened_count_drops_the_line(tmp_path, bad):
+    html = body(tmp_path, of(sub(1), sub(2, 0, bad)))
+    assert "1 line was dropped" in html and "HOSTILE" not in html
+
+
+def test_the_page_says_what_an_office_score_is_worth(tmp_path):
+    assert "Word, Excel or PowerPoint file often scores up to about 500" in body(tmp_path)

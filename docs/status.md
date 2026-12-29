@@ -1191,6 +1191,13 @@ jq -s '{schema: "homelabnext.file_results/1", written_at: (now | todate),
   stands beside it only from 100 (suspicious) up, never "informative" or "safe". The card says what
   was missing, and a line at the top names the missing programs once. When the same file ran in a
   later submission, the older card says so.
+- When every file that did not run was nevertheless opened in the sandbox (`opened` in the block),
+  the card says **opened, not monitored** in the place of **not run**, in the same colour: what the
+  file did there was not recorded, so this is no all-clear. With other files that did not run, the
+  card keeps **not run** and says both. Update the hub, and whatever copies the lines to it field by
+  field, before the module: the older form drops a line with `opened`.
+- The head of the page says that a Word, Excel or PowerPoint file often scores up to about 500,
+  even an empty one.
 - The verdict word is computed from the score: 1000 malicious, 500 highly suspicious, 100
   suspicious, 0 informative, below 0 safe. These are the module's defaults; a changed
   `assemblyline_verdict_*` does not reach the page.

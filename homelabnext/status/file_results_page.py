@@ -51,8 +51,9 @@ PROGRAMS = {
 
 HEAD = (
     f'<h2>{TITLE}</h2><p class="muted">Files given to the malware sandbox, as its log records '
-    "them. A verdict is about the file, not about the lab. A short job may never be seen as "
-    "running. Read only.</p>"
+    "them. A verdict is about the file, not about the lab. A Word, Excel or PowerPoint file often "
+    "scores up to about 500 here, even an empty one. A short job may never be seen as running. "
+    "Read only.</p>"
 )
 
 
@@ -83,7 +84,9 @@ def _checked(line: Any, now: float) -> dict[str, Any] | None:
     if (box := line.get("sandbox")) is not None:
         if any(type(v) is not int for k, v in box.items() if k != "missing"):
             return None
-        if box["no_program"] > box["not_run"] or bool(box["missing"]) != bool(box["no_program"]):
+        if box["no_program"] + box.get("opened", 0) > box["not_run"]:
+            return None
+        if bool(box["missing"]) != bool(box["no_program"]):
             return None
     submitted = W._ts(line["submitted_utc"])
     done = line["completed_utc"]
@@ -142,11 +145,21 @@ def _not_opened(box: Mapping[str, Any]) -> str:
             f"{text}: the sandbox {_lacks(set(box['missing']))}. "
             f"What {what} when opened is not known."
         )
-    if n := box["not_run"] - box["no_program"]:
+    opened = box.get("opened", 0)
+    if n := box["not_run"] - box["no_program"] - opened:
         text = _files(n, "did not run", "did not run")
         if said:
             text = text.replace("file", "other file", 1)
         said.append(f"{text} in the sandbox; the reason is not known here.")
+    if opened:
+        text = _files(opened, "was opened", "were opened")
+        if said:
+            text = text.replace("file", "other file", 1)
+        what = "it" if opened == 1 else "they"
+        said.append(
+            f"{text} in the sandbox, but what {what} did there was not recorded, "
+            "so this is no all-clear."
+        )
     return " ".join(said)
 
 
@@ -219,9 +232,11 @@ def _card(line: Mapping[str, Any], now: float, later: bool = False) -> str:
                 # no calm word for a file that was not looked at; a bad one still counts
                 if line["score"] >= 100:
                     beside = f' <span class="s {look}">{word}</span>'
-                word, look = "not run", "warn"
+                every = box.get("opened", 0) == box["not_run"]
+                word, look = "opened, not monitored" if every else "not run", "warn"
+                without = "was not recorded" if every else "did not run"
                 rest += (
-                    ", without what did not run" if box["ran"] else ", from the other checks only"
+                    f", without what {without}" if box["ran"] else ", from the other checks only"
                 )
                 said = f"<p>{_not_opened(box)}{' The same file ran later.' if later else ''}</p>"
             if counts := _counts(box):

@@ -105,6 +105,7 @@
             "ran": {"$ref": "#/$defs/count", "description": "Files that ran in the sandbox: their result lists processes."},
             "not_run": {"$ref": "#/$defs/count", "description": "Files sent to it that did not run."},
             "no_program": {"$ref": "#/$defs/count", "description": "Of not_run, those the sandbox had no program to open with."},
+            "opened": {"$ref": "#/$defs/count", "description": "Of not_run, those a window in the sandbox showed, with what they did not recorded. Left out when there is none. A reader also checks that no_program and opened together are not more than not_run."},
             "not_taken": {"$ref": "#/$defs/count", "description": "Files of a kind it does not take (images, plain text, metadata, empty files and mail wrappers are not counted)."},
             "not_sent": {"$ref": "#/$defs/count", "description": "Files of a kind it takes that were not sent to it."},
             "missing": {
