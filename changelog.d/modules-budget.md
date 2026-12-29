@@ -1,1 +1,0 @@
-- CI: the tests/modules time budget is 1110 s (was 740), 1.4x the largest run seen; runner noise alone had tripped it on main.

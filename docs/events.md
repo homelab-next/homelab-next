@@ -229,7 +229,7 @@ over an exported stream: `hnx events enrich-coverage events.jsonl [--min 0.95]`
 
 `homelabnext.events.deploy` builds `homelabnext.deploy.changed` (component, from/to version,
 environment, commit, and `changes` read from the changelog section of the new version, Keep a
-Changelog headings). A version without a section, or a section that lists nothing, refuses the event.
+Changelog headings; an item under `### Breaking` is a `changed` item that starts with `Breaking:`). A version without a section, or a section that lists nothing, refuses the event.
 The id derives from the deploy id, so a retried deploy step is a duplicate. The release workflow runs
 `hnx events deploy-changed --component pkg:homelabnext --to <tag> ... --out sbom/deploy-changed.json`
 (as `python -m homelabnext.cli events ...`: its build job does not install the project) and

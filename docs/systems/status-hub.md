@@ -25,7 +25,7 @@ reviews: []
 <!-- hnx:gen:what -->
 - Capability: `status-hub`
 - Contract: none (`status-hub` is not one of the conformance capabilities)
-- Implementation: `homelabnext` 0.1.0
+- Implementation: `homelabnext` 0.2.0
 - Owner: platform-team
 - Tags: ops, ui
 <!-- /hnx:gen -->

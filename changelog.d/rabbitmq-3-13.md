@@ -1,4 +1,0 @@
----
-group: Changed
----
-`dfir-iris` and `stackstorm`: RabbitMQ 3.13.7 (from 3.12.14). **Until now every new broker container started an empty broker**, because its data folder is named after the container id. The broker now has a fixed hostname. **The first converge recreates it once:** the role first stops the services that send it work, waits for the durable queues to empty, and keeps a checked copy of the data in `export/broker-before-<new tag>/`. If the queues do not empty (or, in `dfir-iris`, the worker is not idle), the run fails and the compose file and the broker's data stay as they were. A site that must stay on 3.12 sets the old pin; the hostname change still happens. The upgrade playbooks refuse an older broker and accept 3.12 to 3.13 (`dfir-iris` no longer accepts any minor of the same major). See "Upgrading the broker" in each module's README.
