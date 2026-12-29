@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+#
 # The Lab map page's layout for the example registry (schemas/status/lab_map,
 # `hnx status serve --lab-map`): the machines, in the order they stand around the circle.
 schema: homelabnext.status.lab-map/1

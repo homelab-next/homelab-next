@@ -24,6 +24,7 @@ from homelabnext.status.agents import ActivityStore
 from homelabnext.status.agents.pages import AgentSite
 from homelabnext.status.hud import HudSite
 from homelabnext.status.lab_map_places import Places
+from homelabnext.status.products import ALERTS_BUILTIN
 from homelabnext.status.send_site import Sent
 from homelabnext.status.serve import LOOPBACK, make_server
 from homelabnext.status.views import ViewsError, _page_available
@@ -52,7 +53,7 @@ SPECS = [
     spec(
         "named-alerts",
         service="metrics",
-        mapping={"builtin": "prometheus-alerts", "item": "instance"},
+        mapping={"builtin": ALERTS_BUILTIN, "item": "instance"},
     ),
     spec(
         "ups",
@@ -60,7 +61,7 @@ SPECS = [
         capability="status-hub",
         power={"ups": "u1", "feeds": {"devices": ["core-a", "node-c"], "guests": []}},
     ),
-    spec("zeek", service="status-hub", capability="status-hub"),
+    spec("sensor", service="status-hub", capability="status-hub"),
 ]
 MACHINES = ["core-a", "data-b", "node-c", "app-01", "later-01"]
 LAYOUT = {
@@ -85,7 +86,7 @@ LAYOUT = {
             ],
         },
     ],
-    "places": {"zeek": ["node-c"], "guests/odd": []},
+    "places": {"sensor": ["node-c"], "guests/odd": []},
     "notes": [{"machine": "node-c", "without": "jobs", "text": "Reports no scheduled jobs yet"}],
 }
 
@@ -124,7 +125,7 @@ def places(registry):
         ("jobs", "no-machine-in-it", ()),  # the hub's own source says nothing of its machine
         ("named-alerts", "Watchdog", ("core-a",)),
         ("named-alerts", f"DiskFull:{NET}40:{9100}", ("data-b",)),
-        ("zeek", "capture-loss", ("node-c",)),
+        ("sensor", "capture-loss", ("node-c",)),
         ("ups", "u1", ("core-a", "node-c")),
         ("not-a-source", "core-a", ()),
     ],
@@ -164,7 +165,7 @@ class Lab:
 
     def healthy(self):
         self.rec("up", *[d(n) for n in ("core-a", "data-b", "node-c", "app-01")])
-        for s in ("jobs", "guests", "catalog", "alerts", "named-alerts", "ups", "zeek"):
+        for s in ("jobs", "guests", "catalog", "alerts", "named-alerts", "ups", "sensor"):
             self.rec(s, d(f"{s}-ok"))
 
     def page(self, query=""):
@@ -224,7 +225,7 @@ def test_an_alert_lights_only_the_machine_it_names_and_goes_out_when_it_clears(l
 def test_a_machine_whose_measurements_stop_becomes_a_question_mark(lab):
     lab.healthy()
     lab.clock.advance(600)  # every reading is now older than it may be
-    for s in ("jobs", "guests", "catalog", "alerts", "named-alerts", "ups", "zeek"):
+    for s in ("jobs", "guests", "catalog", "alerts", "named-alerts", "ups", "sensor"):
         lab.rec(s, d(f"{s}-ok"))
     lights = lab.lights()
     assert {lights[n] for n in ("core-a", "data-b", "node-c", "app-01")} == {"silent"}
@@ -396,7 +397,7 @@ def test_the_example_layout_has_every_host_of_the_example_registry():
     "change, said",
     [
         (lambda x: x["groups"][1]["machines"].append({"name": "core-a"}), "more than once"),
-        (lambda x: x["places"].update({"zeek": ["nobody"]}), "not on it"),
+        (lambda x: x["places"].update({"sensor": ["nobody"]}), "not on it"),
         (lambda x: x.update(extra=1), "extra"),
     ],
 )

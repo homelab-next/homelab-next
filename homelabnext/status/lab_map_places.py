@@ -29,6 +29,7 @@ from typing import Any
 from homelabnext.registry.model import Registry
 
 from .model import SourceSpec
+from .products import ALERTS_BUILTIN
 
 __all__ = ["HUB_CAPABILITY", "Places"]
 
@@ -116,7 +117,7 @@ class Places:
     def _named(self, spec: SourceSpec, item: str) -> str | None:
         """The machine an item names, or None."""
         item = _DIGEST.sub("", item)
-        if spec.mapping.get("builtin") == "prometheus-alerts" and spec.mapping.get("item"):
+        if spec.mapping.get("builtin") == ALERTS_BUILTIN and spec.mapping.get("item"):
             # ``<alert>:<label value>``; an alert's name has no colon
             item = item.partition(":")[2] or item
         if item.startswith(("http://", "https://")):
