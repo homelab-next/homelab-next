@@ -185,6 +185,9 @@ type AgentRunner struct {
 	Unisolated bool `yaml:"unisolated"`
 	// Body is the provider's runner body (its manifest's): an absolute program and arguments.
 	Body []string `yaml:"body"`
+	// ContractVersion is the agent-runner contract version the provider's manifest claims ("1.0",
+	// the default, or "1.1"): under 1.1 a session with a run pack is given the pack (ADR-0068).
+	ContractVersion string `yaml:"contract_version"`
 	// ExitClasses names the class of a body's exit status (backend-fault, concurrency-limited or
 	// turn-failed); an unmapped status is internal.
 	ExitClasses map[int]string `yaml:"exit_classes"`
@@ -246,7 +249,7 @@ type AgentUnit struct {
 func (a AgentRunner) IsZero() bool {
 	return a.Launcher == "" && !a.Unisolated && len(a.Body) == 0 && len(a.ExitClasses) == 0 && a.GatewayURL == "" &&
 		a.GatewayKeyFile == "" && a.GatewayUsageKeyFile == "" && a.GatewayWaitSeconds == 0 && a.MaxUsageBytes == 0 &&
-		a.MaxResponseBytes == 0 && a.Unit.IsZero() && len(a.ModelRoles) == 0
+		a.MaxResponseBytes == 0 && a.Unit.IsZero() && len(a.ModelRoles) == 0 && a.ContractVersion == ""
 }
 
 // IsZero reports whether u sets nothing.

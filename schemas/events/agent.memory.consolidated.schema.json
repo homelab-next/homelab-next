@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.example.internal/homelabnext/events/agent.memory.consolidated/1.0",
   "title": "Event homelabnext.agent.memory.consolidated",
-  "x-draft": "ADR-0050 decision 7 (accepted 2026-12-25): nothing emits it until the plan's step 7, so it may change until then",
+  "x-draft": "ADR-0050 decision 7 (accepted 2026-12-25): emitted from the plan's step 7; no baseline until it has run for real, so it may change until then",
   "description": "What one memory-consolidation pass did: names and numbers only, never a key or a value. Labelled red. An envelope without tlp reads red.",
   "allOf": [
     {

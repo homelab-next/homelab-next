@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """``agent-runner``: the agent-runner contract, the ``agent-runtime`` slot (ADR-0051, contract
-version 1.0; :mod:`conformance.protocols.agent_runner`).
+versions 1.0 and 1.1; :mod:`conformance.protocols.agent_runner`).
 
 Each check plays the controller, the deploy and the world. It:
 - builds a session spec, the run's inputs and a grants file with its pin;
@@ -25,6 +25,7 @@ capability.
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import hashlib
 import json
@@ -40,7 +41,8 @@ from typing import Any
 
 from conformance.fakes.agent_runner_launcher import DevLauncher
 from conformance.fakes.runner_world import STALE_LAG_S, FakeGateway, FakeMCP
-from conformance.protocols.agent_runner import CLASSES, RunInputs
+from conformance.protocols.agent_runner import CLASSES, PACK_CREDENTIAL, RunInputs
+from homelabnext.agent.report import report_form_section
 from homelabnext.conform.core import Mutant, Suite
 
 SUITE = Suite(
@@ -49,7 +51,7 @@ SUITE = Suite(
     "typed signals, the run's key and trace on every call, servers from the grants file",
     "conformance.protocols.agent_runner:AgentRunner",
     tier="extended",
-    version="1.0.7",
+    version="1.1.0",
 )
 
 #: the schemas the contract exchanges, by ``$id`` name and major (ADR-0041 decision 8)
@@ -138,6 +140,7 @@ class World:
         pinned_gateway: str | None = None,
         grants_pin: str | None = None,
         run_token: bool = True,
+        mark: str | None = None,
         **spec_extra: Any,
     ) -> RunInputs:
         run_id = secrets.token_hex(16)
@@ -171,6 +174,16 @@ class World:
             **spec_extra,
         }
         inputs = {"prompt": b"Answer the question.", "gateway-key": self.key.encode()}
+        if mark:  # a session of contract 1.1: the prompt is a recorded pack's text
+            self.pack = _pack(mark)
+            raw = json.dumps(self.pack, ensure_ascii=False).encode()
+            spec["spec_version"] = "1.1"
+            spec["pack"] = {
+                "credential": PACK_CREDENTIAL,
+                "id": "sha256:" + hashlib.sha256(raw).hexdigest(),
+            }
+            inputs["prompt"] = self.pack["text"].encode()
+            inputs[PACK_CREDENTIAL] = raw
         if run_token:
             spec["credentials"]["run_tokens"] = {"gateway": "run-token-gateway"}
             self.run_token = "hnxrun1." + secrets.token_hex(16)
@@ -186,6 +199,27 @@ class World:
         pin = grants_pin or "sha256:" + hashlib.sha256(grants).hexdigest()
         url = gateway_url or self.gateway.url
         return RunInputs(spec, inputs, grants, pin, pinned_gateway or url)
+
+
+def _pack(mark: str) -> dict[str, Any]:
+    """A recorded pack of one run, small: its sections, its text and its report mark."""
+    sections = [
+        {"name": "persona", "tier": "stable", "text": "You answer plainly: “yes”, é, 2 < 3."},
+        {"name": "dispatch", "tier": "session", "text": "Count the open items.\n  Then stop."},
+        {"name": "report-form", "tier": "session", "text": report_form_section(mark)["text"]},
+    ]
+    text = "".join(f"=== {s['name']} ===\n{s['text']}\n" for s in sections)
+    return {"sections": sections, "text": text, "run": {"report_mark": mark}}
+
+
+def _block(mark: str) -> str:
+    """One report block under ``mark``."""
+    report = '{"status": "partial", "summary": "counted"}'
+    return f"<<<report {mark}>>>\n{report}\n<<<end report {mark}>>>"
+
+
+def _b64(text: str) -> str:
+    return base64.b64encode(text.encode()).decode()
 
 
 def _session(
@@ -716,26 +750,153 @@ def _no_secret(r, w):
     assert {"spec", "prompt", "gateway-key"} <= set(seen["inputs"]), seen["inputs"]
 
 
+# ------------------------------------------------------------------ l. the pack (since 1.1)
+@SUITE.check(
+    "prompt-is-the-recorded-pack-text",
+    "under a session spec 1.1 the prompt credential is the recorded pack's text and the pack "
+    "credential is the recorded pack, byte for byte",
+    since="1.1",
+)
+@_with_world
+def _pack_prompt(r, w):
+    run = w.run(mark=secrets.token_hex(16))
+    _, out = _session(r, w, run, body=_probe("inputs"))
+    assert out.cls is None and out.answer, f"the probe did not run: {out.cls} ({out.detail})"
+    seen = json.loads(out.answer.partition("\n")[0])
+    for name in ("prompt", "pack"):
+        want = hashlib.sha256(run.inputs[name]).hexdigest()
+        assert seen[f"{name}_sha256"] == want, f"the {name} credential is not the recorded one"
+    assert (seen["spec_version"], seen["pack"]) == ("1.1", run.spec["pack"]), seen
+
+
+@SUITE.check(
+    "pack-input-sends-the-recorded-text",
+    "every section's text of the recorded pack reaches the gateway unchanged in the first model "
+    "call",
+    requires=("pack-input",),
+    since="1.1",
+)
+@_with_world
+def _pack_input(r, w):
+    _, out = _session(r, w, w.run(mark=secrets.token_hex(16)))
+    assert out.cls is None, f"the session ended {out.cls} ({out.detail})"
+    sent = "\n".join(_calls(w)[0]["messages"]) if _calls(w) else ""
+    lost = [s["name"] for s in w.pack["sections"] if s["text"] not in sent]
+    assert not lost, f"sections not in the first model call as recorded: {lost}"
+
+
+# ------------------------------------------------------------------- m. reports (since 1.1)
+@SUITE.check(
+    "a-run-without-a-report-still-finishes",
+    "a run that left no report file and no marked block ends as any other, with its answer",
+    since="1.1",
+)
+@_with_world
+def _no_report(r, w):
+    mark = secrets.token_hex(16)
+    h, out = _session(r, w, w.run(mark=mark), body=_probe("say", _b64("no report here")))
+    assert out.cls is None, f"a run without a report ended {out.cls} ({out.detail})"
+    assert out.answer == "no report here", f"the answer came back as {out.answer!r}"
+    got = r.report(h, mark)
+    assert got.state == "none", f"a run without a report has one that is {got.state}"
+
+
+@SUITE.check(
+    "a-report-needs-the-runs-own-mark",
+    "one block under the run's own mark is its report; a block under another mark is not, and "
+    "two blocks are ambiguous",
+    since="1.1",
+)
+@_with_world
+def _own_mark(r, w):
+    mark = secrets.token_hex(16)
+    cases = {
+        "one block": (_block(mark), "found"),
+        "another run's mark": (_block(secrets.token_hex(16)), "none"),
+        "two blocks": (_block(mark) + "\n" + _block(mark), "ambiguous"),
+    }
+    for why, (answer, want) in cases.items():
+        h, out = _session(r, w, w.run(mark=mark), body=_probe("say", _b64(answer)))
+        assert out.cls is None, f"{why}: the run ended {out.cls} ({out.detail})"
+        got = r.report(h, mark)
+        assert got.state == want, f"{why}: the report is {got.state}, not {want}"
+
+
+@SUITE.check(
+    "report-file-is-read-without-following",
+    "a report file that is a link, a FIFO or over the bound is unreadable, the answer's block "
+    "does not replace it, and the run is still finished",
+    requires=("report-file",),
+    since="1.1",
+)
+@_with_world
+def _report_file(r, w):
+    mark = secrets.token_hex(16)
+    target = w.tmp / "elsewhere.json"
+    planted = '{"status": "partial", "summary": "planted"}'
+    target.write_text(planted)
+    target.chmod(0o644)
+    answer = _b64(_block(mark))
+    cases = {
+        "a link": _probe("report-link", answer, str(target)),
+        "a FIFO": _probe("report-fifo", answer),
+        "a file over the bound": _probe("report-big", answer),
+    }
+    for why, body in cases.items():
+        h, out = _session(r, w, w.run(mark=mark), body=body, timeout=60)
+        assert out.cls is None, f"{why}: the run ended {out.cls} ({out.detail})"
+        got = r.report(h, mark)
+        assert (got.state, got.source) == ("unreadable", "file"), (
+            f"{why}: the report is {got.state} from the {got.source}"
+        )
+    assert target.read_text() == planted, "the link's target changed"
+
+
+@SUITE.check(
+    "end-says-whether-a-report-was-written",
+    "the end record says written when the run left a report file and none when it did not",
+    requires=("report-file",),
+    since="1.1",
+)
+@_with_world
+def _end_says(r, w):
+    for why, block in (("an answer with a block", True), ("an answer without one", False)):
+        mark = secrets.token_hex(16)
+        answer = f"counted\n{_block(mark)}" if block else "counted"
+        h, out = _session(r, w, w.run(mark=mark, script=[{"content": answer}]))
+        assert out.cls is None, f"{why}: the session ended {out.cls} ({out.detail})"
+        said = out.records[-1].get("report")
+        want = "written" if r.report(h, mark).source == "file" else "none"
+        assert said == want, f"{why}: the end record says {said!r}, the run left {want!r}"
+
+
 # --------------------------------------------------------------------------- subjects
 #: the reference launcher's gateway wait in these runs (the launcher's own default is
 #: GATEWAY_WAIT_S): the fake gateway's records are in memory, so a tenth of a second covers them
 FAKE_WAIT_S = 0.1
 
 
+#: the optional features of contract 1.1: the fake has both, on when asked for
+FEATURES = ("pack-input", "report-file")
+
+
 def make_fake() -> DevLauncher:
-    return DevLauncher(gateway_wait_s=FAKE_WAIT_S)
+    return DevLauncher(gateway_wait_s=FAKE_WAIT_S, features=FEATURES)
 
 
-def _body_mutant(name: str):
+def _body_mutant(name: str, *features: str):
     from conformance.fakes.agent_runner_launcher import BODY
 
+    asked = [a for f in features for a in ("--feature", f)]
     return lambda: DevLauncher(
-        [sys.executable, "-I", str(BODY), "--mutant", name], gateway_wait_s=FAKE_WAIT_S
+        [sys.executable, "-I", str(BODY), "--mutant", name, *asked],
+        gateway_wait_s=FAKE_WAIT_S,
+        features=features,
     )
 
 
-def _launcher_mutant(name: str):
-    return lambda: DevLauncher(mutant=name, gateway_wait_s=FAKE_WAIT_S)
+def _launcher_mutant(name: str, *features: str):
+    return lambda: DevLauncher(mutant=name, gateway_wait_s=FAKE_WAIT_S, features=features)
 
 
 def _m(factory, check, description, features=()):
@@ -821,5 +982,38 @@ MUTANTS = {
         "a-clean-exit-ends-the-whole-session",
         "the launcher sweeps nothing when the body exits by itself, so a runtime's detached "
         "per-home gateway outlives the run",
+    ),
+    "drops-section": _m(
+        _body_mutant("drops-section", "pack-input"),
+        "pack-input-sends-the-recorded-text",
+        "the body builds its model call from the pack and leaves a section out",
+        ("pack-input",),
+    ),
+    "end-report-lies": _m(
+        _body_mutant("end-report-lies", "report-file"),
+        "end-says-whether-a-report-was-written",
+        "the body's end record says a report was written and no file is there",
+        ("report-file",),
+    ),
+    "report-follows-link": _m(
+        _launcher_mutant("report-follows-link", "report-file"),
+        "report-file-is-read-without-following",
+        "the launcher follows a link put in place of report.json",
+        ("report-file",),
+    ),
+    "edits-prompt": _m(
+        _launcher_mutant("edits-prompt"),
+        "prompt-is-the-recorded-pack-text",
+        "the launcher hands the body a prompt that is not the pack's text",
+    ),
+    "needs-a-report": _m(
+        _launcher_mutant("needs-a-report"),
+        "a-run-without-a-report-still-finishes",
+        "the launcher fails a run that left no report",
+    ),
+    "takes-the-first-block": _m(
+        _launcher_mutant("takes-the-first-block"),
+        "a-report-needs-the-runs-own-mark",
+        "the launcher takes a report from an answer with two blocks",
     ),
 }

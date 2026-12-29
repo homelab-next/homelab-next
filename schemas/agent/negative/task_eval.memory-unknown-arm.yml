@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+agent: example-reporter
+tasks:
+  - id: files-one-note
+    prompt: real
+    slots: {lab-name: example lab, rows: one case opened and closed}
+    world: {}
+    graders:
+      - {grader: answer, expect: {scorer: contains, all: [filed]}}
+memory:
+  fixture: memory_arms/reporter.memory.yml
+  arms:
+    - {name: "off"}
+    - {name: dreamed}
+    - {name: consolidated, pass_role: own-role, pass: memory_arms/reporter.own-role.pass.yml}
+    - {name: consolidated, pass_role: model_role, pass: memory_arms/reporter.model-role.pass.yml}

@@ -514,6 +514,11 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
     )
     map_opts(p)
     agents_opt(p)
+    p.add_argument(
+        "--memory-passes",
+        help="with --agents: the directory `hnx agent run report --passes-dir` writes; the agent "
+        "page shows each profile's last memory pass to a signed-in person",
+    )
     sub.add_parser(
         "rfi-feed",
         help="export a vault snapshot's open tasks and approved items as the RFI feed file the "
@@ -750,7 +755,12 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
     if store is not None:
         from .agents.pages import AgentSite
 
-        site = AgentSite(store, front_door=agents_cfg.front_door, clock=clock)
+        site = AgentSite(
+            store,
+            front_door=agents_cfg.front_door,
+            clock=clock,
+            memory_passes=getattr(args, "memory_passes", None),
+        )
     try:
         views = load_views(args.views, reg, specs)
     except ViewsError as exc:

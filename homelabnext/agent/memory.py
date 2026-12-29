@@ -211,6 +211,7 @@ from homelabnext.notify.core_pairs import (
 from homelabnext.registry.model_tlp import receive_ceiling
 
 from . import consolidation as cons
+from . import memory_report
 from .compiler import CONSOLIDATION_SCOPE, VerifiedProfile, require_verified
 from .deny import RESERVED_PREFIX, DenySet, deny_set, mem_ref, parse_mem_ref
 from .digest import digest_of
@@ -1585,6 +1586,22 @@ def _transcript_exposure(transcript: Mapping[str, Any]) -> dict[str, Any]:
         "rendered": rendered,
         "memory": list(transcript.get("memory") or ()),
         "pairs": [[at.get(x, x) for x in g] for g in transcript.get("pairs") or ()],
+        # for the pass event's size ratio (ADR-0050 decision 7): what was cited, and from when
+        **(
+            {"bytes": transcript["bytes"], "finished_at": transcript["finished_at"]}
+            if transcript.get("bytes")
+            else {}
+        ),
+    }
+
+
+def _transcript_blocks(pack: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    """The pack's transcripts by uid, each with the bytes of its section (``run-NNNN``, in the
+    block's order) as ``bytes``."""
+    text = {s["name"]: s.get("text") or "" for s in pack.get("sections") or ()}
+    return {
+        t["uid"]: {**t, "bytes": len(text.get(f"run-{n:04d}", "").encode("utf-8"))}
+        for n, t in enumerate(pack.get("transcripts") or ())
     }
 
 
@@ -2755,6 +2772,79 @@ class MemoryStore:
         _state, doc = cons.read_stuck(self._load(owner)["entries"])
         return doc["seen"], doc["applied_at"]
 
+    def pass_counts(
+        self, profile: VerifiedProfile, pack_id: str, *, applied: bool
+    ) -> dict[str, Any]:
+        """What the ``agent.memory.consolidated`` event says of the store after the pass of
+        ``pack_id`` (ADR-0050 decision 7): numbers and scope names only.  The counts and the
+        size ratio cover only what the profile's ceiling reads; ``headroom`` counts every
+        record, as the cap does.  A pass that was not ``applied`` has no updates of its own."""
+        owner, scopes = _identity(profile)
+        stored = self._load(owner)
+        ceiling, log_ = read_ceiling(profile), stored["log"]
+        platform = _platform_scopes(profile)
+
+        def seen(found: Mapping[str, Any]) -> bool:
+            return tlp.allows(ceiling, found.get("tlp"))
+
+        mine = [
+            r
+            for r in log_
+            if applied
+            and r.get("consolidation_reason")
+            and not r.get("by")  # an operator's decision on it is not the pass's update
+            and r["scope"] not in platform
+            and pack_id in _pack_ids(r)
+            and seen(r)
+        ]
+        reasons: dict[str, int] = {}
+        for r in mine:
+            reasons[r["consolidation_reason"]] = reasons.get(r["consolidation_reason"], 0) + 1
+        # an applied batch records its time under its pack; what expired since is the pass's
+        since = (stored["exposure"].get(RUN_PREFIX + pack_id) or {}).get("at")
+        expired = [r for r in log_ if applied and since and r.get("expired") and r["at"] >= since]
+        held: dict[str, int] = {}
+        by_key: dict[tuple[str, str], list[Record]] = {}
+        for r in state_records(stored):
+            by_key.setdefault((r["scope"], r["key"]), []).append(r)
+        for r in log_:
+            if not r.get("expired"):
+                held[r["scope"]] = held.get(r["scope"], 0) + 1
+        entries = [
+            (scope, key, e)
+            for scope, keys in stored["entries"].items()
+            if cons.consolidated(profile, scope)
+            for key, e in keys.items()
+            if e.get("status") == "live" and seen(e)
+        ]
+        rows = [
+            (len(e["value"].encode("utf-8")), by_key[(scope, key)][-1].get("closure") or ())
+            for scope, key, e in entries
+            if e.get("rung") == "index"
+        ]
+        sources: dict[str, tuple[int, datetime | None]] = {}
+        for name in {x for _, closure in rows for x in closure}:
+            ref = parse_mem_ref(name)
+            if ref is not None:
+                found = _find(by_key.get((ref[1], ref[2])), ref[3]) if ref[0] == owner else None
+                if found is not None and "value" in found:
+                    sources[name] = (len(found["value"].encode("utf-8")), None)
+                continue
+            cited = stored["exposure"].get(TRANSCRIPT_PREFIX + name)
+            if cited and cited.get("bytes"):
+                until = _parse(cited["finished_at"]) + memory_report.RETENTION
+                sources[name] = (cited["bytes"], until)
+        return {
+            "reasons": reasons,
+            "suggested": sum(r["op"] == "suggest" for r in mine),
+            "pending": sum(cons.is_pending(e) for _, _, e in entries),
+            "expired": sum(seen(r) for r in expired),
+            "headroom": {
+                s: max(0, record_cap(profile, s) - held.get(s, 0)) for s in sorted(scopes)
+            },
+            "size_ratio": memory_report.size_ratio(rows, sources, self._now()),
+        }
+
     def count_pass(
         self, profile: VerifiedProfile, run_id: str, *, applied: bool | None, looked: bool = False
     ) -> None:
@@ -3078,7 +3168,7 @@ class MemoryStore:
             memory=tuple((e["scope"], e["key"], int(e["rev"])) for e in block),
             live=live_identifiers(pack),
             purpose=pack.get("purpose"),
-            transcripts={t["uid"]: t for t in pack.get("transcripts") or ()},
+            transcripts=_transcript_blocks(pack),
             cited_as={t["digest"]: t["uid"] for t in pack.get("transcripts") or ()},
         )
 
