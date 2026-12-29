@@ -26,8 +26,8 @@ func TestMain(m *testing.M) {
 }
 
 // The runner blocks of a configuration whose runner is chosen per profile (ADR-0051 decision 18):
-// the example's one profile, collector, on the agent runner's development launcher.
-const mixedDevRunner = "runner:\n  kind: profile\n  profiles:\n    exec: [dispatched]\n    agent: [collector]\n" +
+// the example's two profiles on the agent runner's development launcher.
+const mixedDevRunner = "runner:\n  kind: profile\n  profiles:\n    exec: [dispatched]\n    agent: [collector, uptime-reader]\n" +
 	"  exec: {argv: [/bin/true]}\n  agent:\n    launcher: development\n    unisolated: true\n" +
 	"    body: [/bin/true]\n    gateway_url: 'http://" + loopback + ":4000'\n    gateway_key_file: KEY\n" +
 	"    model_roles: {engine-a: main-reasoner}\n"
@@ -53,7 +53,7 @@ func mixedSite(t *testing.T, edit func(string) string) string {
 // a note, and the backend's home is not held to the agent kind's rule (it is the exec runner's).
 func TestCheck_ThePerProfileSelectionPasses(t *testing.T) {
 	code, out, errs := runCmd(t, "check", "--config", mixedSite(t, nil))
-	if code != exitOK || !strings.Contains(out, "controller config ok: 1 profiles") {
+	if code != exitOK || !strings.Contains(out, "controller config ok: 2 profiles") {
 		t.Fatalf("check = %d\n%s%s", code, out, errs)
 	}
 	if !strings.Contains(errs, "note: runner.profiles.exec names dispatched, which no loaded profile has") {
@@ -67,7 +67,7 @@ func TestCheck_ThePerProfileSelectionsRefusals(t *testing.T) {
 		edit func(string) string
 		want string
 	}{
-		"a profile with no runner": {replace("    agent: [collector]\n", "    agent: [triage]\n"), "profile collector has no runner"},
+		"a profile with no runner": {replace("    agent: [collector, uptime-reader]\n", "    agent: [triage]\n"), "profile collector has no runner"},
 		"a profile under both":     {replace("    exec: [dispatched]\n", "    exec: [dispatched, collector]\n"), "collector is named under both exec and agent"},
 		"no model role":            {replace("    model_roles: {engine-a: main-reasoner}\n", ""), `runner.agent.model_roles has no entry for backend "engine-a"`},
 		"a model role that is a path": {replace("model_roles: {engine-a: main-reasoner}", "model_roles: {engine-a: /etc/homes/engine-a}"),
@@ -76,7 +76,7 @@ func TestCheck_ThePerProfileSelectionsRefusals(t *testing.T) {
 			`runner.agent.model_roles names "engine-z"`},
 		"an undeclared unisolated launcher": {replace("    unisolated: true\n", ""), "unisolated: true"},
 		"no exec block":                     {replace("  exec: {argv: [/bin/true]}\n", ""), "runner.kind profile needs runner.exec.argv"},
-		"no selection":                      {replace("  profiles:\n    exec: [dispatched]\n    agent: [collector]\n", ""), "runner.kind profile needs runner.profiles"},
+		"no selection":                      {replace("  profiles:\n    exec: [dispatched]\n    agent: [collector, uptime-reader]\n", ""), "runner.kind profile needs runner.profiles"},
 		"a short stall":                     {replace("runner:\n", "runner:\n  stall_timeout_seconds: 3\n"), "runner.stall_timeout_seconds 3 is under"},
 	} {
 		code, out, errs := runCmd(t, "check", "--config", mixedSite(t, c.edit))
@@ -85,7 +85,7 @@ func TestCheck_ThePerProfileSelectionsRefusals(t *testing.T) {
 		}
 	}
 	// a default gives the unnamed profile a runner
-	if code, out, errs := runCmd(t, "check", "--config", mixedSite(t, replace("    agent: [collector]\n", "    default: agent\n"))); code != exitOK {
+	if code, out, errs := runCmd(t, "check", "--config", mixedSite(t, replace("    agent: [collector, uptime-reader]\n", "    default: agent\n"))); code != exitOK {
 		t.Fatalf("a default: check = %d\n%s%s", code, out, errs)
 	}
 }
