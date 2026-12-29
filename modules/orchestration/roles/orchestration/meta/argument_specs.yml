@@ -433,6 +433,30 @@ argument_specs:
         choices: [record, enforce]
         description: 'With orchestration_tree_root: record logs a job that ended cleanly and wrote no finding and changes nothing; enforce fails it.'
         default: record
+      orchestration_memory_consolidate_ref:
+        type: str
+        description: 'secret: reference of the token that starts memory passes: an entry of orchestration_extra_callers with the scope consolidate alone. Set, the role installs hnx-memory-consolidate.timer. Empty: no unit and no file, and an earlier one is removed (the notifier''s state stays).'
+        default: ''
+      orchestration_memory_consolidate_calendar:
+        type: str
+        description: When the timer looks for due passes, one OnCalendar value ending in UTC, in quiet hours.
+        default: '*-*-* 01..03:00/20:00 UTC'
+      orchestration_memory_consolidate_notify:
+        type: dict
+        description: 'The page for a stuck window: {topic, token_ref, ceiling, id?}. Needed with the reference.'
+        default: {}
+      orchestration_memory_last_run_dir:
+        type: str
+        description: Where the timer's last-run record is written (role last_run).
+        default: /var/lib/homelabnext/last-run
+      orchestration_memory_last_run_group:
+        type: str
+        description: The group that may read the last-run records.
+        default: root
+      orchestration_memory_last_run_writer:
+        type: str
+        description: Where role last_run installs the record writer.
+        default: /usr/local/libexec/homelabnext/hnx-last-run
       orchestration_admin_ref:
         type: str
         description: 'secret: reference of the operator''s admin token.'

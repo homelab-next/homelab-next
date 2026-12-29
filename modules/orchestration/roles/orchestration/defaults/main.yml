@@ -295,6 +295,23 @@ orchestration_broker_resubmit_actors: [profile:workflow-agents]
 # passes: submit one, read them, nothing else) stands alone in its entry, and needs the newer binary first too
 orchestration_extra_callers: []
 
+# --- the timer of the memory passes (ADR-0050 plan step 6c; off by default; README "The memory passes' timer") ---
+# The switch: the secret: reference of the token that starts them, which an entry of orchestration_extra_callers
+# names with the scope consolidate and no other. Empty: no unit and no file, and what an earlier run with it set
+# installed is taken away again (the notifier's state stays).
+orchestration_memory_consolidate_ref: ""
+# when the timer looks for due passes (UTC): every 20 minutes from 01:00 to 03:40. A look submits only what is
+# due (a profile's `every`). Set your own quiet hours; a missed look is not made up later
+orchestration_memory_consolidate_calendar: "*-*-* 01..03:00/20:00 UTC"
+# the page for a window that is stuck, which the command needs: {topic, token_ref, ceiling, id?}. topic and
+# ceiling (clear, green, amber or red) are the notifier's, token_ref the secret: reference of its publisher
+# token, id the notify service's registry id (notify)
+orchestration_memory_consolidate_notify: {}
+# the shared last-run record of the timer (role last_run)
+orchestration_memory_last_run_dir: /var/lib/homelabnext/last-run
+orchestration_memory_last_run_group: root
+orchestration_memory_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run
+
 # --- telemetry -------------------------------------------------------------------------------------
 # GET /metrics (bearer, metrics scope) is the registry row's metrics block. The job events
 # (agent.job.started, agent.job.finished, agent.job.failed, agent.job.accepted, agent.job.rejected:

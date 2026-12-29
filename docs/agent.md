@@ -1386,7 +1386,9 @@ assembled, its task not fitting its budget, is `over-bound`, not `deferred`; `un
 (`AGENT_MEMORY_CONSOLIDATION_STUCK`), with one recovery when a pass succeeds or the cursor moves.
 The page names the profile alone. Passes go on being submitted; there is no way to skip a window.
 
-No deploy role runs this on a timer yet.
+The orchestration role runs it on a timer when a site sets `orchestration_memory_consolidate_ref`
+([modules/orchestration](../modules/orchestration/README.md#the-memory-passes-timer-off-by-default)); it
+is off by default.
 
 ## Prompt templates (G-01)
 

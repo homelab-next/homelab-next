@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: Apache-2.0
+# orchestration_memory_consolidate_ref emptied (main.yml), or the module removed: the units stopped, disabled and
+# deleted, with the token and settings files and the last-run record. The notifier's state
+# (/var/lib/hnx-memory-consolidate) stays. Nothing happens on a host that never had it.
+- name: Stop the timer and a run of it
+  ansible.builtin.include_tasks: memory_timer_stop.yml
+
+- name: Look for the units
+  ansible.builtin.stat:
+    path: "{{ orchestration_systemd_dir }}/{{ orchestration_memory_unit }}.{{ item }}"
+  loop: [timer, service]
+  register: orchestration_memory_installed
+
+- name: Disable the timer
+  ansible.builtin.command:
+    argv: ["{{ orchestration_systemctl_cli }}", disable, "{{ orchestration_memory_unit }}.timer"]
+  changed_when: true
+  when: orchestration_start | bool and orchestration_memory_installed.results[0].stat.exists
+
+- name: Delete the units, the token and settings files and the last-run record
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ orchestration_systemd_dir }}/{{ orchestration_memory_unit }}.timer"
+    - "{{ orchestration_systemd_dir }}/{{ orchestration_memory_unit }}.service"
+    - "{{ orchestration_memory_token_file }}"
+    - "{{ orchestration_memory_notify_token_file }}"
+    - "{{ orchestration_memory_settings_file }}"
+    - "{{ orchestration_memory_record }}"
+  no_log: true  # the list names the token files
+
+- name: Reload systemd after the units went
+  ansible.builtin.command:
+    argv: ["{{ orchestration_systemctl_cli }}", daemon-reload]
+  changed_when: true
+  when: >-
+    orchestration_start | bool
+    and orchestration_memory_installed.results | selectattr('stat.exists') | list | length > 0

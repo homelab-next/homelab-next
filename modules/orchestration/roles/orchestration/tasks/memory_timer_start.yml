@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: Apache-2.0
+# The memory passes' timer starts only once the controller answers its token (the scope consolidate lists passes).
+- name: Wait until the controller answers /healthz
+  ansible.builtin.include_tasks: healthz.yml
+
+- name: Ask the controller with the memory passes' token
+  ansible.builtin.uri:
+    url: "{{ orchestration_base_url }}/jobs?limit=1"
+    headers:
+      Authorization: "Bearer {{ lookup('hnx_secret', orchestration_memory_consolidate_ref) }}"
+    status_code: 200
+    timeout: "{{ orchestration_health_timeout | int }}"
+  register: orchestration_memory_answer
+  until: orchestration_memory_answer.status | default(0) == 200
+  retries: 5
+  delay: 1
+  changed_when: false
+  failed_when: false  # the assert below says what to do; this result holds the token
+  no_log: true
+
+- name: The controller takes the memory passes' token
+  ansible.builtin.assert:
+    that: orchestration_memory_answer.status | default(-1) == 200
+    quiet: true
+    fail_msg: >-
+      orchestration: the controller answered HTTP {{ orchestration_memory_answer.status | default(-1) }} to the memory
+      passes' token, so their timer is not started. Check that the running controller was started with the entry of
+      orchestration_extra_callers (scope consolidate) that holds this token, and that its version knows the scope;
+      then run the role again
+
+- name: Ask whether the timer is running
+  ansible.builtin.command:
+    argv: ["{{ orchestration_systemctl_cli }}", is-active, "{{ orchestration_memory_unit }}.timer"]
+  register: orchestration_memory_active
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Start the memory passes' timer
+  ansible.builtin.command:
+    argv: ["{{ orchestration_systemctl_cli }}", restart, "{{ orchestration_memory_unit }}.timer"]
+  changed_when: true
+  when: orchestration_memory_active.rc != 0 or orchestration_memory_restart | default(false) | bool

@@ -2,6 +2,27 @@
 # Fixed, not settings: role vars outrank inventory, so a deployment cannot loosen them.
 orchestration_unit: "hnx-{{ orchestration_logical_id }}.service"
 orchestration_scopes_allowed: [jobs, read, status, metrics, stop, consolidate, admin]
+# the files the pack command names: the value after each --profile, and after --policy, --lock, --state, --deny
+orchestration_memory_profile_paths: >-
+  {%- set c = orchestration_run_pack_command -%}{%- set out = [] -%}
+  {%- for a in c -%}{%- if a == '--profile' and not loop.last -%}{%- set _ = out.append(c[loop.index]) -%}{%- endif -%}{%- endfor -%}
+  {{ out }}
+orchestration_memory_files_named: >-
+  {%- set c = orchestration_run_pack_command -%}{%- set out = [] -%}
+  {%- for o in ['--policy', '--lock', '--state', '--deny'] -%}
+  {%- set _ = out.append(c[c.index(o) + 1] if o in c and c.index(o) + 1 < c | length else '') -%}{%- endfor -%}
+  {{ out }}
+# the memory passes' timer (ADR-0050 names it); its token and settings files are root's in the configuration
+# directory, and reach the unit as systemd credentials
+orchestration_memory_hnx_bin: >-
+  {{ orchestration_run_pack_command[:orchestration_run_pack_command.index('agent')] | join(' ') }}
+orchestration_memory_unit: hnx-memory-consolidate
+# a compiled profile is some kilobytes; more than this is not read
+orchestration_memory_profile_max_bytes: 1048576
+orchestration_memory_settings_file: "{{ orchestration_config_dir }}/memory-consolidate.yml"
+orchestration_memory_token_file: "{{ orchestration_config_dir }}/memory-consolidate.token"
+orchestration_memory_notify_token_file: "{{ orchestration_config_dir }}/memory-consolidate-notify.token"
+orchestration_memory_record: "{{ orchestration_memory_last_run_dir }}/timer-orchestration-memory-consolidate.json"
 # the smoke session (defaults/main.yml orchestration_runner_argv): the health job is safe to run
 # only while this is the runner's command
 orchestration_smoke_argv:

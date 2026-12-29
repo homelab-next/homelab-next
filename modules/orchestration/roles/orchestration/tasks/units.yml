@@ -72,6 +72,11 @@
          and not orchestration_migrated | default(false) | bool
          and orchestration_owed.results[1].stat.exists }}
 
+# the controller's client is stopped first, and started again once the new controller answers (below)
+- name: Stop the memory passes' timer before the controller is replaced
+  ansible.builtin.include_tasks: memory_timer_stop.yml
+  when: orchestration_do_start | bool or orchestration_do_restart | bool
+
 - name: Start the controller
   ansible.builtin.command:
     argv: ["{{ orchestration_systemctl_cli }}", start, "{{ orchestration_unit }}"]
@@ -128,3 +133,8 @@
 - name: Enable the verdict notifier's timer once the newest finished run's answer parses
   ansible.builtin.include_tasks: verdict_notify_gate.yml
   when: orchestration_verdict_notify_timer | length > 0 and orchestration_start | bool and not ansible_check_mode
+
+# last: the controller runs what was rendered and holds the timer's token
+- name: The memory passes' service and timer
+  ansible.builtin.include_tasks: memory_timer.yml
+  when: orchestration_memory_consolidate_ref != ''

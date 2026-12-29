@@ -1377,6 +1377,7 @@ def test_the_unit_launcher_job_runs_on_a_change_of_the_run_helpers():
         "orchestrator/internal/config/runpack.go",
         "homelabnext/agent/run_report.py",
         "conformance/agent-runner/unit-host.yml",
+        "modules/orchestration/roles/orchestration/templates/memory-consolidate.service.j2",
     ):
         assert re.search(paths, changed), changed
 

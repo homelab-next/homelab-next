@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: Apache-2.0
+# Which profiles the memory passes' timer is given (ADR-0050 decision 2): of the compiled profiles the pack
+# command names, those of the role's own agents that have memory_consolidation. Run before any file is written.
+- name: Look for the compiled profiles
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: "{{ orchestration_memory_profile_paths }}"
+  register: orchestration_memory_stats
+
+- name: Every compiled profile is on the host
+  ansible.builtin.assert:
+    that: ansible_check_mode or orchestration_memory_stats.results | rejectattr('stat.exists') | list | length == 0
+    fail_msg: >-
+      orchestration: not on the host:
+      {{ orchestration_memory_stats.results | rejectattr('stat.exists') | map(attribute='item') | join(', ') }}. Put the
+      compiled profiles where orchestration_run_pack_command names them, or take their --profile out
+
+- name: No compiled profile is over the size limit
+  ansible.builtin.assert:
+    that: item.stat.size <= orchestration_memory_profile_max_bytes
+    quiet: true
+    fail_msg: >-
+      orchestration: {{ item.item }} is over {{ orchestration_memory_profile_max_bytes }} bytes: it is not a
+      compiled profile
+  loop: "{{ orchestration_memory_stats.results | selectattr('stat.exists') | list }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Read the compiled profiles
+  ansible.builtin.slurp:
+    src: "{{ item.item }}"
+  loop: "{{ orchestration_memory_stats.results | selectattr('stat.exists') | list }}"
+  loop_control:
+    label: "{{ item.item }}"
+  register: orchestration_memory_read
+
+# a file that is not YAML ends the assert with a templating error, which names no file: the rescue does
+- name: Every compiled profile is a YAML mapping
+  block:
+    - name: Parse each compiled profile
+      ansible.builtin.assert:
+        that: (item.content | b64decode | from_yaml) is mapping
+        quiet: true
+      loop: "{{ orchestration_memory_read.results }}"
+      loop_control:
+        label: "{{ item.item.item }}"
+  rescue:
+    - name: Refuse what is not a compiled profile
+      ansible.builtin.fail:
+        msg: >-
+          orchestration: not a compiled profile (YAML or JSON with a mapping at the top):
+          {{ ansible_failed_result.results | selectattr('failed', 'defined') | selectattr('failed')
+             | map(attribute='item.item.item') | join(', ') }}
+
+- name: Keep those of the role's agents that have memory_consolidation
+  ansible.builtin.set_fact:
+    orchestration_memory_chosen: >-
+      {%- set out = [] -%}
+      {%- for r in orchestration_memory_read.results -%}
+      {%- set doc = r.content | b64decode | from_yaml -%}
+      {%- if doc is mapping and doc.memory_consolidation | default(none)
+             and doc.id | default('') | regex_replace('^profile:', '') in orchestration_agent_profile_keys -%}
+      {%- set _ = out.append({'id': doc.id, 'path': r.item.item}) -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {{ out }}
+
+# a check of an empty machine has not every profile to read yet
+- name: A timer without work is a mistake in the site
+  ansible.builtin.assert:
+    that: >-
+      orchestration_memory_chosen | map(attribute='id') | select('in', orchestration_run_pack_sources.keys() | list)
+      | list | length > 0
+    fail_msg: >-
+      orchestration: no agent of orchestration_agent_profiles has both a compiled profile with memory_consolidation
+      (--profile in orchestration_run_pack_command) and an entry in orchestration_run_pack_sources, so the memory
+      passes' timer would have nothing to start: opt a profile in, or empty orchestration_memory_consolidate_ref
+  when: not ansible_check_mode or orchestration_memory_read.results | length == orchestration_memory_profile_paths | length
+
+- name: Resolve the notify service from the registry
+  ansible.builtin.set_fact:
+    orchestration_memory_notify_url: >-
+      {{ lookup('hnx_registry', orchestration_memory_consolidate_notify.id | default('notify'), field='url') }}
+
+- name: Refuse a notify service that is plain http without the opt-in
+  ansible.builtin.assert:
+    that: orchestration_memory_notify_url is match('^https://') or orchestration_allow_plain_http | bool
+    fail_msg: >-
+      orchestration: the notify service resolves to {{ orchestration_memory_notify_url }}: its token needs https
+      unless orchestration_allow_plain_http is true

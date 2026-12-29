@@ -174,5 +174,6 @@ not_in_runner:
     it holds the repository's own suites to their locks (a review of this tree and its base commit,
     not a property of a running fleet); make gates and CI run it on every change
 
-# scheduled execs that are not scripts of this repository (product binaries); none yet
-external_exec: {}
+# scheduled execs that are not scripts of this repository (product binaries)
+external_exec:
+  /usr/bin/install: the memory passes' timer copies its two credentials into its run directory with mode 0400, because the command refuses a token file its group can read and a unit's credential can be one

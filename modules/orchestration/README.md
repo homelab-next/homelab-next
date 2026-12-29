@@ -115,6 +115,49 @@ access to the store: the helper reads it without making a file. The memory user 
 the store and, while they are there, its `-wal` and `-shm`; the role changes no owner or mode for
 that.
 
+## The memory passes' timer (off by default)
+
+`orchestration_memory_consolidate_ref` switches it on: the `secret:` reference of a token that an
+entry of `orchestration_extra_callers` names with the scope `consolidate` and no other
+([ADR-0050](../../docs/adr/0050-agent-memory-is-consolidated-offline-by-a-stronger-model.md)).
+
+```yaml
+orchestration_extra_callers:
+  - {name: memory-consolidate, secret: "secret:orchestration/consolidate-token", scopes: [consolidate]}
+orchestration_memory_consolidate_ref: secret:orchestration/consolidate-token
+orchestration_memory_consolidate_notify: {topic: example-topic, token_ref: "secret:orchestration/consolidate-notify", ceiling: red}
+```
+
+The role then installs `hnx-memory-consolidate.service` and `.timer`, which run
+`hnx agent memory consolidate --due` as the memory user (`orchestration_run_pack_user`). It needs
+the run pack with `orchestration_run_pack_sources`, and `orchestration_memory_index_dir`. The
+program, `--profile`, `--policy`, `--lock`, `--state` and `--deny` are the pack command's, each as
+two words; the profiles given to the timer are those of `orchestration_agent_profiles` with
+`memory_consolidation`, and none at all is refused. The profiles and the memory user must be on the
+host, and the user must read the profiles. The notifier (`topic`, `token_ref`, `ceiling`, and `id`,
+the notify service's registry id, default `notify`) is required: the command refuses `--due`
+without one.
+
+**When.** `orchestration_memory_consolidate_calendar`, by default every 20 minutes from 01:00 to
+03:40 UTC, each spread over 5 minutes; set the site's quiet hours, because a profile cannot run
+while its pass does. A look submits only what is due. A daily look would skip every other night, as
+the last pass ended later than the look 24 hours before; with several looks a pass starts a little
+later each night, and now and then a night is skipped before it is early again. The timer is not
+persistent: a look missed while the host was off is not made up in the day. A pass submitted late in
+the window, or queued behind a run of its profile, can still run past it.
+
+**Order.** The timer starts only after the controller answers its token. A run of the role stops it
+before it restarts or migrates the controller, and so does `restore`. A run that fails in between
+leaves it stopped; the next good run starts it. A stopped timer stays enabled, so a reboot starts it
+again.
+
+**Secrets and state.** Both tokens are root's files in the configuration directory and reach the
+unit as systemd credentials. The unit copies them into its own run directory, mode 0400, because the
+command refuses a token file its group can read. A failed run leaves the unit failed (the
+failed-unit alerts) and is in the timer's last-run record. Emptying the reference stops, disables
+and removes the units, the token and settings files and the last-run record. The notifier's state in
+`/var/lib/hnx-memory-consolidate` is kept.
+
 ## Module job units: a job that runs as its module's own unit
 
 A job that is a module's pipeline rather than an agent (a scheduled ingest, a site build, a

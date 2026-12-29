@@ -77,6 +77,11 @@ prefers:
       fallback:
         behaviour: the runner homes carry no model endpoint and a session that needs a model fails
           its attempt; the smoke session needs none
+    - cap: cap:notify
+      version: "1.0"
+      purpose: the memory passes' timer (off by default) pages a profile whose window is stuck
+      fallback:
+        behaviour: the timer stays off (orchestration_memory_consolidate_ref is empty); it cannot run without a notifier
     - cap: cap:events
       version: "1.0"
       purpose: the job events (agent.job.started, .finished, .failed, and .accepted, .rejected for a run with an acceptance contract) leave through the controller's durable outbox to a forwarder
@@ -99,6 +104,11 @@ egress:
     to: [svc:status-hub]
     optional: true
     purpose: each agent run reports its live state (summary tier, never a prompt or tool output) to the status hub's push ingest, when the site grants it
+  # likewise per site: the memory passes' timer's page for a stuck window
+  - host: server
+    to: [svc:notify]
+    optional: true
+    purpose: the memory passes' timer pages a profile whose window was not applied, when the site switches it on
 contributes:
   roles:
     - file: roles/orchestration
@@ -115,6 +125,8 @@ data:
     export: {formats: [jsonl], via: role:orchestration}
     import: {formats: [jsonl], via: role:orchestration}
     retention: {keep: forever}
+not_state:
+  - {id: memory-pages, path: /var/lib/hnx-memory-consolidate, reason: "which stuck windows the memory passes' timer has paged; without it a page is sent again"}
 lifecycle:
   install: {playbook: playbooks/install.yml}
   upgrade: {playbook: playbooks/upgrade.yml, note: "a pinned binary bump: validated and recorded, the store exported, then converged; every run asks the new binary first, and a store needing a migration is refused before the switch unless -e orchestration_migrate=true (stop, migrate behind a backup, start)"}

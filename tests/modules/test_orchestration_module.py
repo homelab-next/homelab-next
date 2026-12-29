@@ -157,16 +157,13 @@ def test_roles_holds_only_the_contributed_role():
     assert [c["file"] for c in manifest["contributes"]["roles"]] == ["roles/orchestration"]
 
 
-def test_the_manifest_has_only_the_optional_hub_egress_and_the_row_no_public_route():
+def test_the_manifest_has_only_optional_egress_and_the_row_no_public_route():
     manifest = ld.load_yaml(MODULE / "module.yml")
-    # no route is owed: the one entry is the per-site option of the live agent view (status hub)
+    # no route is owed: each entry is a per-site option, the live agent view (status hub) and the
+    # memory passes' timer's page (notify)
     assert manifest["egress"] == [
-        {
-            "host": "server",
-            "to": ["svc:status-hub"],
-            "optional": True,
-            "purpose": manifest["egress"][0]["purpose"],
-        }
+        {"host": "server", "to": [to], "optional": True, "purpose": entry["purpose"]}
+        for to, entry in zip(("svc:status-hub", "svc:notify"), manifest["egress"], strict=True)
     ]
     row = ld.load_yaml(MODULE / "registry" / "services.yml")["services"]["orchestration"]
     assert row["public_hostname"].endswith(".example.internal") and row["auth"] == "own"
