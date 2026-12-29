@@ -49,6 +49,7 @@ from typing import Any
 from .. import release
 from ..render import _e, nav_html, shell_html
 from ..views import AGENT_ROUTES
+from . import memorypass
 from .auth import AccessLog, Decision, authorize
 from .board import BoardSite
 from .config import FrontDoor
@@ -235,8 +236,9 @@ class SummaryPages:
     #: the routes served here: released routes of the hub, declared once in views
     ROUTES = AGENT_ROUTES
 
-    def __init__(self, public: PublicActivity):
+    def __init__(self, public: PublicActivity, memory_passes: str | None = None):
         self.public = public
+        self.memory_passes = memory_passes
 
     def handle(
         self, route: str, q: Mapping[str, str], doc: Mapping[str, Any], decision: Decision
@@ -305,6 +307,8 @@ class SummaryPages:
             [h for h, _, _ in cols], [tuple(cell(s) for _, _, cell in cols) for s in rows]
         )
         main = f"<h2>Agents</h2><p>{head}</p>{chips}{table}"
+        if self.memory_passes and decision.allowed:  # red: never on the page anyone may open
+            main += memorypass.section(self.memory_passes)
         return _shell(doc, "Agents", main, decision, refresh=True)
 
     def _session(self, q, doc, decision) -> Response:
@@ -463,13 +467,14 @@ class AgentSite:
         front_door: FrontDoor | None = None,
         clock: Callable[[], float] = time.time,
         releases: release.Releases | None = None,
+        memory_passes: str | None = None,
     ):
         self.store = store  # raw rows: the private tier and summary() only
         self.front_door = front_door
         self.clock = clock
         self.releases = release.registry() if releases is None else releases
         self.public = PublicActivity(store, self.releases)
-        self.pages = SummaryPages(self.public)
+        self.pages = SummaryPages(self.public, memory_passes)
         self.access_log = AccessLog(front_door.access_log, clock=clock) if front_door else None
         self.board = BoardSite(store, clock=clock)  # served by serve.py behind the front door
 
