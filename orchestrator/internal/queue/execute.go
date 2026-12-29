@@ -60,6 +60,8 @@ type dispatch struct {
 	// with no pack; wantPack whether this dispatch asks for one; purpose the job's.
 	packText, purpose string
 	wantPack          bool
+	// packParts cut packText (prompt.Meta.Parts), nil unless the profile asks for parts.
+	packParts []prompt.Part
 }
 
 // execute runs one admitted job to a terminal state (or back to queued). Every transition is a
@@ -427,13 +429,14 @@ func (sch *Scheduler) prepare(ctx context.Context, job *store.Job, prof *profile
 			Budgets:    sessionBudgets(prof),
 			Purpose:    job.Purpose,
 		},
-		wantPack: wantPack,
-		packText: meta.Dispatch,
-		purpose:  job.Purpose,
-		usage:    usage,
-		affinity: backends.AffinityOf(prof.BackendAffinity),
-		locality: backends.LocalityOf(prof.LocalOnly),
-		start:    start,
+		wantPack:  wantPack,
+		packText:  meta.Dispatch,
+		packParts: meta.Parts,
+		purpose:   job.Purpose,
+		usage:     usage,
+		affinity:  backends.AffinityOf(prof.BackendAffinity),
+		locality:  backends.LocalityOf(prof.LocalOnly),
+		start:     start,
 	}, ""
 }
 

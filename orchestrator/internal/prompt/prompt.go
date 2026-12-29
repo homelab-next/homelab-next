@@ -15,6 +15,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,6 +23,23 @@ import (
 	"github.com/homelab-next/homelab-next/orchestrator/internal/profile"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/runner"
 )
+
+// nonEmpty is block as a part's blocks: none when it is empty.
+func nonEmpty(block string) []string {
+	if block == "" {
+		return nil
+	}
+	return []string{block}
+}
+
+// items names the records res shows.
+func items(ix *lessons.Index, res lessons.Result) []Item {
+	var out []Item
+	for _, uid := range slices.Concat(res.LessonUIDs, res.RunbookUIDs) {
+		out = append(out, Item{UID: uid, Digest: ix.Digest(uid)})
+	}
+	return out
+}
 
 // defaultFactsTimeout bounds a facts command when the profile sets no facts_timeout_s: room for a
 // script that makes a few round-trips, short enough that a hung one cannot hold a dispatch long.
@@ -103,8 +121,68 @@ type Meta struct {
 	SHA256       string
 	Bytes        int
 	// Dispatch, only with Input.ForPack, is the prompt without its [key-ring] and [memory-index]
-	// blocks, which the pack says itself; nothing else differs.
+	// blocks, which the pack says itself; nothing else differs. With
+	// prompt_context.run_pack_parts it is Parts joined by a blank line: the same blocks in the
+	// parts' order.
 	Dispatch string
+	// Parts, only with Input.ForPack and prompt_context.run_pack_parts, are Dispatch cut into the
+	// pack's sections, in their order, an empty one left out.
+	Parts []Part
+}
+
+// The parts of a dispatch text, in the order they are sent (ADR-0068 step 7). The helper takes
+// no other name.
+const (
+	partTask = iota
+	partRegisters
+	partFacts
+	partState
+	partLive
+	partRules
+	partCount
+)
+
+var partNames = [partCount]string{
+	"dispatch-1-task", "dispatch-2-registers", "dispatch-3-facts",
+	"dispatch-4-state", "dispatch-5-live", "dispatch-6-rules",
+}
+
+// Part is one part of a dispatch text: its blocks, joined by a blank line, and for the register
+// block the records it shows.
+type Part struct {
+	Name, Text string
+	Items      []Item
+}
+
+// Item is one register record a part shows: its uid and the digest of its record file as the
+// index read it.
+type Item struct {
+	UID    string `json:"uid"`
+	Digest string `json:"digest"`
+}
+
+// parts is blocks as the Parts they make, items on the register part.
+func parts(blocks [partCount][]string, items []Item) []Part {
+	var out []Part
+	for i, b := range blocks {
+		if len(b) == 0 {
+			continue
+		}
+		p := Part{Name: partNames[i], Text: strings.Join(b, "\n\n")}
+		if i == partRegisters {
+			p.Items = items
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+func joined(ps []Part) string {
+	texts := make([]string, len(ps))
+	for i, p := range ps {
+		texts[i] = p.Text
+	}
+	return strings.Join(texts, "\n\n")
 }
 
 // Build composes the prompt. In order, each block separated by a blank line:
@@ -146,10 +224,14 @@ func Build(ctx context.Context, in Input) (string, Meta, error) {
 	}
 	var post, tail strings.Builder
 	into := &post
-	add := func(block string) {
+	// blocks are the same blocks by the part each belongs to; the task, the register block and the
+	// reference facts join them per runbook count below
+	var blocks [partCount][]string
+	add := func(part int, block string) {
 		if block != "" {
 			into.WriteString("\n\n")
 			into.WriteString(block)
+			blocks[part] = append(blocks[part], block)
 		}
 	}
 
@@ -158,27 +240,27 @@ func Build(ctx context.Context, in Input) (string, Meta, error) {
 		contracts = DefaultContracts()
 	}
 	for _, c := range contracts {
-		add(c)
+		add(partRules, c)
 	}
 
 	p := in.Profile
-	add(runBudgets(p.Budgets))
+	add(partRules, runBudgets(p.Budgets))
 	pc := p.PromptContext
 	if pc.KnownIncidentsKey != "" {
-		add(KnownIncidents(pc.ResolvedStateFile(), pc.KnownIncidentsKey))
+		add(partState, KnownIncidents(pc.ResolvedStateFile(), pc.KnownIncidentsKey))
 	}
 	if len(pc.FactsCommand.Argv) > 0 {
 		timeout := defaultFactsTimeout
 		if pc.FactsTimeoutS > 0 {
 			timeout = time.Duration(pc.FactsTimeoutS) * time.Second
 		}
-		add(Facts(ctx, pc.FactsCommand, pc.FactsPreamble, timeout))
+		add(partLive, Facts(ctx, pc.FactsCommand, pc.FactsPreamble, timeout))
 	}
 	if in.Recall != nil {
-		add(recallBlock(*in.Recall))
+		add(partLive, recallBlock(*in.Recall))
 	}
 	if pc.OwnState || p.InjectOwnState {
-		add(OwnState(pc.ResolvedStateFile(), pc.Label(), p.AgentKey))
+		add(partState, OwnState(pc.ResolvedStateFile(), pc.Label(), p.AgentKey))
 	}
 	// the memory blocks follow post; tail is what follows them
 	index, ref, notice := memoryParts(in)
@@ -192,10 +274,12 @@ func Build(ctx context.Context, in Input) (string, Meta, error) {
 		if fallback {
 			cursor = StateCursor(pc.ResolvedStateFile(), pc.Label(), p.AgentKey)
 		}
-		add(cursor)
+		add(partState, cursor)
 	}
+	// [memory-purpose] stands here in the rules part
+	purposeAt := len(blocks[partRules])
 	for _, text := range pc.LaneAppendix(shadow) {
-		add(text)
+		add(partRules, text)
 	}
 
 	facts, factIDs, factsNotice := referenceFacts(in)
@@ -234,6 +318,17 @@ func Build(ctx context.Context, in Input) (string, Meta, error) {
 			}
 			// pre is the task and the key-ring block
 			meta.Dispatch = in.Task + out[len(pre):] + memory + tail.String()
+			if pc.RunPackParts {
+				of := blocks
+				of[partTask] = nonEmpty(in.Task)
+				of[partRegisters] = nonEmpty(res.Payload)
+				of[partFacts] = nonEmpty(facts)
+				if purpose := strings.TrimPrefix(memory, "\n\n"); purpose != "" {
+					of[partRules] = slices.Insert(slices.Clone(of[partRules]), purposeAt, purpose)
+				}
+				meta.Parts = parts(of, items(in.Index, res))
+				meta.Dispatch = joined(meta.Parts)
+			}
 		}
 		out += memoryBlocks(in, index) + tail.String()
 		meta.MemoryIndex = nil

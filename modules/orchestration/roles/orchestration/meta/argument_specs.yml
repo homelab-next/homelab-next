@@ -388,7 +388,7 @@ argument_specs:
         default: 0
       orchestration_run_pack_records_dir:
         type: str
-        description: 'The run records directory on the host; a profile with prompt_context.run_pack gets the recorded pack as its prompt. Needs the profile runner kind. Empty: none.'
+        description: 'The run records directory on the host; a profile with prompt_context.run_pack gets the recorded pack as its prompt (with run_pack_parts, its text in named parts). Needs the profile runner kind. Empty: none.'
         default: ''
       orchestration_run_pack_command:
         type: list

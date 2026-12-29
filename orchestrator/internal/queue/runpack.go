@@ -65,7 +65,7 @@ func (sch *Scheduler) holdPack(ctx context.Context, d *dispatch) string {
 		}
 		req.Runs = runs
 	} else {
-		req.Dispatch = &runpack.Dispatch{Text: d.packText, SHA256: runpack.Digest(d.packText)}
+		req.Dispatch = runpack.DispatchOf(d.packText, d.packParts)
 	}
 	pack, notice := sch.cfg.Packs.Pack(ctx, req)
 	// cancelled meanwhile: nothing of the pack is the run's. The attempt chain ends it as any
