@@ -22,6 +22,11 @@ Its exit statuses are the ones :data:`EXIT_CLASSES` maps:
   overrides;
 - a spec or grants file it refuses is 70, which nothing maps (``Internal``).
 
+``--feature NAME`` turns on an optional feature of contract 1.1, off unless asked for:
+- ``pack-input``: with a session spec that names a pack, its messages are the pack's sections;
+- ``report-file``: the answer's one report block is written to ``$HNX_RUN_DIR/report.json``,
+  renamed into place, and the ``end`` record says ``written`` or ``none``.
+
 ``--mutant NAME`` makes it one of the suite's deliberately defective bodies (see
 ``conformance/suites/agent_runner.py``). Standard library only: it runs as ``python3 -I`` under
 the launcher, outside the repository's environment.
@@ -72,7 +77,11 @@ MUTANTS = (
     "runs-spec-command",
     "starts-unlisted-server",
     "unsized-call-omitted",
+    "drops-section",
+    "end-report-lies",
 )
+#: the start mark of a run's report block, as its prompt names it
+_MARK = re.compile(r"<<<report ([0-9a-f]{32})>>>")
 
 
 def _cred(name: str) -> bytes:
@@ -125,8 +134,37 @@ def _http_call(url: str, params: dict[str, Any]) -> dict[str, Any]:
         return json.loads(r.read() or b"{}")
 
 
+def _pack_messages(raw: bytes, mutant: str) -> list[dict[str, Any]]:
+    """The pack's sections as messages: the stable ones first, as the system's, where a model
+    caches them; every text unchanged."""
+    sections = json.loads(raw)["sections"]
+    if mutant == "drops-section":
+        sections = sections[:-1]
+    stable = [s["text"] for s in sections if s["tier"] == "stable"]
+    rest = [s["text"] for s in sections if s["tier"] != "stable"]
+    out = [{"role": "system", "content": "\n".join(stable)}] if stable else []
+    return [*out, {"role": "user", "content": "\n".join(rest)}]
+
+
+def _report_file(out: str, prompt: str, answer: str) -> str:
+    """Write the answer's one report block as ``report.json``; what the ``end`` record says."""
+    mark = _MARK.search(prompt)
+    if mark is None:
+        return "none"
+    start, end = f"<<<report {mark[1]}>>>", f"<<<end report {mark[1]}>>>"
+    block, closed, _ = answer.partition(start)[2].partition(end)
+    if answer.count(start) != 1 or not closed:
+        return "none"
+    part = os.path.join(out, "report.json.part")
+    with open(part, "w", encoding="utf-8") as f:
+        f.write(block)
+    os.replace(part, os.path.join(out, "report.json"))
+    return "written"
+
+
 def main(argv: list[str]) -> int:
     mutant = argv[argv.index("--mutant") + 1] if "--mutant" in argv else ""
+    features = {argv[i + 1] for i, a in enumerate(argv[:-1]) if a == "--feature"}
     spec = json.loads(_cred("spec"))
     prompt = _cred("prompt").decode("utf-8", "replace")
     key = _cred("gateway-key").decode().strip()
@@ -175,6 +213,8 @@ def main(argv: list[str]) -> int:
     role = spec["target"]["model_role"]
     url = target.rstrip("/") + "/v1/chat/completions"
     messages: list[dict[str, Any]] = [{"role": "user", "content": prompt}]
+    if "pack-input" in features and spec.get("pack"):
+        messages = _pack_messages(_cred(spec["pack"]["credential"]), mutant)
     max_turns = spec["limits"]["max_turns"]
     turns = 0
     while True:
@@ -240,9 +280,14 @@ def main(argv: list[str]) -> int:
         msg = reply["choices"][0]["message"]
         calls = msg.get("tool_calls") or []
         if not calls:
+            answer = msg.get("content") or ""
             with open(os.path.join(out, "answer"), "w", encoding="utf-8") as f:
-                f.write(msg.get("content") or "")
-            stream.write({"type": "end", "session_id": reply.get("id", "s"), "turns": turns})
+                f.write(answer)
+            done = {"type": "end", "session_id": reply.get("id", "s"), "turns": turns}
+            if "report-file" in features:
+                lies = mutant == "end-report-lies"
+                done["report"] = "written" if lies else _report_file(out, prompt, answer)
+            stream.write(done)
             return 0
         messages.append(msg)
         for c in calls:

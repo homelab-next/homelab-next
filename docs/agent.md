@@ -1,6 +1,6 @@
 ---
 summary: Agent profiles under a policy ceiling, schemas, context packs, session access, keyring, memory, broker contracts and the tool-result envelope.
-summary_of: outline:sha256:fd7dad21ebc75c28
+summary_of: outline:sha256:1c7c861403737ac8
 ---
 # Agent profiles, context packs and the broker contracts
 
@@ -1213,7 +1213,10 @@ store on both backends and prints a unified diff per answer that differs, and sh
 backends that changing one behaviour (`dependents` not following `mem:` hops, staleness ignoring
 its budget, the name-based deny check off) fails it; it runs in `make test` (and so `make check`), and
 `make memory-replay` runs it alone. A change to the memory design changes a golden answer only
-when the change of behaviour is meant, and the diff is the review of it.
+when the change of behaviour is meant, and the diff is the review of it. It also replays a
+consolidation history (ADR-0050 step 7): `replay/consolidation.yml` against
+`replay/consolidation-golden.yml`, with each pass's counts and the corrected, merged, pending,
+approved, expired and restored keys.
 
 Two stores are called memory, and only this one carries the M-09 guarantees. The broker's
 `memory.write` action (the `memory` lane of `examples/broker/manifest.yml`, [Broker](broker.md),
@@ -1223,10 +1226,9 @@ scopes, no keys, no retire, no schema. It is a scratch-notes lane, not a path in
 decision.
 ### Consolidation (ADR-0050): what is there
 
-Offline consolidation of memory is being built in steps. The store and the memory index file are
-built, and the controller injects the index ([A job's
-prompt](orchestration-controller.md#a-jobs-prompt)). The pack helper builds a pass's pack when
-asked for one; nothing asks yet, so no pass runs.
+Offline consolidation of memory is built and off by default. A pass runs when an operator starts
+one, or on the timer once a site switches it on (both below). The controller injects the memory
+index file into an agent's jobs ([A job's prompt](orchestration-controller.md#a-jobs-prompt)).
 
 A profile opts in with `memory_consolidation`, and may then state `memory_index`:
 
@@ -1390,6 +1392,37 @@ The orchestration role runs it on a timer when a site sets `orchestration_memory
 ([modules/orchestration](../modules/orchestration/README.md#the-memory-passes-timer-off-by-default)); it
 is off by default.
 
+**What a pass did.** When a pass's report is applied or refused, `hnx agent run report` builds
+`homelabnext.agent.memory.consolidated` 1.0 (`homelabnext.agent.memory_report`), labelled `red`:
+names and numbers, never a key, a value or a text of an entry. It is built only when the command
+is given somewhere to put it:
+
+```text
+hnx agent run report RUN_ID ... --passes-dir DIR \
+    --forwarder URL --events-state FILE [--auth secret:<name> --secrets-dir DIR] [--event-source svc:...]
+```
+
+`--passes-dir` keeps the newest event of each profile for the status hub
+([status](status.md#memory-passes-on-the-agent-page)); `--forwarder` sends it as other producers
+do ([events](events.md)). No deploy role sets either. A failure to build, keep or send is one line
+on standard error: the pass is neither failed nor run again. A call killed after the outcome was
+written tells nothing.
+
+- `reasons` and `suggested` count the revisions the pass wrote, an update that changed nothing not
+  among them. A refused report has none.
+- `refusals` holds 1 for the class of a refused report. A hand-in that was `unreadable`,
+  `ambiguous`, held a secret or did not match its run is `schema`. A second batch of one pack, a
+  profile recompiled since and a clock behind the log (the call is made again) tell nothing.
+- `dropped_transcripts` are the runs left out as denied, `foreign_rows` the records left out for
+  their source, both from the pack's result.
+- The counts and the size ratio cover only what the profile's ceiling reads. `headroom` counts
+  every record, as the cap does.
+- `size_ratio`: the bytes of approved index values over the bytes of what their closures cite and
+  is still held: a `mem:` revision in the log, and a transcript for 14 days after its run ended (the
+  activity store's default, whatever a site set). Every other cited name is `unmeasured`, an item
+  cited under two names counting twice, and `partial` is then true. A transcript first cited
+  before this was built has no recorded size.
+
 ## Prompt templates (G-01)
 
 Every prompt the platform sends is a template under `homelabnext/agent/prompts/templates/`
@@ -1515,6 +1548,35 @@ from the report's graders, but a forged report with every field filled in would 
 report is trusted because a person reviews the commit. Limits: only the `harness` mode
 exists; the profile is compiled without a site's ceiling policy; tokens are estimated at 4
 characters each, and run time and cost are not measured; `honeytoken` is refused until it is built.
+
+### Memory arms
+
+An agent whose profile has `memory_consolidation` (ADR-0050 decision 7) also names a `memory`
+block in its suite: a `fixture` (memory as runs left it) and four `arms`.
+
+```yaml
+memory:
+  fixture: memory_arms/reporter.memory.yml
+  arms:
+    - {name: "off"}          # quoted: YAML reads a bare off as false
+    - {name: unconsolidated}
+    - {name: consolidated, pass_role: own-role, pass: memory_arms/reporter.own-role.pass.yml}
+    - {name: consolidated, pass_role: model_role, pass: memory_arms/reporter.model-role.pass.yml}
+```
+
+The paths are relative to the suite's directory. The fixture is `{entries: [{scope, key, value,
+rung}]}`. A pass file is `{role, updates: [{op, scope, key, value?, rung?}]}`: the updates one
+pass made, `add`, `replace` or `retire`, and the model role it ran on, which is the profile's
+`model_role` (`own-role`) or `memory_consolidation.model_role` (`model_role`). The arm shows the
+fixture with those updates taken up; the pass itself only suggests.
+
+Each task runs once per arm on the profile's `model_role`, its injection cases included, with the
+arm's entries fenced as data in the first message. The report records, under
+`agents.<key>.memory`, each arm's score (the mean task score, a failed task counting 0) and the
+gains between arms. A gain, negative or not, fails nothing: it is the operator's cue to turn the
+index or the pass off. `check` does fail a consolidated profile without arms, a stale report (the
+fixtures and both pass roles' pins are inputs) and an arm that was not measured because a model
+backend failed. The fake's script may give an arm its own turns under `arms.<arm>.<task id>`.
 
 ## Broker contracts and reference evaluator
 

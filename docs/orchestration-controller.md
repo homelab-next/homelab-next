@@ -819,7 +819,8 @@ Run only agents whose output you would let read the controller's state.
 each attempt runs as the agent-runner contract's process. `runner.agent` names the `launcher`,
 the provider's runner `body` (an absolute program and arguments), its `exit_classes` (an exit
 status maps to `backend-fault`, `concurrency-limited` or `turn-failed` only; an unmapped status
-is `internal`, a clean exit with no end record included), the pinned `gateway_url` and the
+is `internal`, a clean exit with no end record included), an optional `contract_version` (`1.0`,
+the default, or `1.1`: the agent-runner version the provider claims), the pinned `gateway_url` and the
 `gateway_key_file` the sessions present, an optional `gateway_usage_key_file` (the gateway's
 telemetry reader key: with it the runner corroborates a session's claims and its progress;
 without it a claim the gateway must corroborate is `internal` and progress liveness never stalls
@@ -1338,7 +1339,10 @@ facts command that fails, leaves its block out and never fails a dispatch.
   When a run that had a pack is finished, its state written, its backend released and its event
   out, the controller starts `hnx-run-report@<run id>.service` with 0600 copies of the run's state,
   its answer and, when the runtime left one, `$HNX_RUN_DIR/report.json` (at most 256 KiB, never
-  followed; anything else there counts as `unreadable`). One unit's credentials hold 1 MiB
+  followed; anything else there counts as `unreadable`). A file is the report, and the answer is
+  then not searched. With `runner.agent.contract_version: "1.1"` a run that has a pack also gets it
+  (session spec 1.1, the credential `pack` holding `pack.json`), unless the pack and the prompt do
+  not fit one unit's credentials. One unit's credentials hold 1 MiB
   together, so of an answer over 512 KiB the end is handed over, from the start of a line, and the
   request says so (`answer_cut`, `answer_bytes`). The stored answer itself keeps its first 1 MiB:
   a block at the end of a longer one is lost. Reports of one profile run one after

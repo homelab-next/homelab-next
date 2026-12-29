@@ -1,0 +1,132 @@
+# SPDX-License-Identifier: Apache-2.0
+# The answers to consolidation.yml (ADR-0050 plan step 7): each pass's counts, each question's entries.
+pass-1:
+  reasons:
+    confirmed: 2
+  suggested: 0
+  pending: 0
+  expired: 0
+confirmed:
+  approved:
+    status: live
+    value: page the on-call
+    rung: note
+    shown: null
+  pending:
+    status: live
+    value: reports go on Monday
+    rung: note
+    shown: null
+pass-2:
+  reasons:
+    promoted: 2
+  suggested: 0
+  pending: 2
+  expired: 0
+approved-and-pending:
+  approved:
+    status: live
+    value: page the on-call
+    rung: index
+    shown: page the on-call
+  pending:
+    status: live
+    value: reports go on Monday
+    rung: note
+    shown: null
+pass-3:
+  reasons:
+    corrected: 1
+    merged: 1
+  suggested: 2
+  pending: 1
+  expired: 0
+suggested:
+  corrected:
+    status: live
+    value: disk is sda
+    rung: hypothesis
+    shown: null
+  merged-a:
+    status: live
+    value: host is example.com
+    rung: hypothesis
+    shown: null
+  merged-b:
+    status: live
+    value: 'host: example.com'
+    rung: hypothesis
+    shown: null
+corrected-and-merged:
+  corrected:
+    status: live
+    value: disk is sdb
+    rung: hypothesis
+    shown: null
+  merged-a:
+    status: live
+    value: host is example.com
+    rung: hypothesis
+    shown: null
+  merged-b:
+    status: retired
+    value: 'host: example.com'
+    rung: null
+    shown: null
+pass-4:
+  reasons:
+    contradicted: 1
+  suggested: 1
+  pending: 1
+  expired: 0
+retired:
+  restored:
+    status: retired
+    value: port is 25
+    rung: null
+    shown: null
+retract:
+- restored
+restored:
+  restored:
+    status: live
+    value: port is 25
+    rung: hypothesis
+    shown: null
+  merged-b:
+    status: retired
+    value: 'host: example.com'
+    rung: null
+    shown: null
+pass-5:
+  reasons:
+    corrected: 1
+  suggested: 0
+  pending: 1
+  expired: 3
+expired:
+  approved:
+    status: live
+    value: page the on-call
+    rung: index
+    shown: page the on-call
+  corrected:
+    status: retired
+    value: disk is sdb
+    rung: null
+    shown: null
+  merged-a:
+    status: retired
+    value: host is example.com
+    rung: null
+    shown: null
+  restored:
+    status: retired
+    value: port is 25
+    rung: null
+    shown: null
+  later:
+    status: live
+    value: written after two weeks
+    rung: hypothesis
+    shown: null

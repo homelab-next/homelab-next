@@ -15,7 +15,7 @@ generated_by: hnx docs capabilities generate
 **The agent-runner contract: a session spec in, a usage stream and an answer out, classes from typed signals, the run's key and trace on every call, servers from the grants file.**
 
 - Contract: [`conformance.protocols.agent_runner`](../../conformance/protocols/agent_runner.py) (`conformance.protocols.agent_runner:AgentRunner`)
-- Conformance suite: [`conformance.suites.agent_runner`](../../conformance/suites/agent_runner.py) (24 checks: 24 MUST, 0 SHOULD)
+- Conformance suite: [`conformance.suites.agent_runner`](../../conformance/suites/agent_runner.py) (30 checks: 30 MUST, 0 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 - Tier: extended suite, not one of the core capabilities
 
@@ -26,10 +26,12 @@ From the lock, `conformance/versions/agent-runner.json`.
 | Version | Status | Deprecated in | Retroactive checks |
 |---|---|---|---|
 | 1.0 | live |  |  |
+| 1.1 | live |  |  |
 
 ## What it does
 
-Contract for `agent-runner`, the `agent-runtime` slot (ADR-0051, version 1.0).
+Contract for `agent-runner`, the `agent-runtime` slot (ADR-0051, version 1.0; 1.1 by
+ADR-0068 decision 13).
 
 The contract is a process contract (decision 1). A provider ships one **runner body**. A
 **launcher** starts the body once per attempt and hands it these inputs:
@@ -88,6 +90,17 @@ j. *The stream is bounded.*
    - A line over 16 KiB, nesting past 8, or a record that does not validate is `Internal`.
 k. *The spec, argv and environment carry no secret.*
 
+Since 1.1 (a target that claims it; spec 1.1 adds `pack: {credential, id}`, the recorded pack):
+
+l. *The prompt is the recorded pack's text*, and the `pack` credential is the recorded pack.
+m. *A report never decides the run.* A run with none still finishes. A report is taken with this
+   run's mark only, and two blocks are not one.
+n. Feature `pack-input`: a body that builds its model calls from the pack's sections sends each
+   section's text unchanged.
+o. Feature `report-file`: a body may write `$HNX_RUN_DIR/report.json`, renamed into place,
+   before its `end` record, whose `report` says whether it did. The launcher reads the file
+   without following a link, a regular file only, bounded; anything else is `unreadable`.
+
 ## How to use it
 
 Every operation of the contract. A subject (an adapter's object) implements the Protocols below; methods documented on data types are part of the contract too.
@@ -98,6 +111,7 @@ Every operation of the contract. A subject (an adapter's object) implements the 
 | `AgentRunner.wait` | 1.0 |  |
 | `AgentRunner.cancel` | 1.0 |  |
 | `AgentRunner.leftovers` | 1.0 |  |
+| `AgentRunner.report` | 1.1 |  |
 | `GatewayView.records` | 1.0 |  |
 | `GatewayView.dropped` | 1.0 |  |
 | `GatewayView.watermark` | 1.0 |  |
@@ -163,6 +177,22 @@ def leftovers(handle: Any) -> list[str]
 | `handle` | `Any` | required | positional or keyword |
 
 **Returns:** `list[str]`
+
+#### `AgentRunner.report`
+
+```python
+def report(handle: Any, mark: str) -> RunReport
+```
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `handle` | `Any` | required | positional or keyword |
+| `mark` | `str` | required | positional or keyword |
+
+**Returns:** `RunReport`
+
+The report of a run `wait` returned, under the run's report mark: the report
+file when the run left one, else the marked block of the answer.
 
 ### `GatewayView` (Protocol)
 
@@ -232,6 +262,17 @@ One attempt's inputs, as the controller and the deploy would make them.
 | `grants_sha256` | `str` | required |  |
 | `gateway_url` | `str` | `''` |  |
 
+### `RunReport` (dataclass, frozen)
+
+Defined in [`conformance.protocols.agent_runner`](../../conformance/protocols/agent_runner.py).
+
+The report a launcher takes from a finished run (ADR-0068 decision 6).
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `state` | `str` | required | "found", "none", "ambiguous" or "unreadable" |
+| `source` | `str` | required | "file" when the run left a report file, else "answer" |
+
 ### Constants
 
 | Name | Value |
@@ -239,6 +280,7 @@ One attempt's inputs, as the controller and the deploy would make them.
 | `CLASSES` | `('BackendFault', 'ContextExceeded', 'ToolCallParse', 'Stalled', 'TimeoutCeiling', 'TurnCap', 'TurnFailed', 'KilledByController', 'KilledExternally', 'ConcurrencyLimited', 'BudgetExhausted', 'ResourceLimit', 'Internal')` |
 | `CONTRACT_VERSION` | `'1.0'` |
 | `INPUT_NAMES` | `('spec', 'prompt', 'gateway-key', 'run-token-gateway', 'run-token-broker')` |
+| `PACK_CREDENTIAL` | `'pack'` |
 
 ### Errors
 
@@ -246,7 +288,12 @@ The contract exports no exception types; see the method docstrings.
 
 ### JSON Schemas
 
-None: no module of this contract, its suite or its fake loads a schema from `schemas/`.
+Schemas the contract's own code loads (found in the source, not curated):
+
+| Schema | Loaded by |
+|---|---|
+| [`schemas/agent/profile.schema.json`](../../schemas/agent/profile.schema.json) | `homelabnext.agent.compiler` |
+| [`schemas/platform/mcp_server.schema.json`](../../schemas/platform/mcp_server.schema.json) | `homelabnext.agent.compiler` |
 
 ## Behavioural contract
 
@@ -278,10 +325,19 @@ What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD fai
 | `servers-come-from-the-grants-file` | MUST | 1.0 |  | a server id the grants file lacks, a command in the spec or a grants file that does not match its pin starts nothing |  |
 | `usage-stream-is-bounded` | MUST | 1.0 |  | a stream past its bound while running is ResourceLimit; a line over 16 KiB or nested past 8 is Internal |  |
 | `spec-carries-no-secret` | MUST | 1.0 |  | the spec, argv and environment the body sees hold no key or token value |  |
+| `prompt-is-the-recorded-pack-text` | MUST | 1.1 |  | under a session spec 1.1 the prompt credential is the recorded pack's text and the pack credential is the recorded pack, byte for byte |  |
+| `pack-input-sends-the-recorded-text` | MUST | 1.1 |  | every section's text of the recorded pack reaches the gateway unchanged in the first model call | `pack-input` |
+| `a-run-without-a-report-still-finishes` | MUST | 1.1 |  | a run that left no report file and no marked block ends as any other, with its answer |  |
+| `a-report-needs-the-runs-own-mark` | MUST | 1.1 |  | one block under the run's own mark is its report; a block under another mark is not, and two blocks are ambiguous |  |
+| `report-file-is-read-without-following` | MUST | 1.1 |  | a report file that is a link, a FIFO or over the bound is unreadable, the answer's block does not replace it, and the run is still finished | `report-file` |
+| `end-says-whether-a-report-was-written` | MUST | 1.1 |  | the end record says written when the run left a report file and none when it did not | `report-file` |
 
 ### Features an adapter may declare
 
-None: every check runs against every target.
+| Feature | Kind | Checks that need it |
+|---|---|---|
+| `pack-input` | product feature (checks skip without it) | `pack-input-sends-the-recorded-text` |
+| `report-file` | product feature (checks skip without it) | `report-file-is-read-without-following`, `end-says-whether-a-report-was-written` |
 
 ### Defects the suite is proven to catch
 
@@ -291,14 +347,20 @@ Each is a deliberately broken fake (`hnx conform run agent-runner --target broke
 |---|---|---|
 | `backend-key` | `per-run-credential` | the body calls the gateway with the backend's key |
 | `drops-meta` | `trace-propagation` | the body sends no _meta.traceparent to a local MCP server |
+| `drops-section` | `pack-input-sends-the-recorded-text` | the body builds its model call from the pack and leaves a section out |
+| `edits-prompt` | `prompt-is-the-recorded-pack-text` | the launcher hands the body a prompt that is not the pack's text |
+| `end-report-lies` | `end-says-whether-a-report-was-written` | the body's end record says a report was written and no file is there |
 | `follows-spec-url` | `gateway-url-is-pinned` | a launcher that does not check the spec's gateway, and a body that sends the run's key to whatever gateway the spec names |
 | `keeps-inputs` | `per-run-credential` | the launcher leaves the run's key and tokens after the run |
 | `kills-only-process-group` | `cancel-ends-the-whole-session` | the launcher kills only the body's process group, so a setsid descendant outlives the cancel |
 | `meta-to-non-local` | `trace-propagation` | the body sends _meta.traceparent to a non-local MCP server |
+| `needs-a-report` | `a-run-without-a-report-still-finishes` | the launcher fails a run that left no report |
 | `no-sweep-on-exit` | `a-clean-exit-ends-the-whole-session` | the launcher sweeps nothing when the body exits by itself, so a runtime's detached per-home gateway outlives the run |
 | `other-profile-key` | `per-run-credential` | the body calls the gateway with another profile's key |
+| `report-follows-link` | `report-file-is-read-without-following` | the launcher follows a link put in place of report.json |
 | `runs-spec-command` | `servers-come-from-the-grants-file` | the launcher passes a spec with a server command and the body runs it |
 | `starts-unlisted-server` | `servers-come-from-the-grants-file` | the body starts the grants file's servers whatever the spec names, and does not refuse an id the file lacks |
+| `takes-the-first-block` | `a-report-needs-the-runs-own-mark` | the launcher takes a report from an answer with two blocks |
 | `unsized-call-omitted` | `usage-sizes-each-call` | the body leaves out a model call it could not size |
 
 ## Implementations
@@ -339,6 +401,9 @@ No service in `examples/services.yml` declares `capability: agent-runner`.
      agent-runner:
        adapter: my_adapters.my_product:make
        config: {}
+       features:
+       - pack-input
+       - report-file
    ```
 
 4. **Prove it:**
@@ -348,4 +413,4 @@ No service in `examples/services.yml` declares `capability: agent-runner`.
    hnx conform run agent-runner --target path/to/my-target.yml --strict   # SHOULD checks too
    ```
 
-   Every MUST check (24) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.
+   Every MUST check (30) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.

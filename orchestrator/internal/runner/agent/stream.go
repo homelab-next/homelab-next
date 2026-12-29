@@ -149,7 +149,7 @@ func countCalls(raw []byte) int {
 	return n
 }
 
-// validRecord holds rec to schemas/runner/usage_record.schema.json 1.0: closed shapes per type,
+// validRecord holds rec to schemas/runner/usage_record.schema.json 1.2: closed shapes per type,
 // names and numbers only.
 func validRecord(rec map[string]any) bool {
 	allowed := func(keys ...string) bool {
@@ -202,7 +202,8 @@ func validRecord(rec map[string]any) bool {
 	case "signal":
 		return allowed("type", "signal") && enum("signal", true, "backend_absent")
 	case "end":
-		return allowed("type", "session_id", "turns", "budget_exhausted", "class") &&
+		return allowed("type", "session_id", "turns", "budget_exhausted", "class", "report") &&
+			enum("report", false, "written", "none") &&
 			str("session_id", sessionRe, false) && count("turns", true) &&
 			enum("budget_exhausted", false, "input_tokens", "output_tokens", "cost_usd", "tool_calls") &&
 			enum("class", false, "ContextExceeded", "ToolCallParse", "TurnCap", "ConcurrencyLimited", "Stalled")
