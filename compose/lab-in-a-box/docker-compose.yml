@@ -281,8 +281,8 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
-    mem_limit: 208m  # measured peak 36 MB (cgroup memory.peak, swapless, over a full lab-smoke, 2026-11-11)
-    memswap_limit: 208m  # = mem_limit: no swap headroom, same result with or without host swap
+    mem_limit: 160m  # measured peak 46 MB (cgroup memory.peak, swapless, over a full lab-smoke, 2026-12-29)
+    memswap_limit: 160m  # = mem_limit: no swap headroom, same result with or without host swap
     networks:
       lab:
         aliases: [secrets.svc.example.internal]
@@ -480,8 +480,10 @@ services:
       interval: 2s
       timeout: 5s
       retries: 30
-    mem_limit: 48m  # measured peak 35 MB
-    memswap_limit: 48m  # = mem_limit: no swap headroom, same result with or without host swap
+    # idle it holds ~43 MB (~35 MB before runs, decoys and fleet actions joined the broker); the
+    # rest of the peak is its requests and the health check's own process
+    mem_limit: 80m  # measured peak 53 MB (as above, 2026-12-29), where 48m OOM-killed the broker
+    memswap_limit: 80m  # = mem_limit: no swap headroom, same result with or without host swap
 
   status-hub:
     <<: [*restart, *hardened]
@@ -504,8 +506,8 @@ services:
       interval: 2s
       timeout: 5s
       retries: 30
-    mem_limit: 64m  # measured peak 42 MB
-    memswap_limit: 64m  # = mem_limit: no swap headroom, same result with or without host swap
+    mem_limit: 80m  # measured peak 55 MB (as above, 2026-12-29)
+    memswap_limit: 80m  # = mem_limit: no swap headroom, same result with or without host swap
     networks:
       lab:
         aliases: [status-hub.svc.example.internal]
@@ -552,7 +554,8 @@ services:
       timeout: 5s
       retries: 30
     # the scenario holds the MCP client and server (~65 MB each) plus one CLI: ~150-156 MB,
-    # measured on a swapless host (2026-11-11), where 144m OOM-killed the server
+    # measured on a swapless host (2026-11-11), where 144m OOM-killed the server; the container's
+    # peak over a full lab-smoke was 170 MB on 2026-12-29
     mem_limit: 192m
     memswap_limit: 192m  # = mem_limit: no swap headroom, same result with or without host swap
     networks:
