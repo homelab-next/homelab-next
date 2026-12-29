@@ -8,8 +8,9 @@ a live 2.4.29 instance (``conformance/fakes/iris_api.py`` is the loopback stand-
 Mapping (the contract's words -> the product's):
 
 * an *alert* is a product alert.  ``new`` is the product's New, Assigned, In progress and Pending
-  (no human has dispositioned it); ``promoted`` is Escalated (a case exists); ``dismissed`` is
-  Closed or Merged.  The dedup key is the alert's ``alert_source_ref`` (a tag of its hash lets the
+  (no human has dispositioned it); ``promoted`` is Escalated, or Closed or Merged with a case
+  linked (a case exists: the product closes a case's alerts with it and makes them Merged when it
+  is reopened); ``dismissed`` is Closed or Merged with no case.  The dedup key is the alert's ``alert_source_ref`` (a tag of its hash lets the
   product's tag filter find it) and the collapse count is ``alert_context.hnx_count``.  A dismissal
   reason is ``alert_context.hnx_reason`` and the alert's note.
 * promotion is the product's *escalate* call; a *case* is the product's case.  ``open`` is its state
@@ -25,6 +26,11 @@ that open the same new key within one round trip can leave two alerts (one write
 alert-intake service, is the supported shape); an alert changed by a person in the web interface is
 read back by its product status; a closed case rejects a note here, not in the product.
 
+Export and import (feature ``portable``, off unless the target sets ``portable``) are in
+``cases_iris_portable.py``, which says what they move; it is imported only when asked for and needs
+the ``homelabnext`` package.  Its settings: ``disposable``, ``allow_removal``,
+``allow_empty_export``, ``export_ceiling``.
+
 Settings: ``base_url`` (else ``HNX_ENDPOINT_CASE_MANAGEMENT``, never a default), ``credential`` (``secret:<name>``,
 read from ``HNX_SECRET_<NAME>`` at every request), ``ca_file`` (the lab CA), ``customer_id``
 (default 1), ``timeout``.
@@ -32,6 +38,7 @@ read from ``HNX_SECRET_<NAME>`` at every request), ``ca_file`` (the lab CA), ``c
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -93,9 +100,12 @@ def _credential_reader(ref: Any) -> Callable[[], str]:
 
 
 NOTE_DIR = "hnx"
+#: the longest note title the product takes; a longer one is HTTP 500
+NOTE_TITLE_MAX = 155
 RESOLUTION_DIR = "hnx-resolution"
 _NEW_STATUSES = ("New", "Assigned", "In progress", "Pending")
-_DISMISSED_STATUSES = ("Closed", "Merged")
+#: the alert is dismissed, or promoted when a case is linked
+_CLOSED_STATUSES = ("Closed", "Merged")
 _NAME_PREFIX = re.compile(r"^#\d+\s+-\s+")
 _NEXT = {"open": ("in_progress", "closed"), "in_progress": ("closed",), "closed": ("open",)}
 _STATE_TO_STATUS = {"In progress": "in_progress", "Closed": "closed"}
@@ -232,9 +242,9 @@ class IrisCases:
         status_name = (doc.get("status") or {}).get("status_name", "")
         context = doc.get("alert_context") if isinstance(doc.get("alert_context"), dict) else {}
         cases = doc.get("cases") or []
-        if status_name == "Escalated":
+        if status_name == "Escalated" or (status_name in _CLOSED_STATUSES and cases):
             status = "promoted"
-        elif status_name in _DISMISSED_STATUSES:
+        elif status_name in _CLOSED_STATUSES:
             status = "dismissed"
         else:
             status = "new"
@@ -404,25 +414,36 @@ class IrisCases:
         elif status == "new":
             names = _NEW_STATUSES
         elif status == "promoted":
-            names = ("Escalated",)
+            names = ("Escalated", *_CLOSED_STATUSES)
         elif status == "dismissed":
-            names = _DISMISSED_STATUSES
+            names = _CLOSED_STATUSES
         else:
             return []
         out: dict[str, Alert] = {}
         for name in names or (None,):
+            query: dict[str, Any] = {"sort": "asc"}
+            if name:
+                query["alert_status_id"] = self._alert_status_id(name)
             page = 1
             while True:
-                params = {"page": page, "per_page": 100, "sort": "asc"}
-                if name:
-                    params["alert_status_id"] = self._alert_status_id(name)
+                params = {**query, "page": page, "per_page": 100}
                 data = self._ok("GET", "/alerts/filter?" + urllib.parse.urlencode(params)) or {}
                 for doc in data.get("alerts", []):
                     out[str(doc["alert_id"])] = self._alert(doc)
                 if not data.get("next_page"):
                     break
                 page = int(data["next_page"])
-        return sorted(out.values(), key=lambda a: int(a.id))
+            # The product orders pages by the event time, which alerts share, so one can be on no
+            # page.  The ids alone are short enough for one answer: read each that is missing.
+            params = {**query, "fields": "alert_id", "per_page": 1_000_000}
+            data = self._ok("GET", "/alerts/filter?" + urllib.parse.urlencode(params)) or {}
+            for row in data.get("alerts", []):
+                ident = str(row["alert_id"])
+                if ident not in out:
+                    with contextlib.suppress(NotFound):  # removed since
+                        out[ident] = self._alert(self._raw_alert(ident))
+        found = (a for a in out.values() if status in (None, a.status))
+        return sorted(found, key=lambda a: int(a.id))
 
     def promote(self, alert_id: str, title: str | None = None) -> Case:
         doc = self._raw_alert(alert_id)
@@ -498,7 +519,9 @@ class IrisCases:
         doc = self._raw_case(case_id)
         n = int(doc["case_id"])
         status = self._case_status(doc)
-        linked = self._ok("GET", "/alerts/filter?" + urllib.parse.urlencode({"case_id": n})) or {}
+        # only the ids, and no page: the product's own page is 10 alerts
+        query = {"case_id": n, "fields": "alert_id", "per_page": 1_000_000}
+        linked = self._ok("GET", "/alerts/filter?" + urllib.parse.urlencode(query)) or {}
         resolution = None
         if status == "closed":
             last = self._notes(n, RESOLUTION_DIR)
@@ -524,7 +547,7 @@ class IrisCases:
 
     def _add_note(self, n: int, directory: str, title: str, text: str) -> None:
         body = {
-            "note_title": title[:250],
+            "note_title": title[:NOTE_TITLE_MAX],
             "note_content": text,
             "directory_id": self._directory_id(n, directory),
         }
@@ -561,11 +584,16 @@ class IrisCases:
         return self.get_case(case_id)
 
 
+_PORTABLE_SETTINGS = ("disposable", "allow_removal", "allow_empty_export", "export_ceiling")
+
+
 def make(**config: Any) -> IrisCases:
     """An :class:`IrisCases` from the settings in the module doc (``recorded_fake: true``: a fresh
     loopback instance of the recorded API, for the target file and the tests)."""
     if config.pop("recorded_fake", False):
-        return make_recorded()
+        return make_recorded(**config)
+    portable = config.pop("portable", False)
+    safety = [config.pop(k, None) for k in _PORTABLE_SETTINGS]
     unknown = sorted(set(config) - {"base_url", "credential", "ca_file", "customer_id", "timeout"})
     if unknown:
         raise ValueError(f"cases adapter: unknown setting(s) {', '.join(unknown)}")
@@ -574,16 +602,28 @@ def make(**config: Any) -> IrisCases:
         raise ValueError(
             "no endpoint: base_url, or HNX_ENDPOINT_CASE_MANAGEMENT (there is no default)"
         )
-    return IrisCases(
+    cls, guard = _portable_class() if portable is True else (IrisCases, None)
+    store = cls(
         base,
         token=_credential_reader(config.get("credential")),
         ca_file=config.get("ca_file"),
         customer_id=int(config.get("customer_id", 1)),
         timeout=float(config.get("timeout", 20.0)),
     )
+    if guard:
+        guard(store, *safety)
+    return store
 
 
-def make_recorded(**_: Any) -> IrisCases:
+def _portable_class() -> tuple[type[IrisCases], Callable[..., None]]:
+    """Loaded when asked for: a machine with this file and the contract alone runs the rest."""
+    from ._portable import guards
+    from .cases_iris_portable import PortableIrisCases
+
+    return PortableIrisCases, guards
+
+
+def make_recorded(*, portable: bool = False, **safety: Any) -> IrisCases:
     """The adapter on a fresh loopback instance of the recorded API (``conformance.fakes.iris_api``), stopped when the
     harness closes the subject: what the module's conformance run and its tests use."""
     try:
@@ -593,7 +633,10 @@ def make_recorded(**_: Any) -> IrisCases:
             "the recorded cases fake needs a source checkout (conformance/fakes)"
         ) from exc
 
+    cls, guard = _portable_class() if portable is True else (IrisCases, None)
     fake = FakeIris().start()
-    store = IrisCases(fake.url, token=lambda: TOKEN)
+    store = cls(fake.url, token=lambda: TOKEN)
+    if guard:
+        guard(store, *(safety.get(k) for k in _PORTABLE_SETTINGS))
     store.close = fake.stop  # type: ignore[method-assign]
     return store

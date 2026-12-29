@@ -368,8 +368,9 @@ a live 2.4.29 instance (`conformance/fakes/iris_api.py` is the loopback stand-in
 Mapping (the contract's words -> the product's):
 
 * an *alert* is a product alert.  `new` is the product's New, Assigned, In progress and Pending
-  (no human has dispositioned it); `promoted` is Escalated (a case exists); `dismissed` is
-  Closed or Merged.  The dedup key is the alert's `alert_source_ref` (a tag of its hash lets the
+  (no human has dispositioned it); `promoted` is Escalated, or Closed or Merged with a case
+  linked (a case exists: the product closes a case's alerts with it and makes them Merged when it
+  is reopened); `dismissed` is Closed or Merged with no case.  The dedup key is the alert's `alert_source_ref` (a tag of its hash lets the
   product's tag filter find it) and the collapse count is `alert_context.hnx_count`.  A dismissal
   reason is `alert_context.hnx_reason` and the alert's note.
 * promotion is the product's *escalate* call; a *case* is the product's case.  `open` is its state
@@ -384,6 +385,11 @@ Limits of the product, not of this adapter: the dedup read-then-bump is not atom
 that open the same new key within one round trip can leave two alerts (one writer, the
 alert-intake service, is the supported shape); an alert changed by a person in the web interface is
 read back by its product status; a closed case rejects a note here, not in the product.
+
+Export and import (feature `portable`, off unless the target sets `portable`) are in
+`cases_iris_portable.py`, which says what they move; it is imported only when asked for and needs
+the `homelabnext` package.  Its settings: `disposable`, `allow_removal`,
+`allow_empty_export`, `export_ceiling`.
 
 Settings: `base_url` (else `HNX_ENDPOINT_CASE_MANAGEMENT`, never a default), `credential` (`secret:<name>`,
 read from `HNX_SECRET_<NAME>` at every request), `ca_file` (the lab CA), `customer_id`

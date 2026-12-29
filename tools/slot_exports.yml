@@ -8,7 +8,8 @@ slots:
   automation: 'reference: the slot is provisional (no contract), so nothing can add export/import_'
   backup: 'reference: the backup protocol has no export/import_ yet'
   broker: 'reference: the broker protocol has no export/import_ yet'
-  cases: 'adapter: PortableCaseStore (conformance.fakes.portable) — IRIS-aligned JSONL'
+  cases: 'adapter: PortableCaseStore (conformance.fakes.portable) — IRIS-aligned JSONL; on a product,
+    the adapter homelabnext.conform.adapters.cases_iris: alerts, cases, links and notes'
   chat: 'reference: the slot is provisional (no contract), so nothing can add export/import_'
   case-management: 'reference: the slot is provisional (no contract), so nothing can add export/import_'
   cti-graph: 'reference: the contract only reads (STIX export of a query), so it has no import_; the

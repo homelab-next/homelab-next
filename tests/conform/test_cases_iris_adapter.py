@@ -8,7 +8,7 @@ from __future__ import annotations
 import pytest
 
 from conformance.fakes import iris_api as fake_api
-from conformance.protocols.cases import CasesError, NotFound
+from conformance.protocols.cases import CasesError, InvalidTransition, NotFound
 from homelabnext.conform import testing
 from homelabnext.conform.adapters import cases_iris as cases
 from homelabnext.conform.registry import load_suite
@@ -23,7 +23,7 @@ def store():
 
 def test_the_cases_suite_passes_strict_on_the_recorded_stand_in(monkeypatch):
     monkeypatch.setenv("HNX_CONFORM_TARGET", "cases-iris")
-    # the adapter does not export (feature ``portable``), so those checks are not run on it
+    # export and import are off unless the target sets ``portable`` (test_cases_portable.py)
     optional = {s.id for s in load_suite("cases").specs if "portable" in s.requires}
     for check in testing.check_ids("cases"):
         if check not in optional:
@@ -161,3 +161,34 @@ def test_an_older_event_arriving_late_does_not_move_the_last_time_back(store):
     store.annotate(a.id, {**DETAILS, "time": "2026-01-02T00:00:00Z"})
     store.annotate(a.id, DETAILS)
     assert store._raw_alert(a.id)["alert_context"]["hnx_last_seen"] == "2026-01-02T00:00:00Z"
+
+
+def test_an_alert_of_a_closed_reopened_or_merged_case_stays_promoted(store):
+    """The product closes a case's alerts with it and makes them Merged when it is reopened."""
+    closed, reopened, merged, noise = (store.create_alert("s", t, "low") for t in "abcd")
+    case, other = store.promote(closed.id), store.promote(reopened.id)
+    store._ok("POST", f"/alerts/merge/{merged.id}", {"target_case_id": int(case.id)})
+    store.dismiss(noise.id, "noise")
+    store.set_status(case.id, "closed", resolution="done")
+    store.set_status(other.id, "closed", resolution="done")
+    store.set_status(other.id, "open")
+    linked = [closed.id, reopened.id, merged.id]
+    for ident, held in zip(linked, (case, other, case), strict=True):
+        a = store.get_alert(ident)
+        assert (a.status, a.case_id, a.reason) == ("promoted", held.id, None)
+        assert store.promote(ident).id == held.id
+        with pytest.raises(InvalidTransition):
+            store.dismiss(ident, "late")
+    assert [a.id for a in store.list_alerts("promoted")] == linked
+    assert [a.id for a in store.list_alerts("dismissed")] == [noise.id]
+    assert store.list_alerts("new") == []
+
+
+@pytest.mark.parametrize("status", [None, "new"])
+def test_a_list_holds_every_alert_though_many_share_one_time(status):
+    with fake_api.FakeIris() as fake:
+        store = cases.IrisCases(fake.url, token=lambda: fake_api.TOKEN)
+        made = [store.create_alert("s", f"t{i}", "low").id for i in range(250)]
+        for row in fake._alerts.values():
+            row["alert_source_event_time"] = "2026-12-29T00:00:00"
+        assert [a.id for a in store.list_alerts(status)] == made
