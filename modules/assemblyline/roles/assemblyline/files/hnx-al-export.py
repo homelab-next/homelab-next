@@ -23,6 +23,8 @@ writes only on the guest:
   verdict, services run, start and end in UTC. A summary that already exists is never rewritten.
   With ``triage_log.path`` set it also appends one JSON line per submission first seen running and one
   when it is finished, built from eight checked fields only; nothing else the appliance says is written.
+  Where the CAPE service is on, a new summary and a finished line also carry ``sandbox``: how many
+  files ran in it and how many did not, as numbers and words of this script's own.
 * ``handoff``  pushes the files a submission's score and file type select to the static-analysis
   guest's inbox: ``<sha256>.json`` (sid, sha256, submitted_utc, source) and then ``<sha256>``, by
   rsync over ssh with the dedicated key. A file already sent is recorded and not sent again.
@@ -97,6 +99,80 @@ for sub in ds.submission.stream_search(query, fl="*", as_obj=False, item_buffer_
         break
 """
 
+# What the sandbox (the CAPE service) did with each file of the submissions in HNX_SIDS. It prints
+# numbers and words of its own only; "sandbox" is null without the service, "unknown" when it cannot
+# tell. A file ran only when its result lists processes: the service also gives a clean or an empty
+# result when no analysis took place.
+QUERY_SANDBOX = r"""
+import json, os, re
+from assemblyline.common import forge
+ds = forge.get_datastore()
+PROGRAMS = {
+    "winword": "word", "wordview": "word", "excel": "excel", "powerpnt": "powerpoint",
+    "onenote": "onenote", "acrobat": "pdf-reader", "acrord32": "pdf-reader",
+}
+ABSENT = re.compile(r"unable to find any ([\w.-]+?)\.exe executable", re.IGNORECASE)
+UNMENTIONED = re.compile(r"(image|metadata)/|(text/plain|empty|document/email|document/office/email)\Z")
+
+def sandbox(sid, accepts, rejects):
+    sub = ds.submission.get_if_exists(sid, as_obj=False)
+    files = {f["sha256"] for f in sub.get("files", [])}
+    results, errors = {}, set()
+    for key in sub.get("results", []):
+        sha, service = key.split(".")[:2]
+        files.add(sha)
+        if service == "CAPE":
+            results.setdefault(sha, []).append(key)
+    for key in sub.get("errors", []):
+        sha, service = key.split(".")[:2]
+        files.add(sha)
+        if service == "CAPE":
+            errors.add(sha)
+    count = dict.fromkeys(("ran", "not_run", "no_program", "not_taken", "not_sent"), 0)
+    missing = set()
+    for sha in files:
+        if sha in results:
+            ran, absent = False, set()
+            for key in results[sha]:
+                if key.endswith(".e"):  # an empty result: no section, and no document to read
+                    continue
+                sections = ds.result.get_if_exists(key, as_obj=False)["result"]["sections"]
+                titles = {s["title_text"] for s in sections}
+                if "Processes" in titles and "Sample Did Not Execute" not in titles:
+                    ran = True
+                    continue
+                for s in sections:
+                    if s["title_text"] == "Analysis Errors":
+                        names = ABSENT.findall(str(s.get("body")))
+                        absent.update(PROGRAMS.get(n.lower(), "other") for n in names)
+            count["ran" if ran else "not_run"] += 1
+            if absent and not ran:
+                count["no_program"] += 1
+                missing |= absent
+        elif sha in errors:
+            count["not_run"] += 1
+        else:
+            kind = ds.file.get_if_exists(sha, as_obj=False)["type"]
+            if re.match(accepts, kind) and not (rejects and re.match(rejects, kind)):
+                count["not_sent"] += 1
+            elif not UNMENTIONED.match(kind):
+                count["not_taken"] += 1
+    return {**count, "missing": sorted(missing)}
+
+try:
+    cape = ds.get_service_with_delta("CAPE", as_obj=False)
+except Exception:
+    cape = None
+for sid in json.loads(os.environ["HNX_SIDS"]):
+    block = None
+    if cape and cape.get("enabled"):
+        try:
+            block = sandbox(sid, cape["accepts"], cape.get("rejects"))
+        except Exception:  # a document is gone or has another form: say so, never guess
+            block = "unknown"
+    print(json.dumps({"sid": sid, "sandbox": block}))
+"""
+
 QUERY_FILES = r"""
 import base64, json, os
 from assemblyline.common import forge
@@ -136,6 +212,13 @@ TRIAGE_MAX_LINES = 50
 # reach the appliance in one environment variable, which Linux caps at 128 KiB
 TRIAGE_MAX_RUNNING_KEPT = 2000
 TRIAGE_MAX_SCORE = 1_000_000
+# the state file's form. A state of an older one keeps its running sids and forgets the finished ones,
+# so that the look-back window is logged once more (form 2: finished lines carry ``sandbox``)
+TRIAGE_STATE_FORM = 2
+SANDBOX_PART = 500  # sids a query, well inside one environment variable
+SANDBOX_COUNTS = ("ran", "not_run", "no_program", "not_taken", "not_sent")
+SANDBOX_MAX_COUNT = 100_000
+SANDBOX_PROGRAMS = {"word", "excel", "powerpoint", "onenote", "pdf-reader", "other"}
 
 
 def utc(value: str | None) -> str | None:
@@ -223,6 +306,45 @@ def whole_score(value: object) -> int:
     raise BadField("max_score")
 
 
+def sandbox_ok(block: object) -> bool:
+    """Whether a ``sandbox`` block has exactly its form."""
+    if not isinstance(block, dict) or set(block) != {*SANDBOX_COUNTS, "missing"}:
+        return False
+    if any(
+        type(block[k]) is not int or not 0 <= block[k] <= SANDBOX_MAX_COUNT for k in SANDBOX_COUNTS
+    ):
+        return False
+    missing = block["missing"]
+    if not isinstance(missing, list) or not all(isinstance(m, str) for m in missing):
+        return False
+    if not set(missing) <= SANDBOX_PROGRAMS or missing != sorted(set(missing)):
+        return False
+    return block["no_program"] <= block["not_run"] and bool(missing) == bool(block["no_program"])
+
+
+def sandbox_blocks(compose: str, sids: list[str]) -> dict[str, dict | None]:
+    """What the sandbox did, by sid: its block, or None when that cannot be told. Without a sandbox
+    there is no entry. A failure costs the blocks and nothing else."""
+    blocks: dict[str, dict | None] = {}
+    bad = 0
+    try:
+        for at in range(0, len(sids), SANDBOX_PART):
+            env = {"HNX_SIDS": json.dumps(sids[at : at + SANDBOX_PART])}
+            for row in stream(compose, QUERY_SANDBOX, env, quiet=True):
+                block = row.get("sandbox")
+                if block is None:
+                    continue
+                good = sandbox_ok(block)
+                blocks[str(row.get("sid"))] = block if good else None
+                bad += not good
+    except (SystemExit, OSError, ValueError):  # never the exception's text: it may quote a file
+        print("sandbox: the query failed; written as not known", file=sys.stderr)
+        return dict.fromkeys(sids)
+    if bad:
+        print(f"sandbox: {bad} submission(s) written as not known", file=sys.stderr)
+    return blocks
+
+
 def triage_line(row: dict, running: bool, cfg: dict) -> str:
     """One log line built from the checked fields alone; BadField when any of them fails."""
     sid, sha, account = row.get("sid"), row.get("sha256"), row.get("submitter")
@@ -255,23 +377,30 @@ def triage_line(row: dict, running: bool, cfg: dict) -> str:
         "running": running,
         "account": account if account in cfg["triage_log"]["accounts"] else "other",
     }
+    if not running and "sandbox" in row:
+        payload["sandbox"] = row["sandbox"]  # checked by sandbox_blocks
     return json.dumps({"hnx_triage": payload}, sort_keys=False) + "\n"
 
 
-def triage_state(path: Path) -> dict[str, list[str]]:
+def triage_state(path: Path, say: bool = True) -> dict[str, list[str]]:
     """The sids already logged. A lost or unreadable file is an empty one (lines may repeat)."""
     empty: dict[str, list[str]] = {"running": [], "finished": []}
     if not path.exists():
         return empty
     try:
         doc = json.loads(path.read_text())
-        return {key: [s for s in doc[key] if isinstance(s, str)] for key in empty}
+        state = {key: [s for s in doc[key] if isinstance(s, str)] for key in empty}
+        if doc.get("form") != TRIAGE_STATE_FORM:
+            state["finished"] = []  # logged once more, in the new form
+        return state
     # any other OSError fails the run here, before a line is appended that the state could not record
     except (PermissionError, ValueError, KeyError, TypeError, RecursionError) as exc:
-        cause = type(exc).__name__
-        print(
-            f"triage-log: the state file is unreadable ({cause}), starting empty", file=sys.stderr
-        )
+        if say:
+            cause = type(exc).__name__
+            print(
+                f"triage-log: the state file is unreadable ({cause}), starting empty",
+                file=sys.stderr,
+            )
         return empty
 
 
@@ -314,6 +443,7 @@ def triage_log(
     # finished sids are kept as long as the look-back query returns them: a fixed cap below the
     # window's size would log the same submissions again on every run
     state = {
+        "form": TRIAGE_STATE_FORM,
         "running": ([s for s in state["running"] if s not in finished_now] + new["running"])[
             -TRIAGE_MAX_RUNNING_KEPT:
         ],
@@ -323,6 +453,23 @@ def triage_log(
     for field, count in sorted(dropped.items()):
         print(f"triage-log: {count} line(s) dropped (field={field}, bad form)", file=sys.stderr)
     return sum(dropped.values()), deferred
+
+
+def lines_to_write(cfg: dict, finished_rows: list[dict]) -> set[str]:
+    """The finished submissions that have no line in the triage log yet."""
+    try:
+        done = set(triage_state(Path(cfg["triage_log"]["state_file"]), say=False)["finished"])
+    except OSError:
+        return set()  # triage_run fails on it, loudly
+    sids = set()
+    for row in finished_rows:
+        try:
+            triage_line(row, False, cfg)  # one of a bad form never gets a line
+        except BadField:
+            continue
+        if row["sid"] not in done:
+            sids.add(row["sid"])
+    return sids
 
 
 def triage_run(cfg: dict, finished_rows: list[dict]) -> tuple[int, int]:
@@ -343,11 +490,21 @@ def cmd_results(cfg: dict) -> int:
     written = skipped = left_out = 0
     env = {"HNX_LOOKBACK_DAYS": str(int(cfg["lookback_days"]))}
     logging = bool(cfg.get("triage_log", {}).get("path", ""))
+    rows = list(stream(cfg["compose"], QUERY_RESULTS, env))
     finished: list[dict] = []
-    for row in stream(cfg["compose"], QUERY_RESULTS, env):
-        if logging:
-            keys = ("sid", "sha256", "max_score", "started", "ended", "submitter")
-            finished.append({k: row.get(k) for k in keys})
+    if logging:
+        keys = ("sid", "sha256", "max_score", "started", "ended", "submitter")
+        finished = [{k: row.get(k) for k in keys} for row in rows]
+    # the sandbox is asked only about what this run writes
+    new = {s for row in rows if SID.match(s := str(row.get("sid") or ""))}
+    new = {s for s in new if not (out / f"{s}.json").exists()}
+    if logging:
+        new |= lines_to_write(cfg, finished)
+    blocks = sandbox_blocks(cfg["compose"], sorted(new)) if new else {}
+    for line_row in finished:
+        if (sid := str(line_row["sid"])) in blocks:
+            line_row["sandbox"] = blocks[sid]
+    for row in rows:
         sid = str(row.get("sid") or "")
         if not SID.match(sid):
             continue
@@ -371,6 +528,8 @@ def cmd_results(cfg: dict) -> int:
             "ended_utc": utc(row["ended"]),
             "source": "assemblyline",
         }
+        if sid in blocks:
+            doc["sandbox"] = blocks[sid]
         atomic_write(target, (json.dumps(doc, sort_keys=True, indent=2) + "\n").encode(), 0o600)
         written += 1
     if left_out:

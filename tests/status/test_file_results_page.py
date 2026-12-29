@@ -126,3 +126,159 @@ def test_missing_linked_old_and_future(tmp_path):
     assert "not the present" in old and "score 1500" in old
     assert "not the present" in body(tmp_path, delivered=NOW - 7200)
     assert "still to come" in body(tmp_path, now=NOW - 3600)
+
+
+# ---------------------------------------------------------------- what the sandbox did
+def box(**kw):
+    counts = dict.fromkeys(("ran", "not_run", "no_program", "not_taken", "not_sent"), 0)
+    return {**counts, "missing": [], **kw}
+
+
+WORD = box(not_run=1, no_program=1, missing=["word"])
+PDF = box(ran=2, not_run=1, no_program=1, missing=["pdf-reader"])
+
+
+def sub(n, score=0, sandbox=None, **kw):
+    line = {**LINE, "sid": f"{n:022d}", "sha12": f"{n:012d}", "score": score, **kw}
+    return line if sandbox is None else {**line, "sandbox": sandbox}
+
+
+def test_a_file_without_word_says_not_run_and_nothing_calm(tmp_path):
+    html = body(tmp_path, of(sub(1, 0, WORD)))
+    assert '<div class="hcard warn"><span class="k"><span class="s warn">not run</span>' in html
+    assert "<span>score 0, from the other checks only</span>" in html
+    assert (
+        "<p>1 file was not opened: the sandbox has no Word. "
+        "What it does when opened is not known.</p>" in html
+    )
+    assert "The sandbox could not open 1 of the files below: it has no Word." in html
+    assert "informative" not in html and "safe" not in html
+
+
+def test_a_low_score_with_files_that_ran(tmp_path):
+    html = body(tmp_path, of(sub(1, 18, PDF)))
+    assert "<span>score 18, without what did not run</span>" in html
+    assert (
+        "<p>1 file was not opened: the sandbox has no PDF reader. "
+        "What it does when opened is not known.</p>" in html
+    )
+    assert '<p class="meta">2 files ran in the sandbox.</p>' in html
+    assert "informative" not in html and "safe" not in html
+
+
+@pytest.mark.parametrize(("score", "word"), [(100, "suspicious"), (600, "highly suspicious")])
+def test_a_bad_score_keeps_its_word_beside_not_run(tmp_path, score, word):
+    html = body(tmp_path, of(sub(1, score, WORD)))
+    assert f'<span class="s warn">not run</span> <span class="s warn">{word}</span>' in html
+
+
+@pytest.mark.parametrize("score", [-5, 99])
+def test_below_suspicious_no_verdict_word_stands(tmp_path, score):
+    html = body(tmp_path, of(sub(1, score, WORD)))
+    assert html.count('<span class="s ') == 2  # "not run" and the line at the top
+    assert "informative" not in html and "safe" not in html
+
+
+def test_both_programs_other_and_a_file_without_a_missing_program(tmp_path):
+    both = box(not_run=4, no_program=2, missing=["pdf-reader", "word"], not_taken=1, not_sent=3)
+    html = body(tmp_path, of(sub(1, 0, both)))
+    assert (
+        "2 files were not opened: the sandbox has no Word and no PDF reader. What they do when "
+        "opened is not known. 2 other files did not run in the sandbox; the reason is not known here."
+    ) in html
+    assert (
+        "1 file is of a kind the sandbox does not take; 3 files were not sent to it "
+        "(for example because they came out of a run)."
+    ) in html
+    other = box(not_run=1, no_program=1, missing=["other"])
+    html = body(tmp_path, of(sub(1, 0, other)))
+    assert "the sandbox does not have the program for it. What it does" in html
+    mixed = box(not_run=2, no_program=2, missing=["excel", "other", "word"])
+    html = body(tmp_path, of(sub(1, 0, mixed)))
+    assert "has no Word, no Excel and not the program for it." in html
+    html = body(tmp_path, of(sub(1, 0, box(not_run=1))))
+    assert "<p>1 file did not run in the sandbox; the reason is not known here.</p>" in html
+    assert "could not open" not in html
+
+
+def test_nothing_ran_keeps_the_verdict_word(tmp_path):
+    html = body(tmp_path, of(sub(1, 0, box(not_sent=1))))
+    assert '<span class="s unknown">informative</span>' in html and "not run" not in html
+    assert (
+        '<p class="meta">Nothing of it ran in the sandbox. 1 file was not sent to the sandbox '
+        "(for example because it came out of a run).</p>"
+    ) in html
+    html = body(tmp_path, of(sub(1, 0, box())))
+    assert '<p class="meta">Nothing of it ran in the sandbox.</p>' in html
+    html = body(tmp_path, of(sub(1, 0, box(ran=1, not_sent=2))))
+    assert "1 file ran in the sandbox; 2 files were not sent to it" in html
+    assert "Nothing of it" not in html
+
+
+def test_without_a_block_the_card_is_as_before(tmp_path):
+    html = body(tmp_path, of(sub(1)))
+    assert "sandbox" not in html.split("</p>", 2)[2] and "not run" not in html
+
+
+def test_a_block_that_cannot_be_told_is_said_so(tmp_path):
+    html = body(tmp_path, of({**sub(1), "sandbox": None}, sub(2, 0, WORD)))
+    assert html.count("<p>What the sandbox did with it is not known.</p>") == 1
+    assert "dropped" not in html and "could not open 1 of" in html
+
+
+def test_the_top_line_counts_files_and_names_each_program_once(tmp_path):
+    html = body(tmp_path, of(sub(1, 0, WORD), sub(2, 18, PDF), sub(3, 0, WORD)))
+    assert html.count("could not open") == 1
+    assert "could not open 3 of the files below: it has no Word and no PDF reader." in html
+    assert html.index("could not open") < html.index('class="hcard')
+
+
+def test_the_same_file_that_ran_later_leaves_the_top_line(tmp_path):
+    old = sub(
+        1, 0, WORD, completed_utc="2027-01-15T07:00:00Z", submitted_utc="2027-01-15T06:59:00Z"
+    )
+    new = sub(2, 0, box(ran=1), sha12=old["sha12"])
+    html = body(tmp_path, of(old, new))
+    assert "What it does when opened is not known. The same file ran later.</p>" in html
+    assert "not run</span>" in html and "could not open" not in html
+    # an earlier run, or one where nothing ran, is no answer
+    for again in (
+        sub(2, 0, box(ran=1), sha12=old["sha12"], completed_utc="2027-01-15T06:00:00Z",
+            submitted_utc="2027-01-15T05:59:00Z"),
+        sub(2, 0, box(), sha12=old["sha12"]),
+        sub(2, 0, box(ran=1)),
+    ):  # fmt: skip
+        html = body(tmp_path, of(old, again))
+        assert "ran later" not in html and "could not open 1 of" in html
+
+
+def test_the_later_line_of_a_submission_wins(tmp_path):
+    html = body(tmp_path, of(sub(1), sub(1, 0, WORD)))
+    assert html.count('class="hcard') == 1 and "not run</span>" in html
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {**WORD, "ran": 1.0},
+        {**WORD, "not_run": True},
+        {**WORD, "ran": 10**30},
+        {**WORD, "ran": -1},
+        {**WORD, "no_program": 2},
+        {**WORD, "no_program": 0},
+        {**WORD, "missing": []},
+        {**WORD, "missing": ["HOSTILE"]},
+        {**WORD, "missing": ["<script>x()</script>"]},
+        {**WORD, "name": "HOSTILE.exe"},
+        "<script>HOSTILE</script>",
+    ],
+)
+def test_a_hostile_block_drops_the_line(tmp_path, bad):
+    html = body(tmp_path, of(sub(1), {**sub(2), "sandbox": bad}))
+    assert "1 line was dropped" in html and html.count('class="hcard') == 1
+    assert "<script" not in html and "hostile" not in html.lower()
+
+
+def test_a_running_line_may_not_carry_a_block(tmp_path):
+    running = sub(1, 0, WORD, running=True, completed_utc=None)
+    assert "1 line was dropped" in body(tmp_path, of(running))
