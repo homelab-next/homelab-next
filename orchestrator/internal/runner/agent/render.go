@@ -64,6 +64,8 @@ type RenderConfig struct {
 	OutputRoot    string
 	ConfigRoot    string
 	CredStore     string
+	// PackInput also loads the input "pack", for a provider that claims contract 1.1.
+	PackInput bool
 	// MemoryMax, TasksMax and CPUQuota are each run's limits; RuntimeMax the backstop, a grace
 	// past the controller's ceiling (decision 7).
 	MemoryMax  string
@@ -298,7 +300,7 @@ func renderTemplate(cfg RenderConfig, slug, grantsPin string, serverAddrs []neti
 		w("LoadCredentialEncrypted=%s:%s", CredentialActivityToken, filepath.Join(cfg.CredStore, user+"."+CredentialActivityToken))
 	}
 	w("# the run's inputs: the controller's 0600 files, copied by the service manager")
-	for _, n := range InputNames {
+	for _, n := range inputNames(cfg.PackInput) {
 		w("LoadCredential=%s:%s%s", n, in, n)
 	}
 	w("# sibling runs share the uid: each sees only its own run directory and credentials")
