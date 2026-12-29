@@ -33,6 +33,9 @@ cape_analysis_prefix: 24
 cape_analysis_egress: none
 cape_default_network_off: true
 cape_analysis_domain: cape-win1
+# false: the site defined that guest (UEFI, other firmware). The module then never defines, starts, snapshots,
+# powers off or removes it, and refuses one that is not defined or has no snapshot cape_analysis_snapshot_name.
+cape_analysis_domain_managed: true
 cape_analysis_disk_bus: sata
 cape_analysis_nic_model: e1000
 cape_analysis_vcpus: 2

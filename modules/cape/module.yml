@@ -82,6 +82,11 @@ config:
     description: monitor hooks left out for Office documents (comma separated; also no fast-forwarded sleeps), for a Windows build the monitor deadlocks on
     default: ""
     overlay: optional
+  cape_analysis_domain_managed:
+    type: boolean
+    description: the module defines the analysis guest and takes its snapshot; false keeps a guest the site defined itself (UEFI, for one) untouched
+    default: true
+    overlay: optional
   cape_analysis_pdf_unmonitored:
     type: boolean
     description: open a PDF without the monitor; screenshots, the network capture and the guest's events are then the evidence
