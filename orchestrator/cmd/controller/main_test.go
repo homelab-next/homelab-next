@@ -116,7 +116,7 @@ func replace(old, new string) func(string) string {
 // The repository's example passes the check, as `make controller-check` runs it.
 func TestCheck_TheExamplePasses(t *testing.T) {
 	code, out, errs := runCmd(t, "check", "--config", filepath.Join("..", "..", "deploy", "examples", "controller.yaml"))
-	if code != exitOK || !strings.Contains(out, "ok: 1 profiles") {
+	if code != exitOK || !strings.Contains(out, "ok: 2 profiles") {
 		t.Fatalf("check = %d\n%s%s", code, out, errs)
 	}
 }

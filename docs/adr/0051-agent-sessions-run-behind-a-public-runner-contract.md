@@ -265,8 +265,9 @@ inputs must not thereby choose what runs as an agent's uid.
      grants file's entry is `transport: http` with the `url`; the addresses are in the profile's
      template alone (the grants schema is unchanged). Each profile's template allows only the
      addresses of the servers that profile is granted. The gateway's addresses are still resolved
-     at the render, as above. Not built: the MCP catalog render (`hnx mcp catalog render --client
-     orchestrator`) writes no network kind, so one is written in the controller's catalog by hand.
+     at the render, as above. The MCP catalog render (`hnx mcp catalog render --client
+     orchestrator`) writes a network kind for each server its spec's `network:` declares, and
+     refuses a record that needs a header or per-instance values.
 
      The template uses `%i` (the escaped instance name), never `%I`, in every path. The instance
      name is the run id: 32 lower-case hex digits from the operating system's generator, which

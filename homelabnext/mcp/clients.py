@@ -17,7 +17,10 @@
   (``llm-orchestrator`` is its old name, still accepted): the controller's catalog of kinds and
   each profile's ``grants:`` block, which ``orchestrator/internal/grants`` loads.  That loader is
   the one judge of what it accepts: the render does not re-check its rules, and a Go test loads
-  the committed render of ``examples/mcp`` in place.
+  the committed render of ``examples/mcp`` in place.  A server reached over the network becomes a
+  kind only when the spec says where the site runs it, ``network: {server: {url, addresses}}``
+  (orchestrator only; addresses are declared, never resolved, ADR-0051).  ``url`` defaults to the
+  registry's, and a ``remote`` record's is its own; sse, headers and parameters cannot be written.
 * **secrets** are never values: an ``env`` secret, a ``secret:`` argument or header becomes
   ``${HNX_SECRET_<NAME>}`` (:func:`homelabnext.registry.model.secret_env_name`), which Claude Code
   expands from the environment at start and Hermes and the orchestrator get from the deploy that
@@ -349,25 +352,21 @@ def _env(inst: Instance, *, fixed_only: bool = False) -> dict[str, str]:
     return dict(sorted(env.items()))
 
 
-def _url(inst: Instance, registry: Any) -> str:
-    t = inst.record["transport"]
+def _url(sid: str, record: Mapping[str, Any], registry: Any) -> str:
+    t = record["transport"]
     if t["type"] == servers.REMOTE:  # a hosted server: its reviewed https URL
         if not str(t.get("url", "")).startswith("https://"):
-            raise RenderError([f"{inst.server}: a remote server's URL is https (never plaintext)"])
+            raise RenderError([f"{sid}: a remote server's URL is https (never plaintext)"])
         if not credentials.plain_url_path(urlsplit(str(t["url"])).path):
-            raise RenderError(
-                [f"{inst.server}: a remote server's URL path may carry a credential (check)"]
-            )
+            raise RenderError([f"{sid}: a remote server's URL path may carry a credential (check)"])
         if credentials.secret_host_labels((urlsplit(str(t["url"])).hostname or "").lower()):
-            raise RenderError(
-                [f"{inst.server}: a remote server's URL host may carry a credential (check)"]
-            )
+            raise RenderError([f"{sid}: a remote server's URL host may carry a credential (check)"])
         return str(t["url"])
     if registry is None:
-        raise RenderError([f"{inst.server}: an HTTP server needs the registry for its URL"])
+        raise RenderError([f"{sid}: an HTTP server needs the registry for its URL"])
     svc = registry.services.get(str(t["endpoint"]).removeprefix("svc:"))
     if svc is None:
-        raise RenderError([f"{inst.server}: endpoint {t['endpoint']} is not a registry service"])
+        raise RenderError([f"{sid}: endpoint {t['endpoint']} is not a registry service"])
     return f"{svc.scheme}://{registry.alias(svc.capability)}:{svc.port}{t.get('path', '/mcp')}"
 
 
@@ -423,7 +422,7 @@ def definition(
         if env:
             d["env"] = env
     else:
-        d["url"] = _url(inst, registry)
+        d["url"] = _url(inst.server, inst.record, registry)
         headers = _headers(inst)
         if headers:
             d["headers"] = headers
@@ -553,13 +552,56 @@ def orch_values(insts: Iterable[Instance]) -> dict[str, dict[str, set[str]]]:
     return out
 
 
+def _network_blocker(rec: Mapping[str, Any]) -> str | None:
+    """Why the controller cannot have this network server as a kind, wherever it runs."""
+    t = rec.get("transport") or {}
+    if "sse" in (t.get("type"), t.get("protocol")):
+        return "the controller does not speak the legacy sse transport"
+    needs = [f"header {_name(k)}" for k in sorted(rec.get("headers") or {})]
+    needs += [f"env {_name(k)}" for k in sorted(rec.get("env") or {})]
+    if needs:
+        return f"it needs {', '.join(needs)}, which the controller cannot pass to a network server"
+    if rec.get("parameters"):
+        return "it has per-instance parameters, which a network kind cannot take"
+    return None
+
+
+def _undeclared(sid: str) -> str:
+    return f"the render spec does not say where it runs (network: {{{sid}: {{addresses: [...]}}}})"
+
+
+def _network_kind(
+    sid: str, rec: Mapping[str, Any], site: Mapping[str, Any] | None, registry: Any
+) -> tuple[dict[str, Any] | None, list[str]]:
+    """A network server's kind (``url``, ``addresses``, ``timeout``) from its record and the
+    spec's ``network`` entry ``site``, or None and why not."""
+    transport = rec["transport"]["type"]
+    why = _network_blocker(rec) or (_undeclared(sid) if site is None else None)
+    if why is None and transport == servers.REMOTE and "url" in site:
+        why = "a remote server's url is its record's: give its addresses alone"
+    if why is None and transport != servers.REMOTE and "url" not in site and registry is None:
+        why = "it has no url: give one under network:, or give the spec a registry:"
+    if why:
+        return None, [f"{sid}: {why}; {transport} is skipped"]
+    entry: dict[str, Any] = {
+        "url": site["url"] if "url" in site else _url(sid, rec, registry),
+        "addresses": list(site["addresses"]),
+    }
+    if rec.get("timeout"):
+        entry["timeout"] = int(rec["timeout"])
+    return entry, []
+
+
 def orch_kind(
     sid: str,
     rec: Mapping[str, Any],
     ctx: servers.LaunchContext | None = None,
     values: Mapping[str, Iterable[str]] | None = None,
+    site: Mapping[str, Any] | None = None,
+    registry: Any = None,
 ) -> tuple[dict[str, Any] | None, list[str]]:
-    """A record as an orchestrator catalog kind, or None (not a stdio server) and why not.
+    """A record as an orchestrator catalog kind, or None and why not.  A server that is not
+    stdio: :func:`_network_kind` (``site``: the spec's ``network`` entry for it).
 
     Every env parameter becomes an ``allowed_env`` key.  One that ``binds`` to the granting profile
     (its agent key, its lane, a prefix of its path scope under the ``root`` setting's tree) is
@@ -572,7 +614,7 @@ def orch_kind(
     problems, plus notes prefixed ``note:``."""
     t = rec.get("transport") or {}
     if t.get("type") != "stdio":
-        return None, [f"{sid}: orchestrator kinds start a command; {t.get('type')} is skipped"]
+        return _network_kind(sid, rec, site, registry)
     problems: list[str] = []
     args = [str(a) for a in t.get("args") or ()]
     if any(servers.TEMPLATE.search(a) for a in args):
@@ -648,8 +690,11 @@ def orch_catalog(
     ctx: servers.LaunchContext | None = None,
     values: Mapping[str, Mapping[str, Iterable[str]]] | None = None,
     tool_names: bool = False,
+    network: Mapping[str, Mapping[str, Any]] | None = None,
+    registry: Any = None,
 ) -> tuple[str, list[str]]:
-    """The controller's catalog: every grantable stdio server as a kind (:func:`orch_kind`;
+    """The controller's catalog: every grantable stdio server, and every network server
+    ``network`` declares, as a kind (:func:`orch_kind`;
     ``values``: :func:`orch_values` of the rendered instances).  A server that
     cannot be a kind is skipped with a note, or refused when a rendered profile is granted it.
     A server that acts other than through the broker (an acting tool, and not ``acts_via:
@@ -665,6 +710,17 @@ def orch_catalog(
     kinds: dict[str, Any] = {}
     notes: list[str] = []
     problems: list[str] = []
+    network = network or {}
+    for sid in network:
+        rec = cat.get(sid)
+        if rec is None:
+            problems.append(f"network: {_name(sid)} is not in the catalog")
+        elif rec.get("status") not in servers.GRANTABLE:
+            problems.append(f"network: {sid} is {rec.get('status')} (not grantable)")
+        elif (rec.get("transport") or {}).get("type") == "stdio":
+            problems.append(f"network: {sid} is a stdio server: it starts a command")
+    if problems:
+        raise RenderError(problems)
     for sid, rec in cat:
         if rec.get("status") not in servers.GRANTABLE:
             continue
@@ -675,9 +731,12 @@ def orch_catalog(
                 "it; no kind (agents act only through the broker)"
             )
             continue
-        entry, said = orch_kind(sid, rec, ctx, (values or {}).get(sid))
+        entry, said = orch_kind(sid, rec, ctx, (values or {}).get(sid), network.get(sid), registry)
         why = [w for w in said if not w.startswith("note:")]
         notes += [w.removeprefix("note:") for w in said if w.startswith("note:")]
+        if entry is None and sid in network:
+            problems += why  # a declared server is written or refused, never left out
+            continue
         if entry is None or (why and sid not in granted_ids):
             notes += why
             continue
@@ -699,10 +758,11 @@ def orch_catalog(
     return head + yaml.safe_dump({"kinds": kinds}, sort_keys=True, width=100), notes
 
 
-def orch_grants(insts: list[Instance], lanes: Iterable[str]) -> str:
+def orch_grants(insts: list[Instance], lanes: Iterable[str], network: Iterable[str] = ()) -> str:
     """One profile's ``grants:`` block (``real`` and ``shadow`` lists, by instance name).  A
-    granted server the orchestrator cannot start (a remote one: its kinds start a command) is
-    refused, never dropped: the job would silently run without it."""
+    granted server the orchestrator cannot have (a network one that ``network`` does not declare
+    or that no kind can hold, :func:`_network_blocker`) is refused, never dropped: the job would
+    silently run without it."""
     out: dict[str, list[dict[str, Any]]] = {lane: [] for lane in ORCH_LANES}
     for lane in lanes:
         out.setdefault(lane, [])
@@ -710,11 +770,15 @@ def orch_grants(insts: list[Instance], lanes: Iterable[str]) -> str:
     for inst in sorted(insts, key=lambda i: (i.lane, i.name)):
         kind = (inst.record.get("transport") or {}).get("type")
         if kind != "stdio":
-            problems.append(
-                f"profile:{inst.profile}: granted {inst.server}, a {kind} server; orchestrator "
-                "kinds start a command, so it cannot be granted there"
-            )
-            continue
+            why = _network_blocker(inst.record)
+            if why is None and inst.server not in network:
+                why = _undeclared(inst.server)
+            if why:
+                problems.append(
+                    f"profile:{inst.profile}: granted {inst.server}, a {kind} server the "
+                    f"orchestrator cannot have: {why}"
+                )
+                continue
         g: dict[str, Any] = {"name": inst.name, "kind": inst.server}
         if inst.param_env:
             g["env"] = dict(sorted(inst.param_env.items()))
@@ -1072,13 +1136,34 @@ def render_profile(
     return text, notes + [f"{client} cannot hold {n} (not a stdio server)" for n in skipped]
 
 
+def _network_problems(network: Any) -> list[str]:
+    """What the render cannot write from ``network``.  Whether an address or a url is one the
+    controller takes is its loader's to judge."""
+    if not isinstance(network, Mapping):
+        return ["network must map a server id to its url and addresses"]
+    out = []
+    for sid, site in network.items():
+        what = f"network {_name(sid)}"
+        if not isinstance(site, Mapping) or set(site) - {"url", "addresses"}:
+            out.append(f"{what}: takes url and addresses, and no other key")
+            continue
+        addresses = site.get("addresses")
+        if not isinstance(addresses, list) or not addresses:
+            out.append(f"{what}: addresses must list at least one address (none is resolved)")
+            addresses = []
+        for value in [*addresses, *([site["url"]] if "url" in site else [])]:
+            if bad := unsafe_value(value):
+                out.append(f"{what}: a value {bad}")
+    return out
+
+
 def _spec_problems(spec: Any) -> list[str]:
     if not isinstance(spec, Mapping):
         return ["the spec must be a mapping"]
     out = []
     extra = set(spec) - {
         "client", "catalog", "registry", "lanes", "profiles", "outputs", "owns", "check_profiles",
-        "policy", "lock", "npm_prefix", "checkout_root", "tool_names",
+        "policy", "lock", "npm_prefix", "checkout_root", "tool_names", "network",
     }  # fmt: skip
     if extra:
         out.append(f"unknown key(s) {sorted(extra)}")
@@ -1086,6 +1171,10 @@ def _spec_problems(spec: Any) -> list[str]:
         client_name(spec.get("client")) != ORCHESTRATOR or type(spec["tool_names"]) is not bool
     ):
         out.append("tool_names is true or false, for the orchestrator's catalog only")
+    if "network" in spec:
+        if client_name(spec.get("client")) != ORCHESTRATOR:
+            out.append("network is for the orchestrator's catalog only")
+        out += _network_problems(spec["network"])
     if client_name(spec.get("client")) not in CLIENTS:
         out.append(
             f"client must be one of {list(CLIENTS)} (or an old name: {sorted(CLIENT_ALIASES)})"
@@ -1179,6 +1268,7 @@ def render_spec(
     lock = load_lock(base / str(spec["lock"])) if spec.get("lock") else None
     client = client_name(spec["client"])
     lanes = [str(x) for x in spec.get("lanes") or ["real"]]
+    network = spec.get("network") or {}
     every: list[Instance] = []
     blocks: dict[str, tuple[Path, str]] = {}
     budgeted: dict[str, Mapping[str, Any]] = {}  # profile id -> its compiled profile
@@ -1208,7 +1298,7 @@ def render_spec(
             if not entry.get("grants_file"):
                 raise RenderError([f"{sp}: {prof['id']}: the orchestrator needs grants_file"])
             gf = _inside(out_root, entry["grants_file"], "grants_file")
-            blocks[prof["id"]] = (gf, orch_grants(insts, lanes))
+            blocks[prof["id"]] = (gf, orch_grants(insts, lanes, network))
             budgeted[prof["id"]] = prof
     if client == ORCHESTRATOR:
         # every profile the orchestrator loads must accept the catalog that replaces its own, not
@@ -1226,7 +1316,13 @@ def render_spec(
         if problems:
             raise RenderError(problems)
         text, notes = orch_catalog(
-            cat, {i.server for i in every}, ctx, values, spec.get("tool_names") is True
+            cat,
+            {i.server for i in every},
+            ctx,
+            values,
+            spec.get("tool_names") is True,
+            network,
+            registry,
         )
         res.notes += notes
         for out in spec["outputs"]:
@@ -1347,7 +1443,7 @@ def _rendered_ids(
     cat: servers.ServerCatalog, client: str, profiles: Iterable[Mapping[str, Any]]
 ) -> set[str]:
     """The records a render writes: the profiles' grants, and for the orchestrator every
-    grantable record (its catalog holds a kind per grantable stdio server)."""
+    grantable record (its catalog holds a kind per grantable server it can write)."""
     out = {sid for prof in profiles for sid in granted(prof)}
     if client_name(client) == ORCHESTRATOR:
         out |= {sid for sid, rec in cat if rec.get("status") in servers.GRANTABLE}

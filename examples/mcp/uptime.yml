@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+# MCP catalog record (schemas/platform/mcp_server.schema.json, docs/mcp-catalog.md). Fictional,
+# like every example: the package, image and hash values name nothing real.
+id: uptime
+description: The uptime monitor's checks and their last results, over its own MCP endpoint; read-only.
+owner: platform-team
+status: active
+origin:
+  kind: image
+  image: registry.example/lab/uptime-mcp:1.0.0
+  digest: sha256:4f9d0c1b7a2e8d5c3b6a9f0e1d2c3b4a5968778695a4b3c2d1e0f1a2b3c4d5e6
+transport:
+  type: streamable-http
+  endpoint: svc:uptime
+  path: /mcp
+runtime:
+  host: mon-core
+  user: uptime-mcp
+timeout: 60
+egress: ['svc:uptime']
+data_tier: local-only
+capabilities: ['cap:uptime']
+tools:
+- {name: list_checks, classes: [read], approval: false}
+- {name: read_check, classes: [read], approval: false}
+author: agent:example-builder
+reviews:
+- {by: 'agent:example-checker', kind: agent, role: check, date: '2026-12-29', verdict: pass, digest: 'sha256:6eec11400fe6'}
+- {by: 'agent:example-auditor', kind: agent, role: audit, date: '2026-12-29', verdict: pass, digest: 'sha256:6eec11400fe6'}
+- {by: 'human:example-operator', kind: human, role: approve, date: '2026-12-29', verdict: pass, digest: 'sha256:6eec11400fe6'}

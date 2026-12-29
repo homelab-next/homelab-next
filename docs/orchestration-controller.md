@@ -900,9 +900,8 @@ and not in the grants file, so after changing a kind's addresses `hnx gen agent-
 reports the template until it is rendered again; until then a run still reaches the old addresses
 and not the new. `runner.kind: exec` refuses a session that is granted a network server (it has
 no unit to hold it to the addresses), and the development launcher checks the addresses and
-enforces nothing. `hnx mcp catalog render --client orchestrator` does not write network kinds yet
-(it skips a server that is not stdio, and refuses a profile granted one), so such a kind is
-written in the catalog by hand.
+enforces nothing. `hnx mcp catalog render --client orchestrator` writes a network kind for each
+server its spec's `network:` declares ([MCP catalog](mcp-catalog.md), "orchestrator").
 
 `runner.kind: exec` selects the subprocess runner (`runner.exec`: `argv`, `usage_args`,
 `toolsets_args`, `exit_classes` by class name, `max_response_bytes`, `kill_grace_seconds`), kept
