@@ -159,19 +159,19 @@ def test_a_negative_gain_is_reported_and_fails_nothing(tree, tmp_path, capsys):
     assert got["gains"]["own-role-over-off"] == 0.0
 
 
-@pytest.mark.parametrize(
-    "path,old,new",
-    [
+def test_a_changed_fixture_makes_the_report_stale(tree):
+    report = _run(tree)
+    assert _check(tree, report) == []
+    for path, old, new in (
         ("memory_arms/scorecard.memory.yml", "triage wait", "triage queue"),
         ("memory_arms/scorecard.own-role.pass.yml", "Fictional.", "Invented."),
         ("memory_arms/scorecard.model-role.pass.yml", "in hours", "in whole hours"),
-    ],
-)
-def test_a_changed_fixture_makes_the_report_stale(tree, path, old, new):
-    report = _run(tree)
+    ):
+        _edit(tree / "core-staff/agents" / path, old, new)
+        problems = _check(tree, report)
+        assert any("stale" in p and KEY in p for p in problems), (path, problems)
+        _edit(tree / "core-staff/agents" / path, new, old)
     assert _check(tree, report) == []
-    _edit(tree / "core-staff/agents" / path, old, new)
-    assert any("stale" in p and KEY in p for p in _check(tree, report))
 
 
 def test_a_new_pin_for_the_consolidation_role_makes_the_report_stale(tree, tmp_path):
@@ -201,28 +201,39 @@ def _memory(doc):
     return doc["agents"][KEY]["memory"]
 
 
-@pytest.mark.parametrize(
-    "forge,why",
-    [
-        (lambda d: d["agents"][KEY].pop("memory"), "missing or not the suite's"),
-        (lambda d: _arms(d)["arms"].pop("off"), "missing or not the suite's"),
-        (lambda d: _memory(d)["roles"].clear(), "missing or not the suite's"),
-        (lambda d: _memory(d)["pass_roles"].pop("model_role"), "missing or not the suite's"),
-        (lambda d: _arms(d)["arms"]["off"]["tasks"].pop(), "do not add up"),
-        (lambda d: _arms(d)["arms"]["off"].update(score=0.5), "do not add up"),
-        (lambda d: _arms(d)["arms"]["off"]["tasks"][0].update(passed=False), "do not add up"),
-        (lambda d: _arms(d)["arms"]["off"].update(unmeasured=["weekly-scorecard"]), "not measured"),
-        (lambda d: _arms(d)["arms"]["off"].update(score=True), "do not add up"),
-        (lambda d: _arms(d)["arms"]["off"]["tasks"][0].update(backend_failed=True), "not measured"),
-        (lambda d: _arms(d)["gains"].update({"own-role-over-off": 0.5}), "gains are not"),
-        (lambda d: d["agents"]["external-collector-analyst"].update(memory={}), "does not"),
-    ],
-)
-def test_a_live_reports_arms_are_recomputed(tree, forge, why):
+#: what a live report may not say, and the reason it is refused with
+FORGERIES = [
+    (lambda d: d["agents"][KEY].pop("memory"), "missing or not the suite's"),
+    (lambda d: _arms(d)["arms"].pop("off"), "missing or not the suite's"),
+    (lambda d: _memory(d)["roles"].clear(), "missing or not the suite's"),
+    (lambda d: _memory(d)["pass_roles"].pop("model_role"), "missing or not the suite's"),
+    (lambda d: _arms(d)["arms"]["off"]["tasks"].pop(), "do not add up"),
+    (lambda d: _arms(d)["arms"]["off"].update(score=0.5), "do not add up"),
+    (lambda d: _arms(d)["arms"]["off"]["tasks"][0].update(passed=False), "do not add up"),
+    (lambda d: _arms(d)["arms"]["off"].update(unmeasured=["weekly-scorecard"]), "not measured"),
+    (lambda d: _arms(d)["arms"]["off"].update(score=True), "do not add up"),
+    (lambda d: _arms(d)["arms"]["off"]["tasks"][0].update(backend_failed=True), "not measured"),
+    (lambda d: _arms(d)["gains"].update({"own-role-over-off": 0.5}), "gains are not"),
+    (lambda d: d["agents"]["external-collector-analyst"].update(memory={}), "does not"),
+]
+
+
+def test_a_live_reports_arms_are_recomputed(tree):
+    """One report for every forgery: computing it is the slow part."""
+    agents, corpus = _agents(tree), evals.default_corpus()
+
+    def check(report):
+        return evals.check_report(report, agents, _table(), corpus, require_live=True)
+
     live = _as_live(_run(tree))
-    assert _check(tree, live, require_live=True) == []
-    forge(live)
-    assert any(why in p for p in _check(tree, live, require_live=True))
+    assert check(live) == []
+    for n, (forge, why) in enumerate(FORGERIES):
+        doc = json.loads(json.dumps(live))
+        forge(doc)
+        assert json.dumps(doc) != json.dumps(live), (n, why)  # not !=: True equals 1.0
+        problems = check(doc)
+        assert any(why in p for p in problems), (n, why, problems)
+    assert check(live) == []
 
 
 def test_a_backend_failure_in_an_arm_is_not_a_measurement(tree):
