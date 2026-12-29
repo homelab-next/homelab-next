@@ -113,8 +113,9 @@ class FakeBroker:
         return {"decision": "approved" if op == "approve" else "denied"}
 
     def approve(self, rid, issuer, subject, *, note=None, modified_text=None,
-                modified_param=None, modified_digest=None):  # fmt: skip
+                modified_param=None, modified_digest=None, policy=None):  # fmt: skip
         self._check()
+        assert policy is None  # the hub passes on what a person said
         if modified_text is not None or modified_param is not None:
             self._modification(rid, modified_text, modified_param, modified_digest)
             self.changes.append((rid, modified_param, modified_text))
