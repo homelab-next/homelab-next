@@ -146,6 +146,9 @@ orchestration_agent_body: []
 # a body's non-zero exit status -> backend-fault, concurrency-limited or turn-failed (the
 # provider's manifest names them); an unmapped status is internal
 orchestration_agent_exit_classes: {}
+# the agent-runner contract version the provider's manifest claims (contract_versions): "1.0" or
+# "1.1". Under 1.1 a run that has a run pack is also given the pack (session spec 1.1, ADR-0068)
+orchestration_agent_contract: "1.0"
 # each profile's output root <root>/<key>/ (root's, group hnx-agent-<key>, 2770: role agent_users),
 # its grants file <root>/<key>/grants.json, and its sealed gateway key
 orchestration_agent_output_root: /var/lib/hnx-agent

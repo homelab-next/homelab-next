@@ -19,8 +19,13 @@ import (
 	"github.com/homelab-next/homelab-next/orchestrator/internal/runner"
 )
 
-// SpecVersion is the session spec's version (schemas/runner/session.schema.json).
-const SpecVersion = "1.0"
+// SpecVersion is the session spec's version (schemas/runner/session.schema.json) and
+// SpecVersionPack the one that names the recorded pack (ADR-0068 decision 13), written only for a
+// provider that claims that contract version.
+const (
+	SpecVersion     = "1.0"
+	SpecVersionPack = "1.1"
+)
 
 // GrantsVersion is the grants file's version (schemas/runner/grants.schema.json).
 const GrantsVersion = "1.0"
@@ -34,13 +39,14 @@ var (
 	tagRe       = regexp.MustCompile(`^[A-Za-z0-9._:/-]{1,128}$`)
 	traceRe     = regexp.MustCompile(`^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$`)
 	gatewayRe   = regexp.MustCompile(`^https?://[a-z0-9.-]+(:[0-9]{1,5})?/?$`)
+	packIDRe    = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	commandRe   = regexp.MustCompile(`^/[^\x00-\x1f]+$`)
 	envNameRe   = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
 	runTokenSet = []string{runner.RunTokenGateway, runner.RunTokenBroker}
 )
 
-// spec is the session spec 1.0 (ADR-0051 decision 2): closed, no secret, no inline prompt, no
-// server command, no engine URL.
+// spec is the session spec (ADR-0051 decision 2): closed, no secret, no inline prompt, no server
+// command, no engine URL.
 type spec struct {
 	SpecVersion string      `json:"spec_version"`
 	RunID       string      `json:"run_id"`
@@ -55,6 +61,12 @@ type spec struct {
 	Trace       string      `json:"trace"`
 	Budgets     *specBudget `json:"budgets,omitempty"`
 	Credentials specCreds   `json:"credentials"`
+	Pack        *specPack   `json:"pack,omitempty"` // 1.1
+}
+
+type specPack struct {
+	Credential string `json:"credential"`
+	ID         string `json:"id"`
 }
 
 type specPrompt struct {
@@ -269,6 +281,9 @@ func (r *Runner) buildSpec(s runner.Session, ceiling time.Duration) (*spec, erro
 		}
 		sp.Budgets = sb
 	}
+	if r.cfg.ContractVersion == SpecVersionPack && s.Pack != nil {
+		sp.SpecVersion, sp.Pack = SpecVersionPack, &specPack{Credential: CredentialPack, ID: s.Pack.ID}
+	}
 	// The launcher is trusted and the spec is its own: its gateway is the pinned one by
 	// construction. The checks stay, so a change that let a session choose it fails here
 	// (ADR-0051 decision 2).
@@ -282,8 +297,10 @@ func (r *Runner) buildSpec(s runner.Session, ceiling time.Duration) (*spec, erro
 // (buildSpec) or the agent-runner suite's (RunPrepared). The gateway must be the pinned one.
 func (r *Runner) checkSpec(sp *spec) error {
 	switch {
-	case sp.SpecVersion != SpecVersion:
+	case sp.SpecVersion != SpecVersion && (sp.SpecVersion != SpecVersionPack || r.cfg.ContractVersion != SpecVersionPack):
 		return refuse("spec_version %q", sp.SpecVersion)
+	case sp.Pack != nil && (sp.SpecVersion != SpecVersionPack || sp.Pack.Credential != CredentialPack || !packIDRe.MatchString(sp.Pack.ID)):
+		return refuse("the pack is not a spec 1.1's credential named %s with a digest", CredentialPack)
 	case !runIDRe.MatchString(sp.RunID):
 		return refuse("the run id is not 32 lower-case hex digits")
 	case !slugRe.MatchString(sp.AgentKey) || len(sp.AgentKey) > 64:

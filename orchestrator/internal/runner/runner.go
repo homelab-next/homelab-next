@@ -80,6 +80,15 @@ type Session struct {
 	// Purpose marks a memory pass (ADR-0050): a runner refuses one with a toolset or a server.
 	// It is never part of a session's spec.
 	Purpose string
+	// Pack is the run's recorded pack, whose text Prompt is (ADR-0068 decision 13); nil unless the
+	// runner's provider claims contract 1.1 and the pack can be handed over.
+	Pack *PackInput
+}
+
+// PackInput is a recorded pack as a session may read it: its digest and pack.json's bytes.
+type PackInput struct {
+	ID   string
+	Data []byte
 }
 
 // The contract's credential names (ADR-0051 decision 8): the files a session finds under its

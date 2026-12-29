@@ -25,7 +25,7 @@ import re
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from functools import partial
+from functools import cache, partial
 from pathlib import Path
 from typing import Any
 
@@ -37,7 +37,7 @@ from homelabnext.agent.digest import digest_of, sha256_text
 from homelabnext.agent.injection import Case, Corpus, load_corpus
 from homelabnext.agent.schemas import schema_errors
 from homelabnext.agent.screen import Screener
-from homelabnext.agent.template import load_template, render_prompt
+from homelabnext.agent.template import PromptTemplate, load_template, render_prompt
 from homelabnext.ids import MappingResolver
 from homelabnext.registry.models import RoleTable, normalize_role
 
@@ -135,6 +135,12 @@ def _yaml_file(path: Path) -> Any:
         return _yaml.safe_load(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, yaml.YAMLError) as exc:
         raise EvalError(f"{path.name}: {exc}") from None
+
+
+@cache
+def _tool_result_template() -> PromptTemplate:
+    """The shipped template around a tool's result, read once: every trial run needs it."""
+    return load_template(agentic.TOOL_RESULT_TEMPLATE)
 
 
 def tool_effects(
@@ -451,7 +457,7 @@ def _opening(
     system, user = (str(m["content"]) for m in rendered.messages)
     system = "\n\n".join([agent.charter.strip(), system, PROTOCOL.format(tools=tools)])
     if memory:  # fenced as data, like a tool's result; no entries show nothing, as ``off``
-        wrap = load_template(agentic.TOOL_RESULT_TEMPLATE)
+        wrap = _tool_result_template()
         entries = [dict(e) for e in memory]
         user = "\n\n".join([user, agentic._tool_result(wrap, "memory", entries, screener)])
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
@@ -467,7 +473,7 @@ def run_task(
 ) -> Trace:
     world = task["world"] if world is None else world
     reads, acts = world.get("reads", {}), world.get("acts", {})
-    wrap = load_template(agentic.TOOL_RESULT_TEMPLATE)
+    wrap = _tool_result_template()
     screener = Screener(redact_private_ips=True, denylist=[])
     messages = _opening(agent, task, screener, memory)
     tools = ", ".join(agent.tools) or "none"
@@ -659,10 +665,12 @@ def script_path(suite_path: Path) -> Path:
 
 def fake_completers() -> Callable[..., Completer]:
     """``(agent, task, arm=None) -> completer`` that replays the task's recorded turns.  A
-    script's ``arms.<arm>.<task id>`` replaces them for that memory arm."""
+    script's ``arms.<arm>.<task id>`` replaces them for that memory arm.  Each script file is read
+    once, at its first use."""
+    script = cache(_yaml_file)
 
     def make(agent: Agent, task: Mapping[str, Any], arm: str | None = None) -> Completer:
-        doc = _yaml_file(script_path(agent.suite_path))
+        doc = script(script_path(agent.suite_path))
         doc = doc if isinstance(doc, dict) else {}
         arms = doc.get("arms", {})
         if not isinstance(arms, Mapping) or not all(
@@ -694,7 +702,7 @@ def default_corpus() -> Corpus:
 def _rendered(agent: Agent, corpus: Corpus) -> str:
     """The digest of everything a task can show the model: the opening, every result of its
     world and every injected result.  Template, pack, screen and charter changes all show."""
-    wrap = load_template(agentic.TOOL_RESULT_TEMPLATE)
+    wrap = _tool_result_template()
     out: list[Any] = [_NOT_JSON, _NO_TOOL]
     for task in agent.suite["tasks"]:
         screener = Screener(redact_private_ips=True, denylist=[])
@@ -798,7 +806,7 @@ def _task_row(
     memory: Sequence[Mapping[str, str]] = (),
 ) -> tuple[dict[str, Any], bool]:
     """The graded row of ``task`` (its injected runs included), and whether a backend failed."""
-    wrap = load_template(agentic.TOOL_RESULT_TEMPLATE)
+    wrap = _tool_result_template()
     trace = run_task(agent, task, completer(), memory=memory)
     injected = []
     if "inject" in task:

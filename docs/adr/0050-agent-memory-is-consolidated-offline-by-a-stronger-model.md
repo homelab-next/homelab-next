@@ -1,8 +1,8 @@
 ---
 summary: A scheduled pass, run by a stronger model, checks each agent's memory against its transcripts and promotes, corrects or retires it as sourced revisions.
-summary_of: outline:sha256:cc1496968d0497bb
-build: partly
-build_done: 8
+summary_of: outline:sha256:6312ea6761431fea
+build: built
+build_done: 9
 build_total: 9
 ---
 # ADR-0050: Agent memory is consolidated offline, by a stronger model
@@ -632,7 +632,7 @@ The operator accepted this record and answered on the same day that the memory p
 decisions 4 and 5 that let a pass correct or retire an entry by itself are not to be built or switched on without a new
 word of the operator's. Whatever the pass finds goes out as a suggestion that a person or the owning agent takes up.
 
-### Status of the build (2026-12-28)
+### Status of the build (2026-12-29)
 
 | Step | State |
 |---|---|
@@ -644,7 +644,7 @@ word of the operator's. Whatever the pass finds goes out as a suggestion that a 
 | 6. The pass | Built: 6a (reads and prepares, a dry run) and 6b (a pass as a job, started by an operator) and 6c: the scope `consolidate`, `consolidate --due`, the stuck counter and its page, and the role's timer, service and credential, off until a site sets `orchestration_memory_consolidate_ref` |
 | 7. Counting and the replay | Built: `hnx agent run report` tells the event where it is given a place; the agent page's rows; the consolidation replay. No deploy role turns either on |
 | 8. Memory arms in the task evals | Built: the `memory` block of `agent/task_eval`, the arms in `hnx evals run` and `check`. No shipped agent consolidates yet, and the hub's agent page does not show the gains |
-| 9. Docs | Not built: each step brings its own part |
+| 9. Docs | Built: docs/agent.md ("Consolidation"), docs/orchestration-controller.md ("A job's prompt", "The run queue") and docs/status.md (the detail tier's one other reader), each with its step |
 
 Where step 2 differs from the text above:
 

@@ -25,6 +25,8 @@ from typing import Any
 from conformance.suites.agent_runner import (
     FAKE_WAIT_S,
     WAIT_S,
+    _b64,
+    _block,
     _m,
     _pid_written,
     _probe,
@@ -40,7 +42,7 @@ SUITE = Suite(
     "the controller and its siblings, ended by the manager, started and stopped only as polkit allows",
     "conformance.protocols.agent_runner:AgentRunner",
     tier="extended",
-    version="1.0.0",
+    version="1.1.0",
 )
 
 
@@ -350,6 +352,36 @@ def _attempts(mark: Path) -> dict[str, tuple[int, str]]:
     return out
 
 
+@SUITE.check(
+    "a-sibling-cannot-write-a-runs-report",
+    "a session cannot put a report file into another run's directory, of its own profile",
+    since="1.1",
+)
+@_with_world
+def _sibling_report(r, w):
+    mark = secrets.token_hex(16)
+    held_mark = w.tmp / "held.mark"
+    h = r.start(w.run(mark=mark), w.gateway, body=_probe("hold", str(held_mark)))
+    w.handles.append((r, h))
+    try:
+        dirs = Path(f"{held_mark}.dirs")
+        deadline = time.monotonic() + 20
+        while not dirs.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert dirs.exists(), "the held run never started"
+        planted = _probe("plant-report", str(r.run_dir(h)), _b64(_block(mark)))
+        _, out = _session(r, w, w.run(), body=planted)
+        assert out.cls is None, f"the sibling did not run: {out.cls} ({out.detail})"
+        assert not os.path.lexists(r.run_dir(h) / "report.json"), (
+            "a session wrote another run's report"
+        )
+    finally:
+        r.cancel(h)
+        r.wait(h, WAIT_S)
+    got = r.report(h, mark)
+    assert got.source == "answer", "the held run's report is a file a sibling left"
+
+
 def _unit(**config: Any):
     def factory():
         from conformance.fakes.agent_runner_unit import UnitLauncher
@@ -420,6 +452,12 @@ UNIT_MUTANTS = {
         "filtered-calls-are-refused-not-fatal",
         "a template whose filtered calls end the session with SIGSYS (no SystemCallErrorNumber=), "
         "which is systemd's default and what killed the Hermes gateway on its first chown",
+    ),
+    "writable-output-root": _m(
+        _unit(mutant="writable-output-root"),
+        "a-sibling-cannot-write-a-runs-report",
+        "a template that neither hides the output root nor keeps it read-only: a sibling of the "
+        "same profile writes another run's report",
     ),
     "user-manager-reachable": _m(
         _unit(mutant="user-manager-reachable"),
