@@ -111,6 +111,8 @@ PAGE_PANELS = {
     # malware sandbox's submissions (.file_results_page), with ``--file-results DIR``
     "work": "/work",
     "file-results": "/file-results",
+    # every machine around a circle with one light (homelabnext.status.lab_map), ``--lab-map FILE``
+    "lab-map": "/lab-map",
     # the agent board (homelabnext.status.agents.board), with an activity store
     "board": "/board",
 }
@@ -125,6 +127,7 @@ CHANGES_PANELS = frozenset({"changes"})
 APPROVED_PANELS = frozenset({"approved"})
 DELIVERED_PANELS = frozenset({"work", "file-results"})
 BOARD_PANELS = frozenset({"board"})
+LAB_MAP_PANELS = frozenset({"lab-map"})
 PRIVATE_PANELS = frozenset({"agent-detail", "agent-access-log", "approvals"})
 PRIVATE_GROUP = "private"
 #: the TLP ceiling of each tier (ADR-0033 decision 8): anonymous readers of the public view and
@@ -151,6 +154,7 @@ WITHHELD_PANELS = (
     | APPROVED_PANELS
     | DELIVERED_PANELS
     | BOARD_PANELS
+    | LAB_MAP_PANELS
 )
 #: the eight sections of the HUD's top row, in display order (``hud.sections`` keys)
 HUD_SECTIONS = (
@@ -685,7 +689,10 @@ def _page_available(
     changes: bool = False,
     approved: bool = False,
     delivered: frozenset[str] = frozenset(),
+    lab_map: bool = False,
 ) -> bool:
+    if panel in LAB_MAP_PANELS:
+        return lab_map
     if panel in DELIVERED_PANELS:
         return panel in delivered
     if panel in APPROVED_PANELS:
@@ -730,6 +737,7 @@ def build_status(
     changes: bool = False,
     approved: bool = False,
     delivered: Iterable[str] = (),
+    lab_map: bool = False,
 ) -> dict[str, Any]:
     """The ``status.json`` document (see the module docstring).  ``agents``: the summary tier's
     sessions (``{"sessions", "counts"}``) when an activity store is configured, else None.
@@ -741,7 +749,8 @@ def build_status(
     ``orchestration``: the Orchestration page is served (a telemetry store is configured);
     ``registers``: the register pages (Kanban, Lessons, Runbooks, Invariants) are served (a
     register directory is configured);
-    ``delivered``: the pages of :data:`DELIVERED_PANELS` whose file's folder is configured."""
+    ``delivered``: the pages of :data:`DELIVERED_PANELS` whose file's folder is configured;
+    ``lab_map``: the Lab map page is served (a layout file is configured)."""
     if capability_pages is None:
         from homelabnext.conform.registry import CAPABILITIES
 
@@ -774,6 +783,7 @@ def build_status(
                     changes=changes,
                     approved=approved,
                     delivered=with_file,
+                    lab_map=lab_map,
                 ),
             }
             if v.get("group"):

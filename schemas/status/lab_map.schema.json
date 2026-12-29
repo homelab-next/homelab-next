@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/status/lab_map/1.0",
+  "x-draft": "the first form of the layout of the lab map page; not frozen until the page has been used",
+  "title": "Lab map layout",
+  "description": "The site's own file behind the signed-in page Lab map (homelabnext.status.lab_map, hnx status serve --lab-map FILE): the machines, their groups and their places around the circle, and the site's word where a reading names no machine. Every machine keeps its place: the order of the groups, and of the machines in a group, is the order around the circle. No address belongs here: the registry has them.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "groups"],
+  "properties": {
+    "schema": {"const": "homelabnext.status.lab-map/1"},
+    "title": {"type": "string", "minLength": 1, "maxLength": 80, "description": "The page's heading; without it, Live lab map."},
+    "measured_by": {
+      "type": "array", "uniqueItems": true, "maxItems": 20, "items": {"$ref": "#/$defs/source"},
+      "description": "The status sources whose readings say a machine is measured (the one that says whether it answers). A machine with no reading from any of them gets the question mark, whatever else is read about it. Without this list, any reading counts."
+    },
+    "groups": {"type": "array", "minItems": 1, "maxItems": 24, "items": {"$ref": "#/$defs/group"}},
+    "places": {
+      "type": "object", "maxProperties": 500,
+      "propertyNames": {"type": "string", "minLength": 1, "maxLength": 300},
+      "additionalProperties": {"type": "array", "uniqueItems": true, "maxItems": 100, "items": {"$ref": "#/$defs/machine_name"}},
+      "description": "Where a reading that names no machine belongs, by <source> (for those of its readings that name none) or <source>/<item> (that one reading, before anything the item says). An empty list: the whole lab. A battery backup's reading lists the servers it feeds."
+    },
+    "notes": {
+      "type": "array", "maxItems": 50,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["machine", "text"],
+        "properties": {
+          "machine": {"$ref": "#/$defs/machine_name"},
+          "text": {"type": "string", "minLength": 1, "maxLength": 200},
+          "without": {"$ref": "#/$defs/source", "description": "Said only while the machine has no reading from this source."}
+        }
+      },
+      "description": "Gaps a reader should know of: what the page does not see of a machine."
+    }
+  },
+  "$defs": {
+    "machine_name": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$(?!\\n)"},
+    "source": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}$(?!\\n)"},
+    "group": {
+      "type": "object", "additionalProperties": false, "required": ["title", "machines"],
+      "properties": {
+        "title": {"type": "string", "minLength": 1, "maxLength": 60},
+        "short": {"type": "string", "minLength": 1, "maxLength": 20, "description": "Where the title does not fit its arc."},
+        "network": {"type": "string", "minLength": 1, "maxLength": 30, "description": "Words behind the title, such as the name of a network."},
+        "machines": {"type": "array", "minItems": 1, "maxItems": 100, "items": {"$ref": "#/$defs/machine"}}
+      }
+    },
+    "machine": {
+      "type": "object", "additionalProperties": false, "required": ["name"],
+      "properties": {
+        "name": {"$ref": "#/$defs/machine_name", "description": "The name in the registry or the guest directory."},
+        "short": {"type": "string", "minLength": 1, "maxLength": 20, "description": "The name on a narrow screen."},
+        "about": {"type": "string", "minLength": 1, "maxLength": 160},
+        "programs": {"type": "array", "uniqueItems": true, "maxItems": 40, "items": {"type": "string", "minLength": 1, "maxLength": 40}, "description": "Drawn as the machine's cells; they carry no state."},
+        "planned": {"type": "boolean", "description": "Planned and not built: drawn as an outline, with no light while nothing is read about it."}
+      }
+    }
+  }
+}
