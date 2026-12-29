@@ -2,8 +2,9 @@
 # Each library's EnableRealtimeMonitor (config/root/default/<name>/options.xml), included only when
 # media_realtime_monitor is on or off; see media_realtime_script for how the container-writable
 # files are handled. The server reads them at start only, so a change is made with it stopped:
-# check first, stop, write, and compose_app's `up -d` (next in main.yml) starts it. A run that ends
-# in between leaves a stopped server, which the next run's `up -d` starts. With media_start false
+# libraries_check.yml first, then stop, write, and compose_app's `up -d` (next in main.yml) starts
+# it. A step that fails in between starts it again (after_copy_failed.yml); a run that is cut off
+# leaves a stopped server, which the next run's `up -d` starts. With media_start false
 # the role starts nothing, so it leaves the files alone: a running server would not read them.
 - name: Say that the libraries are left alone
   ansible.builtin.debug:
@@ -13,20 +14,6 @@
 - name: Set the realtime monitor in every library that has a media folder
   when: media_start | bool
   block:
-    - name: Look for libraries whose realtime monitor differs (every file is checked, none written)
-      ansible.builtin.command:
-        argv: [python3, -I, -c, "{{ media_realtime_script }}", "{{ media_data_root }}", "{{ media_realtime_value }}", check]
-      register: media_realtime_look
-      changed_when: ansible_check_mode and media_realtime_look.stdout_lines | first == 'changed'
-      check_mode: false
-
-    - name: Say what --check would change
-      ansible.builtin.debug:
-        msg: >-
-          media: would stop the server, set EnableRealtimeMonitor and start it again, for
-          {{ media_realtime_look.stdout_lines[1:] | join(', ') }}
-      when: ansible_check_mode and media_realtime_look.stdout_lines | first == 'changed'
-
     - name: Change them with the server stopped
       when: not ansible_check_mode and media_realtime_look.stdout_lines | first == 'changed'
       block:
@@ -53,5 +40,3 @@
             argv: [python3, -I, -c, "{{ media_realtime_script }}", "{{ media_data_root }}", "{{ media_realtime_value }}", write]
           register: media_realtime_edit
           changed_when: media_realtime_edit.stdout_lines | first == 'changed'
-  vars:
-    media_realtime_value: "{{ 'true' if media_realtime_monitor == 'on' else 'false' }}"

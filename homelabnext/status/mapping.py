@@ -710,6 +710,7 @@ def drill_records(payload: Any, mapping: Mapping[str, Any], now: float) -> list[
     than its ``last_verified``, or that has never verified (and is flagged as a drill target by
     a ``failure``), is ``fail``.  An entry that was never verified and has no failure is
     ``unknown`` (the drill has not touched it yet), so an empty record file does not read green.
+    A service drill that did not finish (``current_pin`` ``pending``) is at best ``warn``.
 
     ``mapping.rows`` (set by ``hnx status`` from the registry, not a registry key) names the rows with a
     ``recovery`` block: one with no service record is ``warn``.  A time more than an hour ahead of
@@ -766,6 +767,8 @@ def drill_records(payload: Any, mapping: Mapping[str, Any], now: float) -> list[
                 summary = "the drill record is dated in the future"
                 out.append(Draft(item, "fail", clean_summary(summary)))
                 continue
+            unfinished = row.get("current_pin") == "pending"  # a service drill's second restore
+            missing = "the last drill did not finish: no result with the current pin"
             if not isinstance(verified, str):
                 if fail_t is not None and row.get("failure"):
                     summary = f"never verified; last failure {age_text(now - fail_t)} ago: {str(row['failure'])[:160]}"
@@ -774,6 +777,8 @@ def drill_records(payload: Any, mapping: Mapping[str, Any], now: float) -> list[
                     summary = "not drilled yet (no record of a pass)"
                     if unproven_t is not None:
                         summary = f"never verified; {why_not}"
+                    if unfinished:
+                        summary = f"never verified; {missing}"
                     out.append(Draft(item, "unknown", clean_summary(summary)))
                 continue
             try:
@@ -796,6 +801,9 @@ def drill_records(payload: Any, mapping: Mapping[str, Any], now: float) -> list[
             if unproven_t is not None and unproven_t >= ok_t:
                 state = "warn" if state == "ok" else state
                 summary += f"; {why_not}"
+            if unfinished:
+                state = "warn" if state == "ok" else state
+                summary += f"; {missing}"
             if snap:
                 summary += f"; snapshot {snap}"
             out.append(Draft(item, state, clean_summary(summary), value=max(0, int(age))))

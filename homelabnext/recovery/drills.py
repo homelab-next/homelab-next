@@ -8,7 +8,8 @@ last verified drill (``last_verified``, ``snapshot``) and its last failure (``la
 * **fail** when its last failure is newer than its last verified drill, or it was never verified,
   or its last verified drill is older than ``--max-age``;
 * **warn** when it is older than ``--interval`` but within ``--max-age`` (overdue, not yet stale),
-  or a later service drill proved nothing (``last_not_proven``);
+  or a later service drill proved nothing (``last_not_proven``) or did not finish (``current_pin``
+  is ``pending``);
 * **ok** otherwise.
 
 A service drill (kind ``service``, :mod:`homelabnext.recovery.service_drill`) is kept at
@@ -42,6 +43,8 @@ from typing import Any
 _FMT = "%Y-%m-%dT%H:%M:%SZ"
 #: how far a record's clock may run ahead of the reader's
 _SKEW = datetime.timedelta(hours=1)
+#: a service drill's record whose ``current_pin`` is ``pending``
+UNFINISHED = "the last drill did not finish: no result of the restore with the current pin"
 _DURATION = re.compile(r"^(\d+)([dh])\Z")
 
 
@@ -91,8 +94,10 @@ def judge(
     ok, bad = _ts(row.get("last_verified")), _ts(row.get("last_failure"))
     unproven = _ts(row.get("last_not_proven"))
     why_not = f"not proven: {str(row.get('not_proven', ''))[:120]}"
+    unfinished = row.get("current_pin") == "pending"
     if ok is None:
         why = "never verified" + (f"; last failure {row['last_failure']}" if bad else "")
+        why += f"; {UNFINISHED}" if unfinished else ""
         return "fail", why + (f"; {why_not}" if unproven else "")
     if bad is not None and bad >= ok:
         return "fail", f"the last drill failed ({str(row.get('failure', ''))[:120]})"
@@ -100,6 +105,8 @@ def judge(
     days = age.total_seconds() / 86400
     if age > max_age:
         return "fail", f"last verified {days:.0f} d ago (limit {max_age.days} d)"
+    if unfinished:
+        return "warn", f"last verified {days:.0f} d ago; {UNFINISHED}"
     if unproven is not None and unproven >= ok:
         return "warn", f"last verified {days:.0f} d ago; the last drill was {why_not}"
     if age > interval:
