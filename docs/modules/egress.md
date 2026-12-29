@@ -164,11 +164,10 @@ applies it yet. The handoff itself refuses an actor whose receive ceiling is bel
 
 ### Prompt check (model requests)
 
-`hnx prompt-check scan` (`homelabnext.prompt_egress`) looks at the *text* of a whole prompt before
-it leaves the lab for a cloud model; the TLP admission above judges only its label. It reads the
-prompt on stdin and prints one JSON record (time, caller, destination, SHA-256, size, verdict,
-classes with counts and line numbers, rule version, release id), never the prompt, a matched value
-or a deny-list term. Exit 0 means allowed, 3 refused.
+`hnx prompt-check scan` (`homelabnext.prompt_egress`) looks at the *text* of a whole prompt before it leaves the
+lab for a cloud model; the TLP admission above judges only its label. It reads the prompt on stdin and prints
+one JSON record (time, caller, destination, SHA-256, size, verdict, classes with counts and line numbers, rule
+version, release id), never the prompt, a matched value or a deny-list term. Exit 0 means allowed, 3 refused.
 
 | Class | Refused when |
 |---|---|
@@ -179,47 +178,44 @@ or a deny-list term. Exit 0 means allowed, 3 refused.
 | `unscannable` | not valid UTF-8, or larger than `max_bytes` |
 | `error` | a fault inside the check, or a settings file that cannot be read: it fails closed |
 
-Settings are a JSON file: `mode` (`enforce`, the default, or `observe`, which records what it would
-refuse and lets the call through), `max_bytes`, `raw_log_max_lines`, `raw_log_max_share`,
-`raw_log_share_min_lines`, `denylist` and `denylist_file`, and `allow` (exact values known to be
-public, a reviewed change). The check bounds, it does not prove: a secret with no recognisable
-shape passes.
+Settings are a JSON file: `mode` (`enforce`, the default, or `observe`, which records what it would refuse and
+lets the call through), `max_bytes`, `raw_log_max_lines`, `raw_log_max_share`, `raw_log_share_min_lines`,
+`denylist` and `denylist_file`, and `allow` (exact values known to be public, a reviewed change). The check
+bounds, it does not prove: a secret with no recognisable shape passes.
 
-`hnx prompt-check exec [--settings FILE] [--caller C] [--provider P] [--record-file F] -- <client>
-<args>` is the guard in front of a cloud command-line client (door A of ADR-0061). It reads the
-whole prompt on stdin, runs the check, writes one record line (to `--record-file`, else stderr) and
-only then starts the client with the same bytes on its stdin; the client's output and exit code
-pass through. A refused prompt exits 3 and the client is never started. In `enforce` it also
-refuses a call whose arguments are not the allowed shape: for `claude`, print mode (`-p`) with only
-`--model`, `--output-format` and `--max-turns`, each with one short plain value, `--tools=` (empty:
-the model gets no tool) and `--strict-mcp-config`, and no positional
-word, so a prompt can never travel as an argument the check did not see (class `call-shape`). A
-client with no allowed shape and a fault in the check refuse there too; an unreadable settings file
-refuses in either mode. The
-cti-pipeline module installs it ([the prompt
-guard](../../modules/cti-pipeline/README.md#the-prompt-guard)).
+`hnx prompt-check exec [--settings FILE] [--caller C] [--provider P] [--record-file F] -- <client> <args>` is
+the guard in front of a cloud command-line client (door A of ADR-0061). It reads the whole prompt on stdin, runs
+the check, writes one record line (to `--record-file`, else stderr) and only then starts the client with the
+same bytes on its stdin; the client's output and exit code pass through. A refused prompt exits 3 and the client
+is never started. In `enforce` it also refuses a call whose arguments are not the allowed shape: for `claude`,
+print mode (`-p`) with only `--model`, `--output-format` and `--max-turns`, each with one short plain value,
+`--tools=` (empty: the model gets no tool) and `--strict-mcp-config`, and no positional word, so a prompt can
+never travel as an argument the check did not see (class `call-shape`). A client with no allowed shape and a
+fault in the check refuse there too; an unreadable settings file refuses in either mode. The cti-pipeline module
+installs it ([the prompt guard](../../modules/cti-pipeline/README.md#the-prompt-guard)).
 
-In `mode: observe` the check never blocks: a would-be refusal, a call shape the table does not know
-(its content classes are recorded too) and a prompt it could not read (`unscannable`) or a fault
-inside it (`error`) are all `observed` and the call goes through. Every record carries `checked`:
-`false` means the check could not read or finish the prompt, which is never the same as clean. `hnx
-prompt-check observe [--settings FILE] [--caller C] [--provider P] [--model M] [--record-file F]` is
-the record-only door for a caller that starts its own cloud client with arguments the guard's shape
-does not allow: it reads the prompt on stdin, always checks in observe mode whatever the settings'
-`mode` says, writes one record line and exits 0 (4 when the line could not be written to
-`--record-file`; it then went to stderr). It cannot refuse and cannot turn enforcement on.
+In `mode: observe` the check never blocks: a would-be refusal, a call shape the table does not know (its content
+classes are recorded too) and a prompt it could not read (`unscannable`) or a fault inside it (`error`) are all
+`observed` and the call goes through. Every record carries `checked`: `false` means the check could not read or
+finish the prompt, which is never the same as clean. `hnx prompt-check observe [--settings FILE] [--caller C]
+[--provider P] [--model M] [--record-file F]` is the record-only door for a caller that starts its own cloud
+client with arguments the guard's shape does not allow: it reads the prompt on stdin, always checks in observe
+mode whatever the settings' `mode` says, writes one record line and exits 0 (4 when the line could not be
+written to `--record-file`; it then went to stderr). It cannot refuse and cannot turn enforcement on.
 
-**An operator's release** (`homelabnext.prompt_release`, ADR-0061 decision 9). With the setting
-`hold_dir` alone (and `hold_max_items`, default 50), `exec` keeps a prompt it refused for a content
-class or `unscannable` as `<hold_dir>/<sha256>` (0600). A release needs `release_dir` and
-`operator_uids` too. `hnx prompt-check held`, `show <sha256>`, `release <sha256> --by NAME` and
-`withdraw <sha256>` (each with `--settings`) do it; `show` and `release` run only as an id in
-`operator_uids`. A release lets exactly those bytes through once: a regular file of one of those
-ids, writable by no other, naming that digest; its used marker is written before the client starts.
-`call-shape` and `error` are never released. The marker is the guard account's own, so "one use"
-does not hold against a hostile job ([cti-pipeline's
-settings](../../modules/cti-pipeline/README.md#releasing-a-held-prompt)). The gateway applies the
-same rule to roles that leave the lab ([LLM gateway](../llm-gateway.md#the-prompt-check-on-model-requests)). Not built: a notice of a refusal.
+**An operator's release** (`homelabnext.prompt_release`, ADR-0061 decision 9). With the setting `hold_dir` alone
+(and `hold_max_items`, default 50), `exec` keeps a prompt it refused for a content class or `unscannable` as
+`<hold_dir>/<sha256>` (0600). A release needs `release_dir` and `operator_uids` too. `hnx prompt-check held`,
+`show <sha256>`, `release <sha256> --by NAME` and `withdraw <sha256>` (each with `--settings`) do it; `show` and
+`release` run only as an id in `operator_uids`. A release lets exactly those bytes through once: a regular file
+of one of those ids, writable by no other, naming that digest; its used marker is written before the client
+starts. `call-shape` and `error` are never released. The marker is the guard account's own, so "one use" does
+not hold against a hostile job ([cti-pipeline's
+settings](../../modules/cti-pipeline/README.md#releasing-a-held-prompt)). The gateway applies the same rule to
+roles that leave the lab ([LLM gateway](../llm-gateway.md#the-prompt-check-on-model-requests)). `hnx
+prompt-check refused --record-file F [--hours 24]` lists the digests refused and not released since (exit 0
+none, 1 some, 2 could not measure). The gateway counts its refusals and [an
+alert](../../modules/prometheus/README.md#gateway-prompt-refusal-alert) fires on them.
 
 ### Developer follow-ups
 

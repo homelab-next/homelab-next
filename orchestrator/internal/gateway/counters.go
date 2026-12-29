@@ -23,6 +23,7 @@ const (
 	metricBroken   = "hnx_gateway_upstream_broken_streams_total"
 	metricResting  = "hnx_gateway_deployment_resting"
 	metricWrong    = "hnx_gateway_upstream_wrong_model_total"
+	metricPrompt   = "hnx_gateway_prompt_refused_total"
 )
 
 // Call outcomes (metricRequests' outcome label): every recorded call is exactly one.
@@ -67,17 +68,21 @@ type counters struct {
 	attempts map[attemptKey]uint64
 	streams  map[streamKey]uint64
 	wrong    map[deploymentKey]uint64 // of the deployments with check_reply_model only
+	prompts  map[string]uint64        // refusals by the prompt check, of the roles that leave the lab only
 }
 
 func newCounters(cfg *Config) *counters {
 	c := &counters{requests: map[requestKey]uint64{}, attempts: map[attemptKey]uint64{}, streams: map[streamKey]uint64{},
-		wrong: map[deploymentKey]uint64{}}
+		wrong: map[deploymentKey]uint64{}, prompts: map[string]uint64{}}
 	if cfg == nil {
 		return c
 	}
 	for alias, role := range cfg.Roles {
 		for _, o := range outcomes {
 			c.requests[requestKey{alias, o}] = 0
+		}
+		if role.LeavesLab {
+			c.prompts[alias] = 0
 		}
 		for _, d := range role.Deployments {
 			for _, r := range attemptResults {
@@ -185,6 +190,26 @@ func (c *counters) writeWrongModel(m *metrics.Writer) {
 	}
 }
 
+func (c *counters) promptRefused(role string) {
+	c.mu.Lock()
+	c.prompts[role]++
+	c.mu.Unlock()
+}
+
+// writePromptRefused emits the prompt refusals, series sorted; nothing at all when no role leaves
+// the lab.
+func (c *counters) writePromptRefused(m *metrics.Writer) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.prompts) == 0 {
+		return
+	}
+	m.Family(metricPrompt, "counter", "Calls the prompt check refused, by role: nothing was sent.")
+	for _, role := range slices.Sorted(maps.Keys(c.prompts)) {
+		m.Sample(metricPrompt, float64(c.prompts[role]), metrics.Label{Name: "role", Value: role})
+	}
+}
+
 // writeResting emits 1 for a deployment that rests for its empty streams, else 0.
 func (s *Server) writeResting(m *metrics.Writer) {
 	m.Family(metricResting, "gauge", "1 while a deployment rests for an empty stream (it is then tried after the others the request fits).")
@@ -267,6 +292,7 @@ func (s *Server) metricsPage(w http.ResponseWriter, c *caller) {
 	s.counters.write(m)
 	s.counters.writeStreams(m)
 	s.counters.writeWrongModel(m)
+	s.counters.writePromptRefused(m)
 	s.writeResting(m)
 	usage := "hnx_gateway_usage_records_dropped_total"
 	m.Family(usage, "counter", "Usage records lost since the gateway started (a full queue or a write error).")

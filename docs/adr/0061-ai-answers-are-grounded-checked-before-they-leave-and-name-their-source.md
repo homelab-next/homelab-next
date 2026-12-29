@@ -12,7 +12,10 @@ build: partly
   `homelabnext.grounding`, `homelabnext.prompt_egress` with the guard (`hnx prompt-check exec`),
   the `ai_answer` schema, the shared vectors and the gateway's half of the check
   (`orchestrator/internal/promptegress`, decision 6) and a person's release of one refused prompt
-  at both doors (decision 9, `hnx prompt-check release`); not built: a notice to anyone that a prompt was refused
+  at both doors (decision 9, `hnx prompt-check release`), and notice of a refusal (an alert at the
+  gateway, `hnx prompt-check refused` at the guard); not built: the broker taking a grounding
+  outcome into its risk score (decision 3; the Approvals page only shows it), and a cascade's
+  `ai_answer` record naming the pinned model and the gateway request id (decision 8)
 - **Depends-on:** ADR-0033, ADR-0038, ADR-0055
 
 ## Context

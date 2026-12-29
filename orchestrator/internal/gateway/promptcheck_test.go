@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/homelab-next/homelab-next/orchestrator/internal/metrics"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/promptegress"
 )
 
@@ -266,6 +267,83 @@ func TestPromptCheckObserveSendsAndRecords(t *testing.T) {
 	f.waitIdle()
 	if log := f.logs.String(); !strings.Contains(log, `verdict=observed classes="private-address=1"`) || strings.Contains(log, egressAddr) {
 		t.Fatalf("%s", log)
+	}
+}
+
+func promptSeries(role string) string { return metricPrompt + `{role="` + role + `"}` }
+
+// Every role that leaves the lab has a series at 0 from the start, a role that stays has none, and
+// a refused call counts once.
+func TestPromptCheckCountsRefusalsByRole(t *testing.T) {
+	f := newEgress(t, nil)
+	want := map[string]float64{"cloud": 0, "far": 0, "far-embed": 0}
+	check := func(step string) {
+		t.Helper()
+		got := f.scrape(adminKey)
+		n := 0
+		for series := range got {
+			if strings.HasPrefix(series, metricPrompt) {
+				n++
+			}
+		}
+		for role, w := range want {
+			if v, ok := got[promptSeries(role)]; !ok || v != w {
+				t.Errorf("%s: %s = %v %v, want %v", step, role, v, ok, w)
+			}
+		}
+		if n != len(want) {
+			t.Errorf("%s: %d series, want %d", step, n, len(want))
+		}
+	}
+	check("start")
+	if r := f.post("/v1/chat/completions", chatBody("far")); r.status != 200 {
+		t.Fatalf("%d %s", r.status, r.body)
+	}
+	check("an allowed call")
+	if r := f.post("/v1/chat/completions", userSays(egressToken)); r.status != 403 {
+		t.Fatalf("%d %s", r.status, r.body)
+	}
+	want["far"] = 1
+	check("a refused call")
+}
+
+func TestPromptCheckCountsNoReleasedOrObservedCall(t *testing.T) {
+	st, _, rel := releaseSettings(t)
+	f := newEgress(t, func(o *Options) { o.PromptCheck = st })
+	body := mustJSON(userSays("use " + egressToken))
+	sum := sha256.Sum256(body)
+	writeRelease(t, rel, hex.EncodeToString(sum[:]), strings.Repeat("c", 32))
+	if r := f.post("/v1/chat/completions", body); r.status != 200 {
+		t.Fatalf("released: %d %s", r.status, r.body)
+	}
+	if v := f.scrape(adminKey)[promptSeries("far")]; v != 0 {
+		t.Fatalf("a released call was counted: %v", v)
+	}
+	// the release is spent: the same bytes are refused, and that is counted
+	if r := f.post("/v1/chat/completions", body); r.status != 403 {
+		t.Fatalf("second use: %d %s", r.status, r.body)
+	}
+	if v := f.scrape(adminKey)[promptSeries("far")]; v != 1 {
+		t.Fatalf("want 1, got %v", v)
+	}
+
+	seen := newEgress(t, func(o *Options) {
+		o.PromptCheck = promptegress.Default()
+		o.PromptCheck.Mode = promptegress.ModeObserve
+	})
+	if r := seen.post("/v1/chat/completions", userSays(egressToken)); r.status != 200 {
+		t.Fatalf("observe: %d %s", r.status, r.body)
+	}
+	if v := seen.scrape(adminKey)[promptSeries("far")]; v != 0 {
+		t.Fatalf("an observed call was counted: %v", v)
+	}
+}
+
+func TestPromptRefusedFamilyNeedsARoleThatLeaves(t *testing.T) {
+	var b bytes.Buffer
+	newCounters(&Config{Roles: map[string]*Role{"near": {}}}).writePromptRefused(metrics.NewWriter(&b))
+	if b.Len() != 0 {
+		t.Fatalf("a family without a role that leaves the lab: %s", b.String())
 	}
 }
 

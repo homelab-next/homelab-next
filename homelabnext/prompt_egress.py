@@ -32,11 +32,12 @@ import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -470,6 +471,90 @@ def append_record(path: str, line: str) -> bool:
     except OSError:
         return False
     return True
+
+
+_DIGEST_RE = re.compile(r"\A(?:[0-9a-f]{64})?\Z")
+
+
+class RecordFileError(Exception):
+    """The record file cannot be read (the message never holds a line of it)."""
+
+
+@dataclass
+class Refused:
+    """The refusals of one digest that no release has followed. No prompt text."""
+
+    sha256: str
+    first: str
+    last: str
+    times: int = 0
+    callers: list[str] = field(default_factory=list)
+    classes: list[str] = field(default_factory=list)
+
+
+def refused_records(path: str, hours: int, now: datetime) -> tuple[list[Refused], list[int], bool]:
+    """Read a ``--record-file``: the digests refused within ``hours`` before ``now`` that no later
+    line let through with a release (``allowed`` with a ``release_id``).
+
+    Returns them in the order of their first refusal, the numbers of the lines that are not
+    records, and whether the file is there (no file in a folder that is: no call recorded yet).
+    Raises :class:`RecordFileError` when the file or its folder cannot be read.
+    """
+    since = now - timedelta(hours=hours)
+    found: dict[str, Refused] = {}
+    bad: list[int] = []
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        if os.path.isdir(os.path.dirname(os.path.abspath(path))):
+            return [], [], False
+        raise RecordFileError("the record file's folder does not exist") from None
+    except OSError as exc:
+        raise RecordFileError(f"the record file cannot be read ({type(exc).__name__})") from None
+    try:
+        with os.fdopen(fd, "rb") as lines:
+            if not stat.S_ISREG(os.fstat(lines.fileno()).st_mode):
+                raise RecordFileError("the record file is not a regular file")
+            for number, line in enumerate(lines, 1):
+                if not line.strip():
+                    continue
+                try:
+                    _count(json.loads(line), since, found)
+                except (ValueError, TypeError, KeyError, RecursionError):
+                    bad.append(number)
+    except OSError as exc:
+        raise RecordFileError(f"the record file cannot be read ({type(exc).__name__})") from None
+    return list(found.values()), bad, True
+
+
+def _count(record: Any, since: datetime, found: dict[str, Refused]) -> None:
+    """Take one record line into ``found``; raises when it is not a record."""
+    if not isinstance(record, dict):
+        raise TypeError("not a record")
+    verdict, sha = record["verdict"], record["sha256"]
+    stamp = datetime.fromisoformat(record["time"])
+    caller, classes = record["caller"], record["classes"]
+    if (
+        verdict not in (ALLOWED, REFUSED, OBSERVED)
+        or not isinstance(sha, str)
+        or not _DIGEST_RE.match(sha)
+        or stamp.tzinfo is None
+        or not isinstance(caller, str)
+        or not isinstance(classes, dict)
+    ):
+        raise ValueError("not a record")
+    if verdict == ALLOWED and record.get("release_id"):
+        found.pop(sha, None)
+    if verdict != REFUSED or stamp < since:
+        return
+    at = stamp.astimezone(UTC).isoformat(timespec="seconds")
+    entry = found.setdefault(sha, Refused(sha, at, at))
+    entry.times += 1
+    entry.first, entry.last = min(entry.first, at), max(entry.last, at)
+    if caller not in entry.callers:
+        entry.callers.append(caller)
+    # only the names this rule knows: nothing else of the line is repeated
+    entry.classes = [c for c in CLASSES if c in entry.classes or c in classes]
 
 
 def guard(
