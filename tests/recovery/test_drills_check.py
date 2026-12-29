@@ -134,6 +134,46 @@ def test_a_drilled_export_within_its_rto_passes(tmp_path, flag):
     assert _run(tmp_path, flag, _records()) == 0
 
 
+def _with_service(doc, **record):
+    rec = {"kind": "service", "verified": True, "last_verified": ago(3), "duration": 900, **record}
+    doc["services"]["lake-catalog"] = {"service": rec}
+    return doc
+
+
+def test_the_time_of_a_service_drill_counts_before_the_guest_restores(tmp_path, capsys):
+    assert _run(tmp_path, "--rto", _with_service(_records(took=3601))) == 0
+    assert "the service drill's restore took 900 s (rto 1h)" in capsys.readouterr().out
+    assert _run(tmp_path, "--rto", _with_service(_records(took=5), duration=3601)) == 1
+    assert "the drill took 3601 s (rto 1h)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        {"duration": None},
+        {"duration": True},
+        {"last_failure": ago(1), "failure": "rto-exceeded: it took longer", "verified": False},
+        {"last_verified": ago(400)},
+        {"last_verified": ago(-3)},
+    ],
+    ids=["no-time", "a-boolean", "failed-later", "too-old", "from-the-future"],
+)
+def test_a_service_drill_that_gives_no_good_answer_is_not_replaced_by_the_floor(tmp_path, record):
+    assert _run(tmp_path, "--rto", _with_service(_records(), **record)) == 1
+
+
+def test_a_service_drill_that_proved_nothing_leaves_the_floor(tmp_path, capsys):
+    record = {"outcome": "not-proven", "last_not_proven": ago(1), "verified": False}
+    assert _run(tmp_path, "--rto", _with_service(_records(), **record)) == 0
+    assert "restore and checks took 600 s (rto 1h)" in capsys.readouterr().out
+
+
+def test_a_service_drill_answers_f14_for_an_entry_without_an_export_job_and_not_x07(tmp_path):
+    doc = _with_service(_records())
+    assert _run(tmp_path, "--rto", doc, dump=False) == 0
+    assert _run(tmp_path, "--exports", doc, dump=False) == 1
+
+
 def test_a_drill_longer_than_the_rto_fails_f14_and_not_x07(tmp_path, capsys):
     assert _run(tmp_path, "--rto", _records(took=3601)) == 1
     assert "took 3601 s (rto 1h)" in capsys.readouterr().out

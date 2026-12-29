@@ -845,6 +845,11 @@ class InsertOnlyLake(TrinoRestLake):
     def expire_snapshots(self, *args: Any, **kwargs: Any) -> Any:
         raise self._refused("maintenance")
 
+    def check_columns(self, table: str) -> None:
+        """``UnknownTable`` or ``SchemaMismatch`` unless the table is there with the schema's
+        columns; asked of the engine, nothing written."""
+        self._check_columns(self._schema(table))
+
     def _check_columns(self, s: TableSchema) -> None:
         def plain(text: str) -> str:
             return text.replace('"', "").lower()

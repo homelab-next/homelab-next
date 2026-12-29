@@ -7,14 +7,48 @@
       loop:
         - agent_ops_logical_id
         - agent_ops_lake_domain
-        - agent_ops_lake_warehouse
         - agent_ops_lake_catalog
         - agent_ops_gateway_url
         - agent_ops_controller_url
         - agent_ops_events_stream
         - agent_ops_events_subject_prefix
+        - agent_ops_events_url
         - agent_ops_measure_from
         - agent_ops_profiles_src
+    - name: The warehouse is set where the catalog is used
+      ansible.builtin.assert:
+        that: agent_ops_lake_engine_only | bool or agent_ops_lake_warehouse | string | length > 0
+        fail_msg: "agent-ops: agent_ops_lake_warehouse is required (unless agent_ops_lake_engine_only)"
+    - name: The bus address is a scheme, a host and a port, and names no user
+      ansible.builtin.assert:
+        that:
+          - agent_ops_events_url is match(agent_ops_bus_url_pattern)
+          - agent_ops_events_url | regex_replace('^.*:', '') | int(0) in range(1, 65536)
+        fail_msg: >-
+          agent-ops: agent_ops_events_url is nats://host:port or tls://host:port, with no user, password or path
+    - name: A lake address that is given is a scheme, a host and perhaps a port
+      ansible.builtin.assert:
+        that: item is match(agent_ops_lake_url_pattern)
+        fail_msg: "agent-ops: agent_ops_lake_query_url and agent_ops_lake_catalog_url are https://host[:port] (http only to this host itself)"
+      loop: "{{ [agent_ops_lake_query_url, agent_ops_lake_catalog_url] | reject('equalto', '') | list }}"
+    - name: The JetStream API prefix is $JS.API or literal tokens
+      ansible.builtin.assert:
+        that: agent_ops_events_api_prefix | string is match(agent_ops_api_prefix_pattern)
+        fail_msg: "agent-ops: agent_ops_events_api_prefix is empty, $JS.API or JS.<account>.API (no wildcard)"
+    - name: No credential goes in clear unless the site says so
+      ansible.builtin.assert:
+        that: >-
+          url is match('(?i)' ~ secure ~ '://')
+          or url is match('(?i)' ~ plain ~ '://' ~ agent_ops_loopback_pattern)
+          or (lookup('vars', 'agent_ops_' ~ item ~ '_allow_plaintext') | bool and url is match('(?i)' ~ plain ~ '://'))
+        fail_msg: >-
+          agent-ops: agent_ops_{{ item }}_url is not {{ secure }}://; give a {{ secure }} address, or set
+          agent_ops_{{ item }}_allow_plaintext to true to send its credential over plain {{ plain }}
+      vars:
+        url: "{{ lookup('vars', 'agent_ops_' ~ item ~ '_url') }}"
+        secure: "{{ 'tls' if item == 'events' else 'https' }}"
+        plain: "{{ 'nats' if item == 'events' else 'http' }}"
+      loop: [gateway, controller, events]
     - name: Validate the settings
       ansible.builtin.assert:
         that:

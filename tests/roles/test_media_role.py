@@ -1014,8 +1014,9 @@ def _realtime_vars(tmp_path: Path, value: str = "on", **kw) -> dict:
 
 def _server(tmp_path: Path) -> None:
     """A docker that keeps one container: ``up`` creates and starts it (failing while
-    ``up.fails`` exists), ``stop`` stops it. Each stop and up is logged with the realtime values
-    the libraries held at that moment."""
+    ``up.fails`` exists), ``stop`` stops it (and then spoils the file ``stop.spoils`` names, as a
+    server might on its way down). Each stop and up is logged with the realtime values the
+    libraries held at that moment."""
     bindir = tmp_path / "bin"
     bindir.mkdir(exist_ok=True)
     fake(
@@ -1024,7 +1025,7 @@ def _server(tmp_path: Path) -> None:
         f"t = pathlib.Path({str(tmp_path)!r})\n"
         "a = sys.argv[1:]\n"
         "verb = next(x for x in ('ps', 'stop', 'up', 'other') if x in a or x == 'other')\n"
-        "if verb == 'ps' and (t / 'state').exists():\n"
+        "if verb == 'ps' and (t / 'state').exists() and ('running' not in a or (t / 'state').read_text() == 'running'):\n"
         "    print('c0ffee')\n"
         "if verb in ('stop', 'up'):\n"
         "    seen = [v for f in sorted(t.glob('data/config/root/default/*/options.xml'))\n"
@@ -1033,7 +1034,9 @@ def _server(tmp_path: Path) -> None:
         "        log.write(json.dumps([verb, seen]) + '\\n')\n"
         "    if verb == 'up' and (t / 'up.fails').exists():\n"
         "        sys.exit('port is already allocated')\n"
-        "    (t / 'state').write_text('running' if verb == 'up' else 'stopped')\n",
+        "    (t / 'state').write_text('running' if verb == 'up' else 'stopped')\n"
+        "if verb == 'stop' and (t / 'stop.spoils').exists():\n"
+        "    pathlib.Path((t / 'stop.spoils').read_text()).write_text('<LibraryOptions')\n",
     )
 
 
@@ -1093,7 +1096,8 @@ def test_a_run_that_fails_after_the_stop_is_repaired_by_the_next_one(tmp_path):
     (tmp_path / "up.fails").write_text("")
     r = _main(tmp_path, v)
     assert r.returncode != 0 and (tmp_path / "state").read_text() == "stopped", r.stdout
-    assert [e[0] for e in _events(tmp_path)] == ["stop", "up"]
+    # tried once more by the role, which says that it is down
+    assert [e[0] for e in _events(tmp_path)] == ["stop", "up", "up"] and "is DOWN" in r.stdout
     (tmp_path / "up.fails").unlink()
     again = _main(tmp_path, v)
     assert again.returncode == 0, again.stdout + again.stderr
@@ -1214,6 +1218,27 @@ def test_realtime_monitor_refuses_before_stopping_and_changes_nothing(tmp_path, 
     assert (outside / "options.xml").read_text(encoding="utf-8") == _options()
     if text is not None:
         assert victim.read_text(encoding="utf-8") == text
+
+
+def test_a_refused_options_file_is_found_before_the_throttling_change_stops_the_server(tmp_path):
+    v = _installed(tmp_path)
+    _library(tmp_path, "Movies", "<LibraryOptions")
+    r = _main(tmp_path, {**v, "media_transcode_throttling": False})
+    assert r.returncode != 0 and "left unchanged" in r.stdout, r.stdout
+    assert _events(tmp_path) == [] and (tmp_path / "state").read_text() == "running"
+
+
+@pytest.mark.parametrize("before", ["running", "stopped"])
+def test_a_refusal_after_the_stop_starts_the_server_that_ran_before(tmp_path, before):
+    v = _installed(tmp_path)
+    f = _library(tmp_path, "Movies", _options())
+    (tmp_path / "state").write_text(before)
+    (tmp_path / "stop.spoils").write_text(str(f))
+    r = _main(tmp_path, v)
+    assert r.returncode != 0 and "is not well-formed XML" in r.stdout, r.stdout
+    # one a person had stopped stays stopped
+    assert [e[0] for e in _events(tmp_path)] == ["stop", "up"][: 2 if before == "running" else 1]
+    assert (tmp_path / "state").read_text() == before
 
 
 @pytest.mark.parametrize("value", ["yes", True])

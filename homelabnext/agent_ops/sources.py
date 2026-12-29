@@ -18,13 +18,13 @@ from homelabnext._yaml import safe_load
 from homelabnext.broker import gate
 from homelabnext.conform.adapters._turn_source import fetch_json
 from homelabnext.conform.adapters.gateway_usage import DEFAULT_KEY, UsageReader
-from homelabnext.conform.adapters.lake import make_lake
+from homelabnext.conform.adapters.lake import make_insert_lake, make_lake
 from homelabnext.lake.ceiling import RedGrant, raw_query
 from homelabnext.lake.tables import load_schemas
 from homelabnext.registry.model import secret_env_name
 
 from .judge import Snapshot
-from .settings import Settings
+from .settings import Settings, SettingsError
 from .spans import when
 
 __all__ = ["NotMeasured", "Sources", "open_lake"]
@@ -49,18 +49,26 @@ class NotMeasured(RuntimeError):
 
 
 def open_lake(cfg: Settings, *, ensure: bool = False) -> Any:
+    """The lake of the settings. ``lake.engine_only`` is the writer through the query engine alone
+    (no catalog, no warehouse, no batch ledger), on a table that exists; it makes none."""
     live = cfg.lake
-    return make_lake(
-        namespace=NAMESPACE,
-        engine_catalog=live["catalog"],
-        schemas=load_schemas(cfg.schema_dir),
-        ensure=ensure,
-        domain=live["domain"],
-        warehouse=live["warehouse"],
-        user=live.get("user", "agent-ops"),
-        credential=live["password_secret"],
-        ca_file=live.get("ca_file"),
-    )
+    options = {
+        "namespace": NAMESPACE,
+        "engine_catalog": live["catalog"],
+        "schemas": load_schemas(cfg.schema_dir),
+        "domain": live["domain"],
+        "user": live.get("user", "agent-ops"),
+        "credential": live["password_secret"],
+        "ca_file": live.get("ca_file"),
+    }
+    if live.get("engine_only"):
+        if ensure:
+            raise SettingsError(
+                "ensure-tables is refused with lake.engine_only: an administrator of the query "
+                f"engine makes {NAMESPACE}.spans once, from {cfg.schema_dir / 'spans.v1.json'}"
+            )
+        return make_insert_lake(**options)
+    return make_lake(ensure=ensure, warehouse=live["warehouse"], **options)
 
 
 class Sources:

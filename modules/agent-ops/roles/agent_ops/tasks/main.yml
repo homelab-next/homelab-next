@@ -15,7 +15,8 @@
   ansible.builtin.command:
     argv: "{{ agent_ops_as_service_user + [agent_ops_hnx_bin, 'agent-ops', 'ensure-tables', '--config', agent_ops_config_file] }}"
   changed_when: false
-  when: agent_ops_ensure_tables | bool and not ansible_check_mode
+  # with the engine alone the site makes the table; the command would refuse
+  when: agent_ops_ensure_tables | bool and not agent_ops_lake_engine_only | bool and not ansible_check_mode
 
 - name: The collector's service and timer
   ansible.builtin.include_tasks: units.yml

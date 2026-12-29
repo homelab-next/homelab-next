@@ -1,0 +1,34 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role stackstorm); local changes are overwritten.
+[Unit]
+Description=StackStorm's failed and refused runs to the audit trail
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+# the status key (list and view executions) and the receiver's ingest key: owner-only, read by systemd
+EnvironmentFile={{ stackstorm_failed_runs_conf_dir }}/secrets.env
+# the timer's runs are reported to the shared last-run record (the writer runs privileged: +)
+ExecStartPre=-+/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ stackstorm_last_run_dir }} --group {{ stackstorm_last_run_group }} --job timer:stackstorm/hnx-st2-failed-runs --unit %n --calendar "{{ stackstorm_failed_runs_oncalendar }}" --delay 60
+# StackStorm is on this guest, reached on its own address (plaintext for exactly that)
+ExecStart=/usr/local/libexec/homelabnext/hnx-st2-failed-runs \
+  --url http://{{ stackstorm_bind }}:{{ stackstorm_port | int }} --allow-plaintext \
+  --key-secret {{ stackstorm_status_key_ref }} \
+  --ingest-url {{ stackstorm_failed_runs_ingest_url }} --ingest-key-secret {{ stackstorm_failed_runs_ingest_ref }} \
+  --days {{ stackstorm_failed_runs_days | int }} \
+{% for reason in stackstorm_failed_runs_ignore_reasons %}
+  --ignore-reason {{ reason }} \
+{% endfor %}
+  --state-file /var/lib/hnx-st2-failed-runs/state.json
+ExecStopPost=-+/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ stackstorm_last_run_dir }} --group {{ stackstorm_last_run_group }} --job timer:stackstorm/hnx-st2-failed-runs --unit %n --calendar "{{ stackstorm_failed_runs_oncalendar }}" --delay 60
+StateDirectory=hnx-st2-failed-runs
+TimeoutStartSec=900
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+MemoryMax=512M

@@ -10,6 +10,11 @@ agent_ops_schema_dir: "{{ agent_ops_config_dir }}/schemas"
 agent_ops_audit_dir: "{{ agent_ops_broker_state_root }}/state/audit"
 agent_ops_name_pattern: '^[a-z_][a-z0-9_-]{0,31}\Z'
 agent_ops_path_pattern: '^(/(?!\.{1,2}(/|\Z))[A-Za-z0-9._-]+){2,}\Z'
+agent_ops_bus_url_pattern: '^(nats|tls)://(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+):[0-9]{1,5}\Z'
+# this host itself: what homelabnext/_http.py lets a credential go to in clear
+agent_ops_loopback_pattern: '(localhost|127(\.[0-9]{1,3}){3}|\[::1\])(:[0-9]{1,5})?(/[^@]*)?\Z'
+agent_ops_lake_url_pattern: '^(https://(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+)(:[0-9]{1,5})?|http://(localhost|127(\.[0-9]{1,3}){3}|\[::1\])(:[0-9]{1,5})?)/?\Z'
+agent_ops_api_prefix_pattern: '^(|\$JS\.API|[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*)\Z'
 # what a secret may hold, so one environment-file line carries it
 agent_ops_value_form: '^[A-Za-z0-9._~+/=:-]{8,512}\Z'
 # variable name to secret reference, as the command reads them

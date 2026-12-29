@@ -375,13 +375,14 @@ two hosts (the file, a link or a copy) proves neither, and an empty `PATH` is re
 **Drills.** `--exports` (X-07) asks for a verified restore of each entry's application export.
 `--rto` (F-14) compares the entry's `rto` with the time of that drill. The drill restores the
 guest image and checks the export; it starts no service. A pass means the `rto` was not already
-missed by the restore alone, not that the service was back in time. Without `--rto` or
+missed by the restore alone, not that the service was back in time. A row with a service drill
+(below) is judged by that drill's time instead, which is the time to be back. Without `--rto` or
 `--exports` the command judges the drilled guests (F-10); name the guests that must be there
 with `--require`.
 
 The drill records are kept by application name. Where rows on different hosts name the same
 `app`, or two entries name the same job, `--rto` and `--exports` fail for them, and nothing turns
-that green except giving each its own application name.
+that green except giving each its own application name, or for `--rto` a service drill of the row.
 
 **Service drills** (ADR-0042 decision 3) restore a dump into a throw-away instance and run the
 capability's suite on it. Only the lab-in-a-box runs one so far (`smoke.sh --service-drill`); no
@@ -390,6 +391,10 @@ real host does. Its record is `services.<row>.service` in the drill records, jud
 
 A drill restores with the image digest the dump's manifest says wrote it. Given the current pins
 that differ, it then restores again with those (`rto` and `duration` are of the first restore).
+The first restore's record is saved before the second starts, with `current_pin: pending`
+(`writing_verified`, not `last_verified`, when it passed). One left that way belongs to a drill
+that is still running or did not finish: the status source and `drills check` do not show it as
+passed (a warning, or what an earlier record already makes it).
 Two outcomes are neither a plain pass nor a plain failure (`outcome` in the record):
 
 - `not-proven`: the manifest records no digest (the export runner records one for database engine

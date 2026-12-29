@@ -24,7 +24,7 @@ SUITE = Suite(
     "projects",
     "projects, steps and one-off tasks under the board rules; uid links, versions, a change feed",
     "conformance.protocols.projects:ProjectStore",
-    version="1.1.3",
+    version="1.1.4",
 )
 
 UUID7 = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
@@ -219,8 +219,10 @@ def _(s):
     s.link(a.uid, b.uid, "precedes")
     s.link(b.uid, c.uid, "precedes")
     raises(lambda: s.link(c.uid, a.uid, "precedes"), "cycle", InvalidReference)
-    s.link(a.uid, b.uid, "blocks")
-    raises(lambda: s.link(b.uid, a.uid, "blocks"), "2-cycle", InvalidReference)
+    raises(lambda: s.link(b.uid, a.uid, "blocks"), "cycle over two kinds of link", InvalidReference)
+    d, e = (s.create("task", uniq("T")) for _ in range(2))
+    s.link(d.uid, e.uid, "blocks")
+    raises(lambda: s.link(e.uid, d.uid, "blocks"), "2-cycle", InvalidReference)
     p, (a, _b) = _project(s, 2)
     child = s.create("step", uniq("Sub"), project=p.uid, parent=a.uid)
     assert child.parent == a.uid
@@ -334,6 +336,11 @@ MUTANTS = {
     ),
     "lossy-feed": Mutant(
         fakes.LossyFeedStore, "changes-since-is-complete", "the feed drops changes"
+    ),
+    "cycles-by-kind": Mutant(
+        fakes.CyclesByKindStore,
+        "no-cycles-and-parents-resolve",
+        "blocks and precedes are each checked alone",
     ),
     "dangling-links": Mutant(
         fakes.DanglingLinkStore, "link-integrity", "links to uids that resolve to nothing"

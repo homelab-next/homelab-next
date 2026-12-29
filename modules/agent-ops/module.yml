@@ -33,15 +33,19 @@ requires:
     - cap: cap:lake-query
       version: "1.0"
       purpose: the engine the spans are inserted through and read back from
-    - cap: cap:lake-catalog
-      version: "1.0"
-      purpose: the catalog the agent_ops namespace's table is created in and committed through
   hosts:
     - role: collector
       kind: any
       footprint: {cpu: 0.5, memory_mb: 512, disk_gb: 2}
       roles: [role:agent_ops]
       purpose: the guest the broker runs on (role broker is applied first), because only the broker's own user may read its audit records; the runtime release is there with it
+prefers:
+  capabilities:
+    - cap: cap:lake-catalog
+      version: "1.0"
+      purpose: the catalog the agent_ops namespace's table is created in and committed through (not used with agent_ops_lake_engine_only)
+      fallback:
+        behaviour: with agent_ops_lake_engine_only the site makes agent_ops.spans and the module writes it through the query engine alone, with no batch ledger
 egress: none
 contributes:
   roles:
@@ -79,7 +83,7 @@ config:
     default: secret:agent-ops/events-password
     overlay: required
 lifecycle:
-  install: {playbook: playbooks/install.yml, note: "creates the namespace agent_ops and its table (never alters one); the bus provisioner declares the durable hnx-agent-ops first"}
+  install: {playbook: playbooks/install.yml, note: "creates the namespace agent_ops and its table (never alters one; nothing with agent_ops_lake_engine_only, where the site makes them); the bus provisioner declares the durable hnx-agent-ops first"}
   upgrade: {playbook: playbooks/upgrade.yml, note: "the collector is code in the runtime release (hnx agent-ops): the role's upgrade hook proves the installed release answers it"}
   remove:
     playbook: playbooks/remove.yml

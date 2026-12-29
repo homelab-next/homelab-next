@@ -132,3 +132,6 @@
 - name: Install the event bridge
   ansible.builtin.include_tasks: bridge.yml
   when: stackstorm_bridge_enabled | bool
+
+- name: Install or stop the failed-run feed
+  ansible.builtin.include_tasks: failed_runs.yml

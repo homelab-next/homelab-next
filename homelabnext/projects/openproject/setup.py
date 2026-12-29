@@ -251,8 +251,8 @@ def _strategy_permissions(client, cfg, project, me, add) -> None:
     add(
         "createWorkPackage" in links,
         f"{cfg.sync_user} may create work packages in {cfg.strategy_project!r}",
-        f"give {cfg.sync_user} a role with 'edit work packages' and 'manage work package "
-        f"relations' in {cfg.strategy_project!r}",
+        f"give {cfg.sync_user} a role with 'edit work packages', 'manage work package "
+        f"relations' and 'manage work package hierarchies' in {cfg.strategy_project!r}",
     )
     members = client.collect("/api/v3/memberships", filters=filters(project=("=", [project["id"]])))
     others = []
