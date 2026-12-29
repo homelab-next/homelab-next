@@ -16,7 +16,7 @@ import urllib.request
 from typing import Any
 
 from homelabnext._http import no_redirect_urlopen, read_bounded
-from homelabnext.conform.adapters._env import resolve
+from homelabnext.conform.adapters._env import resolve, settings_of
 
 __all__ = ["ChatProbe", "make"]
 
@@ -55,9 +55,13 @@ class ChatProbe:
 
 
 def make(
-    config: dict[str, Any] | None = None, *, resolver: Any = None, domain: str | None = None
+    config: dict[str, Any] | None = None,
+    *,
+    resolver: Any = None,
+    domain: str | None = None,
+    **settings: Any,
 ) -> ChatProbe:
-    cfg = config or {}
+    cfg = settings_of("chat", config, settings, "timeout")
     ep = resolve(
         "chat",
         resolver=resolver,

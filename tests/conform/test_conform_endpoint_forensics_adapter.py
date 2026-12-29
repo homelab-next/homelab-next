@@ -279,10 +279,16 @@ def test_the_program_is_run_with_its_config_and_the_api_call():
 
 def test_a_missing_program_is_an_error_and_a_relative_one_is_refused(tmp_path):
     with pytest.raises(EndpointForensicsError, match="could not be run"):
-        make({"program": str(tmp_path / "absent")}).clients()
+        make(program=str(tmp_path / "absent")).clients()
     for cfg in ({}, {"program": "relative"}, {"program": "/x", "url": "y"}):
         with pytest.raises(ValueError):
-            make(cfg)
+            make(**cfg)
+
+
+def test_the_setting_named_config_is_the_programs_config_file():
+    made = make(program="/opt/x/program", config="/etc/x.json")
+    assert made._argv == ["/opt/x/program", "--config", "/etc/x.json", "api"]
+    assert make(program="/opt/x/program")._argv == ["/opt/x/program", "api"]
 
 
 def _hunt_reply_lost(subject, *, listed=True):

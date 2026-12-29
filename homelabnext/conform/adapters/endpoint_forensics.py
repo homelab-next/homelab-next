@@ -8,8 +8,10 @@ runs, on the server's guest, with the rights the module's hunt cycle already has
 port, holds no credential and adds no login.
 
 The catalogue gate is the program's, so an artifact outside the catalogue is refused there before
-the server is asked.  It has been run against ``conformance/fakes/endpoint_forensics_api.py``,
-whose replies are made by hand, and never against a server.
+the server is asked.  The normal tests run it against
+``conformance/fakes/endpoint_forensics_api.py``, whose replies are made by hand.  The live test
+``tests/roles/test_endpoint_forensics_live.py`` ran it against a throw-away server of the module's
+image with one client (0.77.1, 2026-12-29); it has not run against a site's server.
 
 Settings: ``program`` (the absolute path of the installed program; no default), ``config`` (its
 config file; the program's own default when absent).
@@ -185,22 +187,18 @@ class ProgramEndpointForensics:
 
 
 def make(
-    config: dict[str, Any] | None = None,
-    *,
-    resolver: Any = None,
-    domain: str | None = None,
-    **settings: Any,
+    *, resolver: Any = None, domain: str | None = None, **settings: Any
 ) -> ProgramEndpointForensics:
-    """A :class:`ProgramEndpointForensics` from the settings in the module doc (``recorded_fake:
-    true``: on a fresh stand-in server, for the target file and the tests).  ``resolver`` and
-    ``domain`` are the harness's: the program is local, so no endpoint is looked up."""
-    cfg = {**(config or {}), **settings}
-    if cfg.pop("recorded_fake", False):
-        return make_recorded(**cfg)
-    unknown = sorted(set(cfg) - {"program", "config"})
+    """A :class:`ProgramEndpointForensics` from the settings in the module doc, given as keywords,
+    as a target file's ``config`` mapping is (``recorded_fake: true``: on a fresh stand-in server,
+    for the target file and the tests).  ``resolver`` and ``domain`` are the harness's: the program
+    is local, so no endpoint is looked up."""
+    if settings.pop("recorded_fake", False):
+        return make_recorded(**settings)
+    unknown = sorted(set(settings) - {"program", "config"})
     if unknown:
         raise ValueError(f"endpoint-forensics adapter: unknown setting(s) {', '.join(unknown)}")
-    return ProgramEndpointForensics(cfg.pop("program", ""), **cfg)
+    return ProgramEndpointForensics(settings.pop("program", ""), **settings)
 
 
 def make_recorded(**settings: Any) -> ProgramEndpointForensics:

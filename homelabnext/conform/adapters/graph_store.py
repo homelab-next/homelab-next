@@ -19,7 +19,7 @@ import ssl
 import urllib.parse
 from typing import Any
 
-from homelabnext.conform.adapters._env import AdapterConfigError, resolve
+from homelabnext.conform.adapters._env import AdapterConfigError, resolve, settings_of
 
 __all__ = ["GraphStoreProbe", "make"]
 
@@ -75,9 +75,13 @@ class GraphStoreProbe:
 
 
 def make(
-    config: dict[str, Any] | None = None, *, resolver: Any = None, domain: str | None = None
+    config: dict[str, Any] | None = None,
+    *,
+    resolver: Any = None,
+    domain: str | None = None,
+    **settings: Any,
 ) -> GraphStoreProbe:
-    cfg = config or {}
+    cfg = settings_of("graph-store", config, settings, "timeout", "ca_file", "server_name")
     ca_file = cfg.get("ca_file")
     if not isinstance(ca_file, str) or not ca_file:
         raise AdapterConfigError(

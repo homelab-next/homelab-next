@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from homelabnext.conform.adapters._env import resolve
+from homelabnext.conform.adapters._env import resolve, settings_of
 from homelabnext.conform.adapters._status_probe import StatusProbe
 
 __all__ = ["ExposureManagementProbe", "make"]
@@ -33,9 +33,13 @@ class ExposureManagementProbe(StatusProbe):
 
 
 def make(
-    config: dict[str, Any] | None = None, *, resolver: Any = None, domain: str | None = None
+    config: dict[str, Any] | None = None,
+    *,
+    resolver: Any = None,
+    domain: str | None = None,
+    **settings: Any,
 ) -> ExposureManagementProbe:
-    cfg = config or {}
+    cfg = settings_of("exposure-management", config, settings, "timeout")
     ep = resolve(
         "exposure-management",
         resolver=resolver,

@@ -14,7 +14,7 @@ from __future__ import annotations
 import socket
 from typing import Any
 
-from homelabnext.conform.adapters._env import resolve
+from homelabnext.conform.adapters._env import resolve, settings_of
 
 __all__ = ["NetworkSensorProbe", "make"]
 
@@ -37,9 +37,13 @@ class NetworkSensorProbe:
 
 
 def make(
-    config: dict[str, Any] | None = None, *, resolver: Any = None, domain: str | None = None
+    config: dict[str, Any] | None = None,
+    *,
+    resolver: Any = None,
+    domain: str | None = None,
+    **settings: Any,
 ) -> NetworkSensorProbe:
-    cfg = config or {}
+    cfg = settings_of("network-sensor", config, settings, "timeout")
     ep = resolve(
         "network-sensor",
         resolver=resolver,

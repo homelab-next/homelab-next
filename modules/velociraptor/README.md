@@ -22,7 +22,7 @@ module's.
 | | |
 |---|---|
 | Slot | `endpoint-forensics`, contract 1.0, privileged, stateful, export `object-tree` |
-| Adapter | `homelabnext.conform.adapters.endpoint_forensics:make` ([below](#the-contracts-calls)); never run against a server |
+| Adapter | `homelabnext.conform.adapters.endpoint_forensics:make` ([below](#the-contracts-calls)); run against a throw-away server of the real image (0.77.1, 2026-12-29), never a site's |
 | Product | Velociraptor 0.77.1, `ghcr.io/velocidex/velociraptor-server` pinned by tag and digest (built 2026-06-22) |
 | Host roles | `server`: kind `vm`, baseline `base`, 2 vCPU, 4096 MB, 60 GB. `endpoint`: kind `vm`, baseline `base`, 1 vCPU, 256 MB |
 | Roles | `velociraptor_server` (role interface v1, a wrapper of `compose_app`) and `velociraptor_client` |
@@ -137,6 +137,9 @@ artifact or administer.
   and prints nothing without `-v`; with it, it is logged as `[INFO] <time> <message>`. The contract's
   reads ask for that log and refuse the messages that were seen to be errors; an error worded another
   way would still read as no rows. The cycle reads through the same function.
+- Seen on the same image (0.77.1, 2026-12-29, the `live` test): the adapter drove the five calls, with no
+  client and with one, and passed the three suite checks that need no seeding hook
+  (`the-catalogue-is-stated`, `an-unknown-hunt-is-an-error`, `not-in-the-hunt-is-an-error`).
 - The hunt principal can also stop a hunt (its `START_HUNT` allows it); no call of this contract does.
 - The new program reaches a server at its next converge.
 

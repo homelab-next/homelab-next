@@ -15,7 +15,7 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
-from homelabnext.conform.adapters._env import resolve
+from homelabnext.conform.adapters._env import resolve, settings_of
 
 __all__ = ["FeedReaderProbe", "make"]
 
@@ -55,9 +55,13 @@ class FeedReaderProbe:
 
 
 def make(
-    config: dict[str, Any] | None = None, *, resolver: Any = None, domain: str | None = None
+    config: dict[str, Any] | None = None,
+    *,
+    resolver: Any = None,
+    domain: str | None = None,
+    **settings: Any,
 ) -> FeedReaderProbe:
-    cfg = config or {}
+    cfg = settings_of("feed-reader", config, settings, "timeout")
     ep = resolve(
         "feed-reader",
         resolver=resolver,
