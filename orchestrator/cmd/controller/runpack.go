@@ -176,7 +176,8 @@ func newPacks(cfg config.Config, logf func(string, ...any)) (queue.PackBuilder, 
 	if r == nil {
 		return nil, nil
 	}
-	b := &runpack.Builder{RecordsDir: r.RecordsDir, Limit: r.Limit(), Logf: logf}
+	b := &runpack.Builder{RecordsDir: r.RecordsDir, Limit: r.Limit(), Logf: logf,
+		WithPack: cfg.Runner.Agent.ContractVersion == agentrunner.SpecVersionPack}
 	if cfg.Runner.Agent.Launcher == agentrunner.LauncherUnit {
 		b.RequestDir = agentrunner.PackRequestDir(cfg.Runner.Agent.Unit.WithDefaults().InputRoot)
 		b.Launch = (&agentrunner.PackUnits{}).Launch

@@ -358,7 +358,7 @@ func TestUnit_RunPreparedRefusals(t *testing.T) {
 	}
 	good, _ := json.Marshal(sp)
 	in := map[string][]byte{"prompt": []byte("p")}
-	if o := r.RunPrepared(context.Background(), good, in); o.Class != "" || o.Answer == nil || *o.Answer != "forty-two" {
+	if o := r.RunPrepared(context.Background(), good, in, ""); o.Class != "" || o.Answer == nil || *o.Answer != "forty-two" {
 		t.Fatalf("a good spec: %+v", o)
 	}
 	var doc map[string]any
@@ -373,7 +373,7 @@ func TestUnit_RunPreparedRefusals(t *testing.T) {
 		"a gateway key":    {good, map[string][]byte{"prompt": []byte("p"), runner.CredentialGatewayKey: []byte("k")}},
 		"not json":         {[]byte("{"), in},
 	} {
-		if o := r.RunPrepared(context.Background(), c.spec, c.in); o.Class != runner.Internal.String() {
+		if o := r.RunPrepared(context.Background(), c.spec, c.in, ""); o.Class != runner.Internal.String() {
 			t.Errorf("%s: %+v", name, o)
 		}
 	}

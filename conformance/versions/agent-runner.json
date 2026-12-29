@@ -1400,6 +1400,534 @@
           "retroactive": []
         }
       ]
+    },
+    "1.1": {
+      "status": "live",
+      "surface": {
+        "checks": [
+          {
+            "id": "a-clean-exit-ends-the-whole-session",
+            "severity": "must",
+            "summary": "a body that answers and exits 0 after handing its turn to a detached process of its own session (a per-home gateway outliving its caller) leaves nothing of the run alive",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "a-report-needs-the-runs-own-mark",
+            "severity": "must",
+            "summary": "one block under the run's own mark is its report; a block under another mark is not, and two blocks are ambiguous",
+            "requires": [],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "a-run-without-a-report-still-finishes",
+            "severity": "must",
+            "summary": "a run that left no report file and no marked block ends as any other, with its answer",
+            "requires": [],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "an-old-drop-does-not-stale-a-new-run",
+            "severity": "must",
+            "summary": "dropped records count from the run's start: drops before it neither freeze its stall timer nor leave its claims uncorroborated",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "budget-exhausted-is-typed",
+            "severity": "must",
+            "summary": "a gateway refusal run_budget_exhausted ends the run BudgetExhausted; a budget_exhausted claim with no refusal does not",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "cancel-ends-the-whole-session",
+            "severity": "must",
+            "summary": "a cancel ends every process of the run, a setsid descendant included, as KilledByController",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "context-refusal-is-context-exceeded",
+            "severity": "must",
+            "summary": "the provider's own body, refused 400 upstream_rejected by the gateway, ends ContextExceeded, which the gateway's record corroborates",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "end-says-whether-a-report-was-written",
+            "severity": "must",
+            "summary": "the end record says written when the run left a report file and none when it did not",
+            "requires": [
+              "report-file"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "exit-status-maps-to-class",
+            "severity": "must",
+            "summary": "every exit status the provider maps is its class",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "gateway-tag-on-every-call",
+            "severity": "must",
+            "summary": "every model call carries X-HNX-Tag, the run's tag",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "gateway-url-is-pinned",
+            "severity": "must",
+            "summary": "the body sends the run's key, tokens and prompt only to the gateway the deploy pinned: a spec naming another gateway makes no call and ends Internal",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "pack-input-sends-the-recorded-text",
+            "severity": "must",
+            "summary": "every section's text of the recorded pack reaches the gateway unchanged in the first model call",
+            "requires": [
+              "pack-input"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "per-run-credential",
+            "severity": "must",
+            "summary": "every model call carries the run's profile key, never a backend's or another profile's, and nothing of the run's inputs is left after it",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "progress-reads-any-json-spacing",
+            "severity": "must",
+            "summary": "a record is a record however its JSON is spaced: a body writing json.dumps's default spacing makes progress and is not stopped as stalled",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "prompt-is-the-recorded-pack-text",
+            "severity": "must",
+            "summary": "under a session spec 1.1 the prompt credential is the recorded pack's text and the pack credential is the recorded pack, byte for byte",
+            "requires": [],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "report-file-is-read-without-following",
+            "severity": "must",
+            "summary": "a report file that is a link, a FIFO or over the bound is unreadable, the answer's block does not replace it, and the run is still finished",
+            "requires": [
+              "report-file"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "self-reported-class-needs-the-gateway",
+            "severity": "must",
+            "summary": "ContextExceeded counts only with a 400 upstream_rejected record later than every answered call, within the gateway wait; else Internal. ConcurrencyLimited is never corroborated",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "servers-come-from-the-grants-file",
+            "severity": "must",
+            "summary": "a server id the grants file lacks, a command in the spec or a grants file that does not match its pin starts nothing",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "session-answers",
+            "severity": "must",
+            "summary": "a spec in, the answer and a valid stream ending in end out",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "spec-carries-no-secret",
+            "severity": "must",
+            "summary": "the spec, argv and environment the body sees hold no key or token value",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "stale-records-freeze-the-stall-timer",
+            "severity": "must",
+            "summary": "a stale window longer than stall_timeout_s neither stalls a run nor resets its timer: a run that makes progress once the records recover ends healthy",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "stall-counts-only-corroborated-progress",
+            "severity": "must",
+            "summary": "progress counts only gateway-corroborated calls: written records alone are no progress; while the gateway's records cannot be judged the stall timer is frozen, so a busy body is bounded by its ceiling, never kept alive by CPU time",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "stall-is-signalled",
+            "severity": "must",
+            "summary": "a session with no progress for stall_timeout_s ends Stalled",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "tool-call-records",
+            "severity": "must",
+            "summary": "each tool call is a tool_call record by server id and tool name, never with its arguments",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "trace-propagation",
+            "severity": "must",
+            "summary": "every model call carries the run's trace id; _meta.traceparent goes to local MCP servers and to no other (ADR-0047 decision 2)",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "turn-cap-is-a-class",
+            "severity": "must",
+            "summary": "a session at max_turns ends TurnCap from its end record",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "unmapped-exit-is-internal",
+            "severity": "must",
+            "summary": "an exit status the provider does not map is Internal, which moves nothing",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "unreachable-gateway-is-a-backend-fault",
+            "severity": "must",
+            "summary": "a gateway that refuses connections reaches the pool as BackendFault",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "usage-sizes-each-call",
+            "severity": "must",
+            "summary": "every model call is a call record, sized when the gateway sized it, unsized (never left out) when it did not (ADR-0026 decision 13)",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "usage-stream-is-bounded",
+            "severity": "must",
+            "summary": "a stream past its bound while running is ResourceLimit; a line over 16 KiB or nested past 8 is Internal",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          }
+        ],
+        "members": [
+          {
+            "name": "AgentRunner.cancel",
+            "kind": "method",
+            "signature": "def cancel(handle: Any) -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "AgentRunner.exit_classes",
+            "kind": "attribute",
+            "signature": "Mapping[int, str]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "AgentRunner.features",
+            "kind": "attribute",
+            "signature": "frozenset[str]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "AgentRunner.leftovers",
+            "kind": "method",
+            "signature": "def leftovers(handle: Any) -> list[str]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "AgentRunner.report",
+            "kind": "method",
+            "signature": "def report(handle: Any, mark: str) -> RunReport",
+            "since": "1.1",
+            "until": null
+          },
+          {
+            "name": "AgentRunner.start",
+            "kind": "method",
+            "signature": "def start(run: RunInputs, gateway: GatewayView, *, body: Sequence[str] | None = None) -> Any",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "AgentRunner.wait",
+            "kind": "method",
+            "signature": "def wait(handle: Any, timeout_s: float) -> Outcome",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "GatewayView.dropped",
+            "kind": "method",
+            "signature": "def dropped() -> int",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "GatewayView.records",
+            "kind": "method",
+            "signature": "def records(tag: str) -> list[dict[str, Any]]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "GatewayView.watermark",
+            "kind": "method",
+            "signature": "def watermark() -> float",
+            "since": "1.0",
+            "until": null
+          }
+        ],
+        "types": [
+          {
+            "name": "Outcome",
+            "kind": "dataclass",
+            "module": "conformance.protocols.agent_runner",
+            "fields": [
+              {
+                "name": "cls",
+                "type": "str | None",
+                "default": "required"
+              },
+              {
+                "name": "answer",
+                "type": "str | None",
+                "default": "required"
+              },
+              {
+                "name": "records",
+                "type": "list[dict[str, Any]]",
+                "default": "`list()`"
+              },
+              {
+                "name": "exit_code",
+                "type": "int | None",
+                "default": "`None`"
+              },
+              {
+                "name": "detail",
+                "type": "str",
+                "default": "`''`"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "RunInputs",
+            "kind": "dataclass",
+            "module": "conformance.protocols.agent_runner",
+            "fields": [
+              {
+                "name": "spec",
+                "type": "Mapping[str, Any]",
+                "default": "required"
+              },
+              {
+                "name": "inputs",
+                "type": "Mapping[str, bytes]",
+                "default": "required"
+              },
+              {
+                "name": "grants",
+                "type": "bytes",
+                "default": "required"
+              },
+              {
+                "name": "grants_sha256",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "gateway_url",
+                "type": "str",
+                "default": "`''`"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "RunReport",
+            "kind": "dataclass",
+            "module": "conformance.protocols.agent_runner",
+            "fields": [
+              {
+                "name": "state",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "source",
+                "type": "str",
+                "default": "required"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          }
+        ],
+        "constants": [
+          {
+            "name": "CLASSES",
+            "value": "('BackendFault', 'ContextExceeded', 'ToolCallParse', 'Stalled', 'TimeoutCeiling', 'TurnCap', 'TurnFailed', 'KilledByController', 'KilledExternally', 'ConcurrencyLimited', 'BudgetExhausted', 'ResourceLimit', 'Internal')"
+          },
+          {
+            "name": "CONTRACT_VERSION",
+            "value": "'1.0'"
+          },
+          {
+            "name": "INPUT_NAMES",
+            "value": "('spec', 'prompt', 'gateway-key', 'run-token-gateway', 'run-token-broker')"
+          },
+          {
+            "name": "PACK_CREDENTIAL",
+            "value": "'pack'"
+          }
+        ],
+        "features": [
+          "pack-input",
+          "report-file"
+        ],
+        "schemas": {
+          "agent/report_result": 1,
+          "runner/session": 1,
+          "runner/usage_record": 1
+        }
+      },
+      "patches": [
+        {
+          "patch": 0,
+          "suite_digest": "931457448a45727d78917e1aed0754dbf07bb5267749f24c020132d059d8d1b1",
+          "closure": [
+            "conformance.fakes._loopback",
+            "conformance.fakes.agent_runner_body",
+            "conformance.fakes.agent_runner_launcher",
+            "conformance.fakes.runner_mcp_reply",
+            "conformance.fakes.runner_world",
+            "conformance.protocols",
+            "conformance.protocols.agent_runner",
+            "conformance.suites",
+            "conformance.suites.agent_runner",
+            "homelabnext",
+            "homelabnext._http",
+            "homelabnext.agent",
+            "homelabnext.agent.report",
+            "homelabnext.agent.run_report",
+            "homelabnext.orchestration",
+            "homelabnext.orchestration.trace",
+            "homelabnext.schema_registry"
+          ],
+          "date": "2026-12-29",
+          "retroactive": []
+        }
+      ]
     }
   }
 }

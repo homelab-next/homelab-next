@@ -1,8 +1,8 @@
 ---
 summary: For a profile that opts in, a run's prompt is its recorded pack, and a checked report at its end writes memory; two short helpers per run, no new service.
-summary_of: outline:sha256:703612a771830d23
+summary_of: outline:sha256:8580e8ac9c133734
 build: partly
-build_done: 5
+build_done: 6
 build_total: 8
 ---
 # ADR-0068: A run holds its pack and hands back a report
@@ -539,7 +539,7 @@ release. Steps 6 and 7 wait until something needs them.
    docs/orchestration-controller.md ("A job's prompt", "The run queue") and
    `schemas/runner/README.md`.
 
-### Status of the build (2026-12-28)
+### Status of the build (2026-12-29)
 
 | Step | State |
 |---|---|
@@ -548,7 +548,7 @@ release. Steps 6 and 7 wait until something needs them.
 | 3. The controller holds the pack | Built |
 | 4. The report | Built |
 | 5. Grants and the pass at dispatch | Built. Only an operator's request starts a pass; the timer is ADR-0050's step 6, part c |
-| 6. Contract 1.1 | Not built |
+| 6. Contract 1.1 | Built. The provider in this repository stays at 1.0 |
 | 7. `dispatch` in parts | Not built |
 | 8. Docs | Not built: each step brings its own part |
 
@@ -573,6 +573,18 @@ Where step 5 differs from the text above:
 - **Bounds.** A pass is given at most 4999 finished runs and 1 MiB of them. Over that it fails with
   `pack-over-bound` and says the number: a part of the runs would skip the rest for good.
 - **What a pass may read** is in ADR-0050, "Where step 6, part b, differs".
+
+Where step 6 differs from the text above:
+
+- **The claim is a setting of the site.** The controller reads no manifest. `runner.agent.contract_version` (the
+  role's `orchestration_agent_contract_version`, default `1.0`) says which version the provider claims.
+- **When the pack is left out.** A run gets the pack, in a credential named `pack` that holds `pack.json`, only when
+  it has the digest the result names and fits one unit's 1 MiB with the prompt, 64 KiB to spare. Otherwise the run
+  has spec 1.0 and its prompt.
+- **The report file** is copied for every provider, as since step 4. The controller asks for no feature.
+- **The suite's report.** The protocol has `report(handle, mark)`, so a check can see which report a launcher takes.
+  `end-says-whether-a-report-was-written` holds `end.report` to whether the file is there, not to what it says.
+- **The sibling check** is in the unit launcher's suite, which needs systemd.
 
 ### Operator decisions
 

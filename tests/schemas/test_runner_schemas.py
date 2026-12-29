@@ -24,6 +24,8 @@ WHY = {
     "session.unknown-key": ("$", "'home' was unexpected"),
     "session.credential-value": ("credentials/gateway_key", "'gateway-key' was expected"),
     "session.zero-trace": ("trace", "does not match"),
+    "session.pack-under-1.0": ("spec_version", "'1.1' was expected"),
+    "usage_record.end-report-unknown": ("report", "is not one of"),
     "usage_record.call-carries-prompt": ("$", "'prompt' was unexpected"),
     "usage_record.unsized-with-tokens": ("$", "'input_tokens' was unexpected"),
     "usage_record.tool-call-carries-arguments": ("$", "'arguments' was unexpected"),
@@ -77,18 +79,20 @@ def test_every_negative_has_its_reason():
     assert {p.name.removesuffix(".json") for p in (DIR / "negative").glob("*.json")} == set(WHY)
 
 
-#: the minor each schema is frozen at (usage_record 1.1: the end record may claim ``Stalled``)
+#: the minor each schema is frozen at (usage_record 1.1: the end record may claim ``Stalled``;
+#: session 1.1 and usage_record 1.2: ADR-0068's pack and report)
 FROZEN = {
     "grants.schema.json": "1.0",
-    "session.schema.json": "1.0",
-    "usage_record.schema.json": "1.1",
+    "session.schema.json": "1.1",
+    "usage_record.schema.json": "1.2",
 }
 
 
 @pytest.mark.static
 def test_the_schemas_are_frozen_at_their_minor():
     """ADR-0051 step 3 froze the three schemas when the controller's agent runner landed: none is
-    a draft, and each equals its frozen copy; usage_record's 1.0 stays beside its additive 1.1."""
+    a draft, and each equals its frozen copy; usage_record's 1.0 stays beside its additive
+    minors."""
     assert set(FROZEN) == {s.name for s in SCHEMAS}
     for schema in SCHEMAS:
         assert "x-draft" not in json.loads(schema.read_text()), schema.name
