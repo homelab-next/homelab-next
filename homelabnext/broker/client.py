@@ -163,6 +163,22 @@ class BrokerClient:
                     reason="token-invalid",
                 )
             data = bearer.encode("ascii") + b"\n" + data
+        raw = self._roundtrip(data)
+        try:
+            response = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            response = None
+        if not isinstance(response, dict) or "ok" not in response:
+            err = BrokerError("the broker sent no valid response")
+            err.reason = "transport-error"  # type: ignore[attr-defined]
+            raise err
+        self.recall = response.get("recall")
+        if not response["ok"]:
+            _raise(response)
+        return response
+
+    def _roundtrip(self, data: bytes) -> bytes:
+        """The request bytes to the broker, its answer bytes back."""
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             sock.settimeout(self.timeout_s)
             try:
@@ -177,18 +193,7 @@ class BrokerClient:
                 err = BrokerError(f"broker socket {self.socket_path}: {exc.strerror or exc}")
                 err.reason = "transport-error"  # type: ignore[attr-defined]
                 raise err from None
-        try:
-            response = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError):
-            response = None
-        if not isinstance(response, dict) or "ok" not in response:
-            err = BrokerError("the broker sent no valid response")
-            err.reason = "transport-error"  # type: ignore[attr-defined]
-            raise err
-        self.recall = response.get("recall")
-        if not response["ok"]:
-            _raise(response)
-        return response
+        return raw
 
     @staticmethod
     def _receive(sock: socket.socket) -> bytes:

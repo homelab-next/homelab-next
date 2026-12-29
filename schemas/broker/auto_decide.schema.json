@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.example.internal/homelabnext/broker/auto_decide/1.0",
-  "x-draft": "The plan to auto-decide validated vault proposals (rung 2): homelabnext.autodecide reads it; nothing acts on it until the broker's policy approver exists, so the format may still change.",
+  "x-draft": "The plan to auto-decide validated vault proposals (rung 2): homelabnext.autodecide reads it; only `auto-decide act` acts on it, in mode enforce, and the format may still change.",
   "title": "Vault auto-decide policy",
   "description": "What the pure auto-decide evaluator does with one proposal and the validator's verdict on it: the mode, the classes of proposal, the rules (first match wins; no match leaves the proposal to a person), what is never decided automatically and the verdict's own conditions. Owned by the operator. It can ADD terms to the code's hard never-automatic list (hard_never.add) and can never remove one: a document that names a removal fails this schema. There are no caps or rate limits in it (operator, 2026-12-20): a runaway is stopped by the kill switches and the self-trip, never throttled.",
   "type": "object",
@@ -39,6 +39,12 @@
         "label_must_match_card": { "type": "boolean" },
         "max_age_days": { "type": "integer", "minimum": 1 }
       },
+      "additionalProperties": false
+    },
+    "text_check": {
+      "type": "object",
+      "description": "detection_rule: effect judges a proposal of type detection-rule filed by detection-engineering by what its code blocks would do and by the filer's and the validator's three answers; the hard never-automatic list and never_auto.text_names then hold nothing back for it. Absent: the word list, for every proposal.",
+      "properties": { "detection_rule": { "const": "effect" } },
       "additionalProperties": false
     },
     "classes": {

@@ -405,7 +405,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "mcp (the scoped notes-vault MCP server over streamable HTTP: read_vault_file, "
         "list_vault_files, write_finding, write_proposal; the caller is the OS user that owns the "
         "connecting socket, read from the kernel's table, and its scope is the settings'; "
-        "--check verifies the snapshot and outbox trees) | auto-decide (eval: judge one proposal "
+        "--check verifies the snapshot and outbox trees) | auto-decide (act: approve what an enforce policy lets through | eval: judge one proposal "
         "and its verdict by a policy | backtest: score that judgement against the operator's "
         "past decisions in a vault, read only | shadow: the trial run, record what would be "
         "decided | report: compare that with what the person decided)",
