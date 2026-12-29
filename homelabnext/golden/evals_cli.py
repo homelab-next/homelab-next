@@ -6,9 +6,11 @@
                      through the gateway.  A prompt for a role that leaves the lab goes through
                      the prompt check first (``--prompt-check``: its settings).  Exit 0 pass,
                      1 fail, 2 usage.
-``hnx evals check``  fail when an agent has no suite, or the stored report is stale or does not
-                     pass; ``--require-live`` also refuses a report from the fake.  A pass against
-                     the fake proves the harness, not that an agent is good.
+``hnx evals check``  fail when an agent has no suite, a consolidated profile's suite has no
+                     memory arms, or the stored report is stale or does not pass;
+                     ``--require-live`` also refuses a report from the fake.  A pass against the
+                     fake proves the harness, not that an agent is good.  A memory gain,
+                     negative or not, is reported and fails nothing.
 
 Only the ``harness`` mode exists; ``--mode runner`` follows ADR-0047 step 7.
 """
@@ -77,8 +79,9 @@ def checked(completer, settings: pe.Settings):
 
 
 def _load(args: argparse.Namespace):
-    agents, problems = evals.discover(args.modules or evals.default_roots())
     table = RoleTable.load(_roles_path(args))
+    roles = json.loads(_roles_path(args).read_text(encoding="utf-8"))["roles"]
+    agents, problems = evals.discover(args.modules or evals.default_roots(), roles)
     return agents, problems, table
 
 
@@ -112,7 +115,7 @@ def _run(args: argparse.Namespace) -> int:
         leaving = cloud_roles(roles)
         settings = pe.Settings.load(args.prompt_check) if args.prompt_check else pe.Settings()
 
-        def completer_for(agent, task):
+        def completer_for(agent, task, arm=None):
             completer = client_completer(resolver, agent.role, **client)[0]
             return checked(completer, settings) if "mdl:" + agent.role in leaving else completer
 
@@ -131,6 +134,12 @@ def _run(args: argparse.Namespace) -> int:
             for g in t["graders"]:
                 if g["passed"] is False:
                     print(f"       {g['grader']} ({g['level']}): {g['detail']}")
+        for role, m in a.get("memory", {}).get("roles", {}).items():
+            for arm, r in m["arms"].items():
+                lost = f"  NOT MEASURED: {', '.join(r['unmeasured'])}" if r["unmeasured"] else ""
+                print(f"  memory {key} on {role}: {arm}  score {r['score']}{lost}")
+            for what, gain in m["gains"].items():
+                print(f"  memory {key} on {role}: gain {what} {gain}")
     print(f"hnx evals: wrote {out} (model={name} ok={report['ok']})")
     return 0 if report["ok"] else 1
 

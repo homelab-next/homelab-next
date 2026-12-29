@@ -72,6 +72,9 @@ runner:
   agent:
     launcher: unit
     body: {{ orchestration_agent_body | map('string') | list | to_json }}
+{% if orchestration_agent_contract != '1.0' %}
+    contract_version: {{ orchestration_agent_contract | to_json }}
+{% endif %}
 {% if orchestration_agent_exit_classes | length > 0 %}
     exit_classes: {{ '{' }}{% set ac = orchestration_agent_exit_classes %}{% for k in ac | list | map('int') | unique | sort %}{{ k }}: {{ (ac[k | string] if (k | string) in ac else ac[k]) | to_json }}{{ ', ' if not loop.last else '' }}{% endfor %}{{ '}' }}
 {% endif %}

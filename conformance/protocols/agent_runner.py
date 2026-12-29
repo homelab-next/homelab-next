@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Contract for ``agent-runner``, the ``agent-runtime`` slot (ADR-0051, version 1.0).
+"""Contract for ``agent-runner``, the ``agent-runtime`` slot (ADR-0051, version 1.0; 1.1 by
+ADR-0068 decision 13).
 
 The contract is a process contract (decision 1). A provider ships one **runner body**. A
 **launcher** starts the body once per attempt and hands it these inputs:
@@ -57,6 +58,17 @@ j. *The stream is bounded.*
    - Past ``max_usage_bytes`` while running is ``ResourceLimit``.
    - A line over 16 KiB, nesting past 8, or a record that does not validate is ``Internal``.
 k. *The spec, argv and environment carry no secret.*
+
+Since 1.1 (a target that claims it; spec 1.1 adds ``pack: {credential, id}``, the recorded pack):
+
+l. *The prompt is the recorded pack's text*, and the ``pack`` credential is the recorded pack.
+m. *A report never decides the run.* A run with none still finishes. A report is taken with this
+   run's mark only, and two blocks are not one.
+n. Feature ``pack-input``: a body that builds its model calls from the pack's sections sends each
+   section's text unchanged.
+o. Feature ``report-file``: a body may write ``$HNX_RUN_DIR/report.json``, renamed into place,
+   before its ``end`` record, whose ``report`` says whether it did. The launcher reads the file
+   without following a link, a regular file only, bounded; anything else is ``unreadable``.
 """
 
 from __future__ import annotations
@@ -69,11 +81,16 @@ __all__ = [
     "CLASSES",
     "CONTRACT_VERSION",
     "INPUT_NAMES",
+    "PACK_CREDENTIAL",
     "AgentRunner",
     "GatewayView",
     "Outcome",
     "RunInputs",
+    "RunReport",
 ]
+
+#: what arrived after 1.0 (ADR-0041 decision 3)
+SINCE = {"AgentRunner.report": "1.1", "PACK_CREDENTIAL": "1.1", "RunReport": "1.1"}
 
 CONTRACT_VERSION = "1.0"
 #: the seam's failure classes a run can end with (``None`` is success)
@@ -94,6 +111,8 @@ CLASSES = (
 )
 #: the credential names a run's inputs use, under both launchers (ADR-0051 decision 8)
 INPUT_NAMES = ("spec", "prompt", "gateway-key", "run-token-gateway", "run-token-broker")
+#: the credential that holds the recorded pack, for a session spec 1.1
+PACK_CREDENTIAL = "pack"
 
 
 @dataclass(frozen=True)
@@ -121,6 +140,14 @@ class Outcome:
     records: list[dict[str, Any]] = field(default_factory=list)
     exit_code: int | None = None
     detail: str = ""
+
+
+@dataclass(frozen=True)
+class RunReport:
+    """The report a launcher takes from a finished run (ADR-0068 decision 6)."""
+
+    state: str  # "found", "none", "ambiguous" or "unreadable"
+    source: str  # "file" when the run left a report file, else "answer"
 
 
 class GatewayView(Protocol):
@@ -156,3 +183,8 @@ class AgentRunner(Protocol):
     def cancel(self, handle: Any) -> None: ...
 
     def leftovers(self, handle: Any) -> list[str]: ...
+
+    def report(self, handle: Any, mark: str) -> RunReport:
+        """The report of a run :meth:`wait` returned, under the run's report mark: the report
+        file when the run left one, else the marked block of the answer."""
+        ...

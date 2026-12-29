@@ -61,6 +61,10 @@ var ErrTimeout = errors.New("runpack: the helper's time limit ended it")
 const (
 	resultFile = "result.json"
 	promptFile = "prompt"
+	packFile   = "pack.json"
+	// maxHandedBytes bounds the prompt and pack.json together: a service manager holds all
+	// credentials of a unit to MaxRequestBytes, and the run has others.
+	maxHandedBytes = MaxRequestBytes - 64<<10
 	// maxResultBytes bounds result.json: 64 toolsets and 64 servers are far below it.
 	maxResultBytes = 256 << 10
 )
@@ -154,6 +158,8 @@ type result struct {
 type Pack struct {
 	// ID is the pack's digest; Prompt the bytes of its text.
 	ID, Prompt string
+	// Data is pack.json's bytes, when the builder reads it (WithPack) and it can be handed over.
+	Data []byte
 	// Grants are what the run may be dispatched with, as the pack records them: the caller holds
 	// them to what it rendered itself.
 	Grants GrantSet
@@ -174,6 +180,8 @@ type Builder struct {
 	// Limit bounds one Pack, whatever happens.
 	Limit  time.Duration
 	Launch Launch
+	// WithPack also reads pack.json, for a provider that claims agent-runner 1.1.
+	WithPack bool
 	// Logf receives why a pack was not taken; nil = none. It is never given a text of a job's.
 	Logf func(format string, args ...any)
 
@@ -290,7 +298,28 @@ func (b *Builder) build(ctx context.Context, req Request) (*Pack, string) {
 		b := profile.Budgets(*r.Pass.Budgets)
 		pack.Budgets = &b
 	}
+	if b.WithPack {
+		pack.Data = b.packInput(fs, req.RunID, pack)
+	}
 	return pack, ""
+}
+
+// packInput is pack.json's bytes, whose digest is the pack's id, or nil when they cannot be handed
+// to the session: the run then has the pack's text as its prompt all the same.
+func (b *Builder) packInput(fs safefs.FS, runID string, pack *Pack) []byte {
+	data, err := fs.ReadFile(runID+"/"+packFile, int64(max(maxHandedBytes-len(pack.Prompt), 0)))
+	var doc struct {
+		Text string `json:"text"`
+	}
+	switch {
+	case errors.Is(err, safefs.ErrTooLarge):
+		b.logf("runpack: run=%s the pack is too large to hand to the session; it gets the prompt alone", runID)
+	case err != nil || Digest(string(data)) != pack.ID || json.Unmarshal(data, &doc) != nil || doc.Text != pack.Prompt:
+		b.logf("runpack: run=%s pack.json is not the prompt's pack; the session gets the prompt alone", runID)
+	default:
+		return data
+	}
+	return nil
 }
 
 // RequestBytes is how long req is as the helper gets it, 0 when it cannot be written: more than

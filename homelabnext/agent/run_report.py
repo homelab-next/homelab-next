@@ -172,6 +172,17 @@ def _hand_in(answer: str | None, report_file: str | None, mark: str) -> dict[str
     return _parse(_block(data.decode("utf-8", "replace"), mark))
 
 
+def hand_in_state(answer: str | None, report_file: str | None, mark: str) -> str:
+    """How this module takes a finished run's report, without judging its content: ``found``,
+    ``none``, ``ambiguous`` or ``unreadable``. The agent-runner suite reads a launcher's copies
+    through it (ADR-0068 decision 13)."""
+    try:
+        _hand_in(answer, report_file, mark)
+    except _Outcome as out:
+        return out.kind or out.state
+    return "found"
+
+
 def _apply(
     request: Mapping[str, Any],
     folder: Path,

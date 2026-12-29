@@ -18,6 +18,7 @@ import pytest
 
 from conformance.fakes import agent_runner_body as body
 from conformance.fakes.agent_runner_launcher import SUPERVISOR, _count_calls, classify
+from homelabnext.conform.core import run_checks
 from homelabnext.orchestration.trace import RUN_TOKEN_HEADER
 
 
@@ -173,11 +174,41 @@ def test_a_body_that_follows_the_specs_gateway_is_caught():
 
 
 def test_every_launcher_rule_check_runs_on_every_target():
-    """No check is gated on a feature: a provider's target supplies its body and exit_classes and
-    runs under the reference launcher, so the launcher's rules are never skipped."""
+    """No 1.0 check is gated on a feature: a provider's target supplies its body and exit_classes
+    and runs under the reference launcher, so the launcher's rules are never skipped. Since 1.1
+    only the checks of an optional feature of the body are."""
     from homelabnext.conform.registry import load_module
 
-    assert [s.id for s in load_module("agent-runner").SUITE.specs if s.requires] == []
+    specs = load_module("agent-runner").SUITE.specs
+    assert {s.id: s.requires for s in specs if s.requires} == {
+        "pack-input-sends-the-recorded-text": ("pack-input",),
+        "report-file-is-read-without-following": ("report-file",),
+        "end-says-whether-a-report-was-written": ("report-file",),
+    }
+    assert {s.since for s in specs if s.requires} == {"1.1"}
+
+
+@pytest.mark.parametrize("feature", ["pack-input", "report-file"])
+def test_a_target_without_a_feature_has_its_checks_skipped_as_not_claimed(feature):
+    from conformance.fakes.agent_runner_launcher import DevLauncher
+    from conformance.suites.agent_runner import FAKE_WAIT_S, FEATURES, SUITE
+
+    have = [f for f in FEATURES if f != feature]
+    gated = [s.id for s in SUITE.specs if feature in s.requires]
+    results = run_checks(
+        SUITE,
+        lambda: DevLauncher(gateway_wait_s=FAKE_WAIT_S, features=have),
+        only=gated,
+        contract_version="1.1",
+    )
+    assert [(r.status, r.ok) for r in results] == [("skip", True)] * len(gated)
+
+
+def test_the_checks_of_1_1_are_not_run_at_1_0():
+    from conformance.suites.agent_runner import SUITE
+
+    added = {s.id for s in SUITE.specs} - {s.id for s in SUITE.specs_at("1.0")}
+    assert len(added) == 6 and len(SUITE.specs_at("1.0")) == 24
 
 
 def test_a_stall_timeout_under_twice_the_gateway_wait_is_refused():
