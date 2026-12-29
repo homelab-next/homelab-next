@@ -20,6 +20,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -29,6 +30,7 @@ from rolerun import fake, run_cases, run_role
 from test_orchestration_role import (
     LOOP,
     ROLE,
+    ROOT,
     SECRETS,
     TOKENS,
     USER,
@@ -260,6 +262,16 @@ def ran(tmp: Path, role: str, v: dict, tasks_from: str = "main", **kw):
     return r
 
 
+def last_run_record(service: str) -> Path:
+    """The record that the unit's own ``hnx-last-run start`` line writes, with the real writer."""
+    line = next(x for x in service.splitlines() if "hnx-last-run start" in x)
+    argv = shlex.split(line.split("=", 1)[1])[1:]
+    writer = ROOT / "ansible" / "roles" / "last_run" / "files" / "hnx-last-run.py"
+    subprocess.run([sys.executable, str(writer), *argv], check=True)
+    (record,) = Path(argv[argv.index("--dir") + 1]).glob("*.json")
+    return record
+
+
 def failed_run(tmp: Path) -> None:
     """The last run of the service ended failed, as the fake systemctl holds it."""
     state = tmp / "units.json"
@@ -362,8 +374,7 @@ def test_the_timer_is_installed_followed_through_a_restart_and_taken_away_again(
     assert stopped < restarted < done.index(f"restart {UNIT}.timer"), done
 
     # switched off: stopped, disabled and removed, with its files and its last-run record
-    record = tmp_path / "last-run" / "timer-orchestration-memory-consolidate.json"
-    record.write_text("{}")
+    record = last_run_record(f["service"].read_text())
     failed_run(tmp_path)
     off = {**v, "orchestration_concurrency": 4, "orchestration_memory_consolidate_ref": ""}
     off["orchestration_extra_callers"] = []

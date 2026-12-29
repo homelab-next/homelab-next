@@ -38,7 +38,7 @@ WORLD = Path("/var/lib/hnx-memory-timer")
 STATE = WORLD / "state"
 CONFIG = Path("/etc/hnx-memory-timer-probe")
 SOURCES = Path("/etc/hnx-run-pack/sources.json")
-RECORD = Path("/var/lib/homelabnext/last-run/timer-orchestration-memory-consolidate.json")
+RECORD = Path("/var/lib/homelabnext/last-run/timer%3Aorchestration%2Fmemory-consolidate.json")
 NOTIFIED = Path("/var/lib") / UNIT
 # built from parts: the values only have to have a token's form
 TOKEN = "M" * 12 + "m" * 28

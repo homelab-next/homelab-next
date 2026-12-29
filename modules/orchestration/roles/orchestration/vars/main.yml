@@ -22,7 +22,7 @@ orchestration_memory_profile_max_bytes: 1048576
 orchestration_memory_settings_file: "{{ orchestration_config_dir }}/memory-consolidate.yml"
 orchestration_memory_token_file: "{{ orchestration_config_dir }}/memory-consolidate.token"
 orchestration_memory_notify_token_file: "{{ orchestration_config_dir }}/memory-consolidate-notify.token"
-orchestration_memory_record: "{{ orchestration_memory_last_run_dir }}/timer-orchestration-memory-consolidate.json"
+orchestration_memory_record: "{{ orchestration_memory_last_run_dir }}/timer%3Aorchestration%2Fmemory-consolidate.json"
 # the smoke session (defaults/main.yml orchestration_runner_argv): the health job is safe to run
 # only while this is the runner's command
 orchestration_smoke_argv:
