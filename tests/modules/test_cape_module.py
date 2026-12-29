@@ -241,6 +241,69 @@ def test_the_default_network_is_judged_unless_the_site_keeps_it():
     assert "fix: true" not in _text("tasks/health.yml")
 
 
+# ----------------------------------------------------------------------------- a guest the site defined
+
+GUEST_VIRSH = """#!/bin/sh
+# a stand-in for virsh with one guest; whether it is defined and has its snapshot are two files
+cd "$GUEST_STATE"
+shift 2
+echo "$*" >>calls
+case "$1" in
+  dominfo) [ -e defined ] ;;
+  snapshot-list) [ ! -e snapshot ] || echo hnx-clean ;;
+  *) exit 0 ;;
+esac
+"""
+
+
+def _guest(tmp_path, *state, managed, check=False):
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "virsh").write_text(GUEST_VIRSH)
+    (tmp_path / "bin" / "virsh").chmod(0o755)
+    for name in state:
+        (tmp_path / name).write_text("")
+    env = {"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "GUEST_STATE": str(tmp_path)}
+    work = tmp_path / "run"
+    work.mkdir()
+    values = {**DEFAULTS, "cape_data_root": str(work), "cape_analysis_disk_path": "/srv/a.qcow2"}
+    values["cape_analysis_domain_managed"] = managed
+    out = run_role(work, str(ROLE), "guest", values, env=env, check=check)
+    calls = (tmp_path / "calls").read_text().splitlines()
+    return out, {c.split()[0] for c in calls}, work / "analysis-domain.xml"
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+@pytest.mark.parametrize(
+    "state, refusal",
+    [
+        (["defined", "snapshot"], None),
+        ([], "is not defined on this host"),
+        (["defined"], "has no snapshot named hnx-clean"),
+    ],
+)
+def test_a_guest_the_site_defined_is_only_read(tmp_path, state, refusal):
+    out, verbs, xml = _guest(tmp_path, *state, managed=False)
+    said = " ".join(out.stdout.split())
+    assert (out.returncode == 0) is (refusal is None), out.stdout + out.stderr
+    assert refusal is None or refusal in said
+    assert verbs <= {"dominfo", "snapshot-list"} and not xml.exists()
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_check_mode_says_that_an_existing_guest_would_be_redefined(tmp_path):
+    out, verbs, _ = _guest(tmp_path, "defined", "snapshot", managed=True, check=True)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "would run virsh define over it" in " ".join(out.stdout.split())
+    assert verbs == {"dominfo", "snapshot-list"}
+
+
+def test_removal_leaves_a_guest_the_site_defined():
+    tasks = yaml.safe_load((MODULE / "playbooks" / "remove.yml").read_text())[0]["tasks"]
+    mine = [t for t in tasks if "cape_analysis_domain" in str(t.get("ansible.builtin.command"))]
+    assert len(mine) == 2
+    assert {t["when"] for t in mine} == {"cape_analysis_domain_managed | default(true) | bool"}
+
+
 # ----------------------------------------------------------------------------- nested virtualization
 
 

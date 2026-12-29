@@ -107,7 +107,7 @@ The ones a site sets: `cape_logical_id`, `cape_analysis_gateway`, `cape_analysis
 (default `[all, libvirt]`, upstream's `kvm-qemu.sh` commands; note that its `all` also changes GRUB,
 sysrq and TCP settings of the guest, and a site that dislikes that narrows the list),
 `cape_source_archives` (what `kvm-qemu.sh` builds from, with checksums), `cape_community_ref` (the signature set's commit),
-`cape_update_proxy`, `cape_analysis_create_snapshot` (default true), `cape_admin_login_ref` and `cape_db_login_ref`.
+`cape_update_proxy`, `cape_analysis_create_snapshot` (default true), `cape_analysis_domain_managed` (default true), `cape_admin_login_ref` and `cape_db_login_ref`.
 
 **The analysis network's egress policy** is `cape_analysis_egress`:
 
@@ -244,10 +244,15 @@ The module takes the site's Windows image and does not build one. For documents 
 and the CAPE agent: the office suite and the PDF reader (each started once, their first-run windows closed), the
 Python package Pillow (screenshots), and a running snapshot taken after that. Antivirus in the guest must be off,
 or it removes CAPE's own tools (on Windows 11 with tamper protection: offline, in the stopped guest's registry).
-A guest defined by hand (UEFI, for one) is kept: give its name as `cape_analysis_domain` and its disk as
-`cape_analysis_disk_path`, keep the snapshot name, and give AssemblyLine's `windows_x64_images` the same machine
-name. A rebuilt host needs that definition by hand again. Prove a new guest with one harmless file per type
-(for example `proof.docm`, `proof.pdf`, `proof.bat`): a screenshot that shows it, and the log lines above.
+**A guest defined by hand** (UEFI, for one): set `cape_analysis_domain_managed: false`, give its name as
+`cape_analysis_domain`, its disk as `cape_analysis_disk_path`, and give AssemblyLine's `windows_x64_images` the same
+machine name. The module then writes no definition and never defines, starts, snapshots, powers off or removes the
+guest; the converge refuses when the guest is not defined or has no snapshot `cape_analysis_snapshot_name`, which
+the site takes. The other settings of the guest (vCPUs, memory, disk bus, network card) do not reach it. A rebuilt
+host needs the definition and the snapshot by hand again. With the default (true) the module's BIOS definition is
+defined over a guest of that name when the rendered definition changes; a check-mode run says so. Prove a new guest
+with one harmless file per type (for example `proof.docm`, `proof.pdf`, `proof.bat`): a screenshot that shows it,
+and the log lines above.
 
 ## What is deferred
 
