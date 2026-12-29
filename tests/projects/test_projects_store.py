@@ -236,7 +236,7 @@ def test_check_reports_cycles_and_orphans_written_by_hand(tmp_path):
     doc = parse_item(f.read_text(), f.name)
     f.write_text(render_item({**doc, "links": [{"relation": "precedes", "target": x.uid}], "project": x.uid}))  # fmt: skip
     problems = "\n".join(s.check())
-    assert "precedes links form a cycle" in problems
+    assert "blocks and precedes links form a cycle" in problems
     assert "names project" in problems and "which does not exist" in problems
 
 

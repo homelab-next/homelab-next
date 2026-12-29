@@ -445,6 +445,7 @@ Each is a deliberately broken fake (`hnx conform run projects --target broken:<m
 | Mutant | Must fail | Defect |
 |---|---|---|
 | `blocked-finishes` | `blocked-item-cannot-finish` | blocked items finish first |
+| `cycles-by-kind` | `no-cycles-and-parents-resolve` | blocks and precedes are each checked alone |
 | `dangling-links` | `link-integrity` | links to uids that resolve to nothing |
 | `duplicate-key` | `create-is-idempotent-by-external-key` | keys create duplicates |
 | `export-loses-a-record` | `import-restores-every-record` | the export leaves the newest item out |
@@ -478,15 +479,17 @@ Each is a deliberately broken fake (`hnx conform run projects --target broken:<m
 The `projects` contract on OpenProject (pinned: 17.9, API v3), stdlib HTTP.
 
 - Target file: [`conformance/targets/projects-openproject.yml`](../../conformance/targets/projects-openproject.yml) (target `projects-openproject`)
-- Factory: `make(*, config: str | None=None, recorded_fake: bool=False, **_: Any) -> ProjectStore`
+- Factory: `make(*, config: str | None=None, recorded_fake: bool=False, portable: bool=False, disposable: bool=False, allow_removal: bool=False, allow_empty_export: bool=False, export_ceiling: str | None=None, scratch_projects: list[str] | None=None, **_: Any) -> ProjectStore`
 - Config in the target: `{recorded_fake: true}`
 
 **Product limits recorded by the adapter:**
 
 OpenProject specifics (limits of the product, not of this adapter):
 
-* Relation-only changes do not move `updatedAt`; the adapter's own link changes do (through
-  the `hnx state` custom field), one made by hand in the UI shows at the next change.
+* A relation change moves `updatedAt` of neither end, or of one only; the adapter's own link
+  changes show through the `hnx state` custom field, one made by hand in the UI at the next change.
+* One relation joins two work packages at most: a second link between the same two items is
+  refused.
 * Times have second precision, so the change-feed cursor carries the versions already seen at
   its second.
 * Each operation reads the work project's packages and relations once: right for a lab, not for
@@ -501,17 +504,35 @@ The `projects` contract on OpenProject (pinned: 17.9, API v3), stdlib HTTP.
 use against that instance -- configured by an `openproject.yml` (`docs/projects.md`; the API
 token is read by its secret name, `HNX_SECRET_OPENPROJECT_API_TOKEN`).  Every rule is the
 store's, so the suite proves the mapping: work packages of type `Project`/`Step`/`Task`,
-the uid in the `External key` custom field, `lockVersion` as the version, relations as links.
+the uid in the `External key` custom field, the version in `hnx state`, relations as links.
 
 `make(recorded_fake=True)` runs the same adapter against the loopback stand-in for the API
 recorded from OpenProject 17.9 (`conformance/fakes/openproject_api.py`, a source checkout only):
 a fresh instance per subject, seeded with three Strategy work packages to link to, stopped when
 the harness closes the subject.  `conformance/targets/projects-openproject.yml` binds it.
 
+**Export and import** (ADR-0040 decision 6; feature `portable`, off unless the target sets
+`portable`) is the `object-tree` format of the fake: `items/<uid>.json` for every item and
+`meta.json`.  Ids, links, `version` and times come back as they were (`hnx state` keeps what
+OpenProject cannot be told).  Not moved: comments, attachments, time entries, watchers, members,
+wiki pages, the journal, fields this contract does not show, the Strategy records (the repository's:
+`hnx projects sync-strategy`), and work packages that are not items (no External key, or another
+type); `meta.json` counts the last two.
+
+**An import removes every item of the work project that the export does not hold**, and OpenProject
+drops that work package's comments, attachments and time entries with it.  On a store that is not
+`disposable` it is refused before the first change unless `allow_removal` is set.  It also needs
+every Strategy record the export links to, and refuses, before changing anything, what OpenProject
+cannot hold: two links between one pair of work packages (in either direction), a link between an
+item and its parent or a parent's parent, and removing an item above a work package that is not an
+item.  It is not atomic: one that stops is finished by running it again.
+
 OpenProject specifics (limits of the product, not of this adapter):
 
-* Relation-only changes do not move `updatedAt`; the adapter's own link changes do (through
-  the `hnx state` custom field), one made by hand in the UI shows at the next change.
+* A relation change moves `updatedAt` of neither end, or of one only; the adapter's own link
+  changes show through the `hnx state` custom field, one made by hand in the UI at the next change.
+* One relation joins two work packages at most: a second link between the same two items is
+  refused.
 * Times have second precision, so the change-feed cursor carries the versions already seen at
   its second.
 * Each operation reads the work project's packages and relations once: right for a lab, not for
@@ -549,7 +570,7 @@ No service in `examples/services.yml` declares `capability: projects`.
    def make(**config) -> ProjectStore: ...
    ```
 
-   The factory this repository ships: `homelabnext.conform.adapters.openproject:make` is `make(*, config: str | None=None, recorded_fake: bool=False, **_: Any) -> ProjectStore`.
+   The factory this repository ships: `homelabnext.conform.adapters.openproject:make` is `make(*, config: str | None=None, recorded_fake: bool=False, portable: bool=False, disposable: bool=False, allow_removal: bool=False, allow_empty_export: bool=False, export_ceiling: str | None=None, scratch_projects: list[str] | None=None, **_: Any) -> ProjectStore`.
 
 3. **Describe the target** (YAML; `features` lists only what the product really offers; `waive:` takes SHOULD check ids with a reason, never a MUST):
 

@@ -146,12 +146,12 @@ def test_a_patch_is_not_retried_once_the_server_may_have_applied_it(op):
     wp = next(iter(op.wps.values()))
     op.fail_after_next(1, 503)
     with pytest.raises(ApiError) as exc:
-        c.patch(f"/api/v3/work_packages/{wp['id']}", {"subject": "landed", "lockVersion": 0})
+        c.patch(f"/api/v3/work_packages/{wp['id']}", {"subject": "landed", "lockVersion": 1})
     assert exc.value.status == 503 and sleeps == []  # not retried, so never a false Conflict
     assert c.get(f"/api/v3/work_packages/{wp['id']}")["subject"] == "landed"
     op.fail_next(1, 503)  # refused before it was applied: still not retried after an answer
     with pytest.raises(ApiError):
-        c.patch(f"/api/v3/work_packages/{wp['id']}", {"subject": "again", "lockVersion": 1})
+        c.patch(f"/api/v3/work_packages/{wp['id']}", {"subject": "again", "lockVersion": 2})
 
 
 def test_pagination_reads_every_page(op):
@@ -169,9 +169,9 @@ def test_a_patch_needs_and_checks_the_lock_version(op):
     wp = next(iter(op.wps.values()))
     with pytest.raises(ValueError, match="lockVersion"):
         c.patch(f"/api/v3/work_packages/{wp['id']}", {"subject": "x"})
-    c.patch(f"/api/v3/work_packages/{wp['id']}", {"subject": "x", "lockVersion": 0})
+    c.patch(f"/api/v3/work_packages/{wp['id']}", {"subject": "x", "lockVersion": 1})
     with pytest.raises(Conflict):
-        c.patch(f"/api/v3/work_packages/{wp['id']}", {"subject": "y", "lockVersion": 0})
+        c.patch(f"/api/v3/work_packages/{wp['id']}", {"subject": "y", "lockVersion": 1})
 
 
 # --- doctor --------------------------------------------------------------------------------------
