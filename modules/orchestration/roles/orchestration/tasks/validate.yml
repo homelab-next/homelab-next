@@ -226,6 +226,82 @@
       key are not a caller's token
   tags: [readiness, health, backup, restore, export, upgrade]
 
+- name: The memory passes' token is one caller's, with the scope consolidate and no other
+  ansible.builtin.assert:
+    that:
+      - orchestration_memory_consolidate_ref is match(orchestration_ref_pattern)
+      - >-
+        orchestration_callers | selectattr('secret', 'equalto', orchestration_memory_consolidate_ref)
+        | map(attribute='scopes') | map('join', ',') | list == ['consolidate']
+    fail_msg: >-
+      orchestration: orchestration_memory_consolidate_ref is the secret: reference of one entry of the tokens list with the
+      scope consolidate alone: add {name: memory-consolidate, secret: <the reference>, scopes: [consolidate]} to
+      orchestration_extra_callers, or empty the setting
+  when: orchestration_memory_consolidate_ref != ''
+  tags: [readiness, health, backup, restore, export, upgrade]
+
+- name: The memory passes need the run pack, the memory index directory, the memory user and the sources
+  ansible.builtin.assert:
+    that:
+      - orchestration_runner_kind == 'profile'
+      - orchestration_run_pack_records_dir != ''
+      - orchestration_memory_index_dir != ''
+      - orchestration_run_pack_user != ''
+      - orchestration_run_pack_sources | length > 0
+    fail_msg: >-
+      orchestration: with orchestration_memory_consolidate_ref set, orchestration_runner_kind is profile and
+      orchestration_memory_index_dir, orchestration_run_pack_user (the memory user),
+      orchestration_run_pack_records_dir and orchestration_run_pack_sources are set: without them no pass can be built
+  when: orchestration_memory_consolidate_ref != ''
+  tags: [readiness, health, backup, restore, export, upgrade]
+
+# the timer's command line is built from the pack command's: the same program and the same files
+- name: The pack command names the profiles and files a memory pass reads, as two words each
+  ansible.builtin.assert:
+    that:
+      - "['agent', '--profile', '--policy', '--lock', '--state', '--deny'] | difference(orchestration_run_pack_command) | length == 0"
+      - orchestration_run_pack_command | select('match', '^--(profile|policy|lock|state|deny)=') | list | length == 0
+      - >-
+        orchestration_run_pack_command[:orchestration_run_pack_command.index('agent')]
+        | reject('match', '^[A-Za-z0-9_./:-]+\Z') | list | length == 0
+      - >-
+        (orchestration_memory_profile_paths + orchestration_memory_files_named)
+        | reject('match', orchestration_readable_path_pattern) | list | length == 0
+    fail_msg: >-
+      orchestration: orchestration_run_pack_command names each compiled profile (--profile PATH), --policy, --lock,
+      --state and --deny, each as two words with a clean absolute path, not under /home, /root or /tmp: the memory
+      passes' timer is given the same ones
+  when: orchestration_memory_consolidate_ref != ''
+  tags: [readiness, health, backup, restore, export, upgrade]
+
+- name: The memory passes' calendar is one UTC calendar
+  ansible.builtin.assert:
+    that: orchestration_memory_consolidate_calendar is match('^[A-Za-z0-9*,./~ :-]{1,80} UTC\Z')
+    fail_msg: >-
+      orchestration: orchestration_memory_consolidate_calendar is a systemd OnCalendar value ending in " UTC", for
+      quiet hours, such as "*-*-* 01..03:00/20:00 UTC"
+  when: orchestration_memory_consolidate_ref != ''
+  tags: [readiness, health, backup, restore, export, upgrade]
+
+- name: The memory passes' notifier is complete
+  ansible.builtin.assert:
+    that:
+      - orchestration_memory_consolidate_notify is mapping
+      - "orchestration_memory_consolidate_notify.keys() | difference(['topic', 'token_ref', 'ceiling', 'id']) | length == 0"
+      - orchestration_memory_consolidate_notify.topic | default('') is match('^[A-Za-z0-9_-]{1,64}\Z')
+      - orchestration_memory_consolidate_notify.token_ref | default('') is match(orchestration_ref_pattern)
+      - orchestration_memory_consolidate_notify.ceiling | default('') in ['clear', 'green', 'amber', 'red']
+      - orchestration_memory_consolidate_notify.id | default('notify') is match(orchestration_slug_pattern)
+      - >-
+        orchestration_memory_consolidate_notify.token_ref | default('') not in
+        (orchestration_callers | map(attribute='secret') | list) + [orchestration_events_ref, orchestration_gateway_key_ref]
+    fail_msg: >-
+      orchestration: the timer's command pages a stuck window, so orchestration_memory_consolidate_notify is
+      {topic, token_ref, ceiling} (and id, the notify service's registry id): a topic, the secret: reference of its
+      publisher token (no caller's, events or gateway key's) and a ceiling of clear, green, amber or red
+  when: orchestration_memory_consolidate_ref != ''
+  tags: [readiness, health, backup, restore, export, upgrade]
+
 - name: The telemetry reader key is a reference of its own, and only an agent runner behind a gateway reads with it
   ansible.builtin.assert:
     that:

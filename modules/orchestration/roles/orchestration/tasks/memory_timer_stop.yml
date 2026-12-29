@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+# Stop the memory passes' timer, then a run of it under way, before the controller goes (units.yml, migrate.yml,
+# restore.yml), and clear a failed last run of it: switched off or removed, it would keep the failed-unit alert.
+# Nothing on a host that has no timer.
+- name: Look for the memory passes' timer
+  ansible.builtin.stat:
+    path: "{{ orchestration_systemd_dir }}/{{ orchestration_memory_unit }}.timer"
+  register: orchestration_memory_timer_file
+
+- name: Stop the memory passes' timer and service
+  ansible.builtin.command:
+    argv:
+      - "{{ orchestration_systemctl_cli }}"
+      - stop
+      - "{{ orchestration_memory_unit }}.timer"
+      - "{{ orchestration_memory_unit }}.service"
+  changed_when: true
+  when: orchestration_start | bool and orchestration_memory_timer_file.stat.exists
+
+- name: Ask whether the last run of the memory passes failed
+  ansible.builtin.command:
+    argv: ["{{ orchestration_systemctl_cli }}", is-failed, "{{ orchestration_memory_unit }}.service"]
+  register: orchestration_memory_failed
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: orchestration_start | bool and orchestration_memory_timer_file.stat.exists
+
+- name: Clear the failed run
+  ansible.builtin.command:
+    argv: ["{{ orchestration_systemctl_cli }}", reset-failed, "{{ orchestration_memory_unit }}.service"]
+  changed_when: true
+  when: orchestration_memory_failed.rc | default(1) == 0

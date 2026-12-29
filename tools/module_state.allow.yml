@@ -680,6 +680,10 @@ allow:
     mount: "{{ orchestration_release_dir }}/.controller.incoming"
     file: roles/orchestration/tasks/binary.yml
     reason: the check cannot reduce this expression
+  - module: orchestration
+    mount: "{{ orchestration_memory_files_named[2] | dirname }}"
+    file: roles/orchestration/templates/memory-consolidate.service.j2
+    reason: the directory of the site's memory state, named by the run pack's command, which the check cannot reduce
   - module: prometheus
     mount: "/var/lib/hnx-modules/prometheus/tsdb"
     reason: no dataset declares it and no not_state entry classifies it yet

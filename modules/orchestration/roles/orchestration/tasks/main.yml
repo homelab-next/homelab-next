@@ -9,6 +9,16 @@
 - name: Refuse an unset or malformed credential
   ansible.builtin.include_tasks: credentials.yml
 
+# which profiles get a pass, read and refused before a file is written
+- name: Choose the profiles of the memory passes' timer
+  ansible.builtin.include_tasks: memory_timer_select.yml
+  when: orchestration_memory_consolidate_ref != ''
+
+# switched off: stopped and removed before the controller is touched
+- name: Take away what the memory passes' timer had
+  ansible.builtin.include_tasks: memory_timer_absent.yml
+  when: orchestration_memory_consolidate_ref == ''
+
 - name: Create the accounts and the data directories
   ansible.builtin.include_tasks: dirs.yml
 

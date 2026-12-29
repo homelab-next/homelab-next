@@ -12,6 +12,10 @@
       ansible.builtin.include_role:
         name: orchestration
         tasks_from: export
+    - name: Stop and remove the memory passes' timer first (a no-op when it was never on)
+      ansible.builtin.include_role:
+        name: orchestration
+        tasks_from: memory_timer_absent
     - name: Stop and disable the unit
       ansible.builtin.command:
         argv: ["{{ orchestration_systemctl_cli | default('systemctl') }}", disable, --now, "hnx-{{ orchestration_logical_id }}.service"]

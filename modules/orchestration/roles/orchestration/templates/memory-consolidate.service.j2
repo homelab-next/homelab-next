@@ -1,0 +1,58 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role orchestration): submits the memory passes that are due (ADR-0050 decision 2)
+# and pages a window that is stuck. It runs as the platform's memory user. A run that could not handle a
+# profile exits 100 and leaves the unit failed, which the failed-unit alerts and the last-run record show.
+[Unit]
+Description=Memory passes: submit the ones that are due
+After=network-online.target {{ orchestration_unit }}
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User={{ orchestration_run_pack_user }}
+# the timer's runs are reported to the shared last-run record (the writer runs privileged: +)
+ExecStartPre=-+/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ orchestration_memory_last_run_dir }} --group {{ orchestration_memory_last_run_group }} --job timer:orchestration/memory-consolidate --unit %n --calendar "{{ orchestration_memory_consolidate_calendar }}" --delay 300
+# the command takes a token only from a file its owner alone may read, and a credential may carry an ACL
+# that shows as group-readable: each is copied into the unit's own directory, gone when the run ends
+LoadCredential=token:{{ orchestration_memory_token_file }}
+LoadCredential=notify-token:{{ orchestration_memory_notify_token_file }}
+LoadCredential=settings:{{ orchestration_memory_settings_file }}
+RuntimeDirectory={{ orchestration_memory_unit }}
+RuntimeDirectoryMode=0700
+ExecStartPre=/usr/bin/install -m 0400 %d/token %d/notify-token %t/{{ orchestration_memory_unit }}/
+Environment=HNX_ENDPOINT_NOTIFY={{ orchestration_memory_notify_url }}
+ExecStart={{ orchestration_memory_hnx_bin }} agent memory consolidate --due {{ orchestration_memory_chosen | map(attribute='path') | join(' ') }} --policy {{ orchestration_memory_files_named[0] }} --lock {{ orchestration_memory_files_named[1] }} --state {{ orchestration_memory_files_named[2] }} --deny {{ orchestration_memory_files_named[3] }} --sources /etc/hnx-run-pack/sources.json --config %d/settings
+ExecStopPost=-+/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ orchestration_memory_last_run_dir }} --group {{ orchestration_memory_last_run_group }} --job timer:orchestration/memory-consolidate --unit %n --calendar "{{ orchestration_memory_consolidate_calendar }}" --delay 300
+TimeoutStartSec=900
+# the notifier's state, the memory user's; kept when the timer is switched off
+StateDirectory={{ orchestration_memory_unit }}
+StateDirectoryMode=0700
+# the stuck counter is in the memory state, read under a lock file beside it
+ReadWritePaths={{ orchestration_memory_files_named[2] | dirname }}
+Nice=10
+UMask=0027
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+ProtectProc=invisible
+PrivatePIDs=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryMax=512M
+CPUQuota=50%
+TasksMax=64

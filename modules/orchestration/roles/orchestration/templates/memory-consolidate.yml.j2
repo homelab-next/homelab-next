@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# Managed by homelabnext (role orchestration): the settings of `hnx agent memory consolidate --due`
+# (homelabnext/agent/consolidate_due.py). It holds no token: the two files are the unit's own copies.
+controller_url: {{ orchestration_base_url | to_json }}
+token_file: /run/{{ orchestration_memory_unit }}/token
+# the controller is on this guest: a bind address that is not loopback is one of its own edge link addresses
+allow_plaintext: {{ (orchestration_bind is not match('^127[.]')) | to_json }}
+notify_state: /var/lib/{{ orchestration_memory_unit }}/notify.json
+notify:
+  topic: {{ orchestration_memory_consolidate_notify.topic | to_json }}
+  token_file: /run/{{ orchestration_memory_unit }}/notify-token
+  ceiling: {{ orchestration_memory_consolidate_notify.ceiling | to_json }}
+  allow_plaintext: {{ orchestration_allow_plain_http | bool | to_json }}

@@ -2783,6 +2783,7 @@
         "timer:ntfy/deadman",
         "timer:nut_ups/hnx-nut-ups-check",
         "timer:openbao/acme-renew",
+        "timer:orchestration/memory-consolidate",
         "timer:pci_reset_method/hnx-pci-reset-check",
         "timer:prometheus/alerts",
         "timer:prometheus/incidents",

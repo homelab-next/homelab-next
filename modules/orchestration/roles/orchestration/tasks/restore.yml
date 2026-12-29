@@ -24,8 +24,18 @@
           {{ ['python3', '-I', '-c', orchestration_restore_script, 'check', orchestration_restore_source,
               (orchestration_restore_ids.results[0].stdout | trim)] }}
       changed_when: false
+    - name: Ask whether the memory passes' timer is running
+      ansible.builtin.command:
+        argv: ["{{ orchestration_systemctl_cli }}", is-active, "{{ orchestration_memory_unit }}.timer"]
+      register: orchestration_memory_was_active
+      check_mode: false
+      changed_when: false
+      failed_when: false
+      when: orchestration_start | bool and orchestration_memory_consolidate_ref != ''
     - name: Replace the database with the controller stopped
       block:
+        - name: Stop the memory passes' timer first
+          ansible.builtin.include_tasks: memory_timer_stop.yml
         - name: Stop the controller
           ansible.builtin.command:
             argv: ["{{ orchestration_systemctl_cli }}", stop, "{{ orchestration_unit }}"]
@@ -49,4 +59,7 @@
             argv: ["{{ orchestration_systemctl_cli }}", start, "{{ orchestration_unit }}"]
           changed_when: true
           when: orchestration_start | bool
+        - name: Start the memory passes' timer again once the controller answers
+          ansible.builtin.include_tasks: memory_timer_start.yml
+          when: not ansible_check_mode and orchestration_memory_was_active.rc | default(1) == 0
   tags: [restore]

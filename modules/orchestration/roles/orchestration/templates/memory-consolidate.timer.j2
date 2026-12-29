@@ -1,0 +1,13 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role orchestration): in the night, on the calendar. Not persistent: a look missed
+# while the host was off is not made up at boot, since a profile cannot run while its pass does.
+[Unit]
+Description=Memory passes, in quiet hours
+
+[Timer]
+OnCalendar={{ orchestration_memory_consolidate_calendar }}
+RandomizedDelaySec=300
+Persistent=false
+
+[Install]
+WantedBy=timers.target

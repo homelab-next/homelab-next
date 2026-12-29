@@ -1,8 +1,8 @@
 ---
 summary: A scheduled pass, run by a stronger model, checks each agent's memory against its transcripts and promotes, corrects or retires it as sourced revisions.
-summary_of: outline:sha256:597ab90217001f40
+summary_of: outline:sha256:cc1496968d0497bb
 build: partly
-build_done: 5
+build_done: 6
 build_total: 9
 ---
 # ADR-0050: Agent memory is consolidated offline, by a stronger model
@@ -632,7 +632,7 @@ The operator accepted this record and answered on the same day that the memory p
 decisions 4 and 5 that let a pass correct or retire an entry by itself are not to be built or switched on without a new
 word of the operator's. Whatever the pass finds goes out as a suggestion that a person or the owning agent takes up.
 
-### Status of the build (2026-12-27)
+### Status of the build (2026-12-28)
 
 | Step | State |
 |---|---|
@@ -641,7 +641,7 @@ word of the operator's. Whatever the pass finds goes out as a suggestion that a 
 | 3. The store | Built: rungs, the pass's rules, expiry, review, retraction through transcripts |
 | 4. The renderer and the index file | Built. No deploy role calls `render` yet |
 | 5. The controller's blocks | Built. The dispatch profile's block is written by hand |
-| 6. The pass | 6a (reads and prepares, a dry run) and 6b (a pass as a job, started by an operator) built. Of 6c, the scope `consolidate`, `consolidate --due`, the stuck counter and its page are built; the role's timer, service and credential are not, so nothing runs `--due` by itself |
+| 6. The pass | Built: 6a (reads and prepares, a dry run) and 6b (a pass as a job, started by an operator) and 6c: the scope `consolidate`, `consolidate --due`, the stuck counter and its page, and the role's timer, service and credential, off until a site sets `orchestration_memory_consolidate_ref` |
 | 7. Counting and the replay | Not built |
 | 8. Memory arms in the task evals | Not built |
 | 9. Docs | Not built: each step brings its own part |
