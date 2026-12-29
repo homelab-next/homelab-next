@@ -2,21 +2,22 @@
 summary: Each fast-tier decision is a registered question with a frozen operator-checked gold set; teachers label, gold grades, failures fall through to a larger model.
 summary_of: outline:sha256:75c6aa8374eb8b40
 build: partly
-build_done: 7
+build_done: 8
 build_total: 11
 ---
 # ADR-0055: Clef decision questions and distillation
 
-- **Status:** accepted (by the operator, 2026-12-19; the registry, the grading harness,
-  gold-set freezing, teacher labelling, the public-benchmark tier, the runtime fall-through, the
-  status lifecycle and the audit of live answers are built; training and the small-lora serving
-  path are not built yet: see "Status of the build")
+- **Status:** accepted (by the operator, 2026-12-19; QLoRA training code is dropped; open: no check
+  of the irreversible-act rule (row 1), no caller of the fall-through (row 7) and the small-lora
+  serving path, of which the adapter setting is built (row 10); see "Status of the build")
 - **Date:** 2026-12-06
 - **Related:** ADR-0007 (model role aliases), ADR-0038 (the LLM gateway), ADR-0047 (agent runs are
   evaluated), [gateway](../gateway.md) (`POST /v1/systemone`), [llama.cpp decision mode](../../modules/llamacpp/README.md#decision-mode-llamacpp_mode-decision),
   `homelabnext/decide/` (cascade, safety specs), `homelabnext/decide/questions/`,
   `evals/decide-questions/`
 - **Depends-on:** ADR-0007
+- **Amended:** 2026-12-29, decided by the operator: training code for small adapters (QLoRA,
+  decision 4b) is dropped, because each card serves one model
 
 **In plain words.** The lab's fast decision model (Clef, behind the role `fast-classifier`)
 answers short, closed questions in a second or two: "is this new proposal a duplicate of that
@@ -175,7 +176,7 @@ cards.
 | 1 | Fast tier owns closed questions only | Built, with gaps | Two answer types and fixed labels with definitions are enforced. "No irreversible act without a fallback" is a review judgment; nothing checks it |
 | 2 | One registry file per question | Built | Parsing, loading, seven files and `hnx decide questions check` are in place. `wording.lock.json` records each version's wording: a changed wording under the same version, a version that goes back and a deleted question file are refused, an old entry is held to the base commit in CI (`--base`), `measured` carries the hash of the wording it ran on, and the `hostile-content` safety spec is held to the same text. A directory of one's own without a record is only noted |
 | 3 | Status lifecycle | Built | `eval` and `live` must name the frozen gold set's hash and record sources; `eval` runs only a file that matches its frozen hash. `live` must record a run of this version and wording on that hash (`measured`) whose headline, macro-F1, p95 latency, error rate, item count and label recalls pass the bar. The check reads that record: the gold set and the report are private, so it cannot run them again |
-| 4 | Teacher labels, training, gate, audit | Built, with gaps | Teacher labelling and the gate on gold are built. QLoRA training is not built (no training code in the repository). The audit is built: `hnx decide audit` (silent gates, agreement), and for a registered question a share of the fast answers (`sample_audit_pct`, `ask --samples`), `audit run` and the operator queue (`audit queue`). Nothing here runs `audit run` on a schedule. Only answers of the fast role through `ask` are sampled, and no question is `live`, so none is sampled yet |
+| 4 | Teacher labels, training, gate, audit | Built; dropped: QLoRA training code | Teacher labelling and the gate on gold are built. Training code for small adapters was dropped on 2026-12-29 (one model per card; it can come back). The audit is built: `hnx decide audit` (silent gates, agreement), and for a registered question a share of the fast answers (`sample_audit_pct`, `ask --samples`), `audit run` and the operator queue (`audit queue`). Nothing here runs `audit run` on a schedule. Only answers of the fast role through `ask` are sampled, and no question is `live`, so none is sampled yet |
 | 5 | Teacher labels never grade; gold frozen by hash and kept apart from training data | Built | Teacher labels never grade. `goldset.freeze`/`verify` freeze a set by hash, `eval` refuses an unfrozen or changed one and puts the hash in the report, and `--train-pool` refuses any source that is in both sets. The disjoint check runs only when the pool is named |
 | 6 | Headline metric and pass bar | Built | Scoring and the bar keys are in place |
 | 7 | A failing answer falls through to the large role | Built, with gaps | `hnx decide ask` (`homelabnext/decide/ask.py`): the fast role, then the fallback role; a person or a counted let-through; fall-through counters and two alert rules in module `prometheus`. Nothing in this repository calls it yet, and the live caller of the duplicate check is outside it |

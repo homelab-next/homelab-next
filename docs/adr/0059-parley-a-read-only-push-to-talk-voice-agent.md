@@ -5,7 +5,9 @@ build: partly
 ---
 # ADR-0059: PARLEY, a read-only push-to-talk voice agent
 
-- **Status:** accepted (by the operator, 2026-12-25)
+- **Status:** accepted (by the operator, 2026-12-25; built and in use; the talk key from anywhere and
+  Silero are dropped; open: the operator's own spoken question (step 6), the `voice` slot contract,
+  the `voice_tool_call` schema and the Pipecat wiring of decision 2)
 - **Date:** 2026-12-12
 - **Related:** ADR-0002, ADR-0007, ADR-0009, ADR-0011, ADR-0017, ADR-0023, ADR-0024, ADR-0025,
   ADR-0033, ADR-0038, ADR-0040, ADR-0045, ADR-0047, ADR-0049, [mcp](../mcp.md),
@@ -13,6 +15,8 @@ build: partly
   [orchestration telemetry](../orchestration-telemetry.md), `homelabnext/cases_mcp.py`,
   `homelabnext/metrics_mcp.py`, `orchestrator/internal/api/auth.go`
 - **Depends-on:** ADR-0026, ADR-0027, ADR-0030, ADR-0034
+- **Amended:** 2026-12-29, decided by the operator: the talk key that works from anywhere and a
+  second voice detector (Silero) are dropped until the service has been used
 
 ## Context
 
@@ -475,6 +479,9 @@ started until step 6 passes.
    gate, sentences are spoken in order with the pause, a speech service that fails gives the text
    and one line and never another voice, `tts.speed` changes the length and keeps the pitch. The
    placement measurements of decision 19 are run on the lab and recorded (not offline).
+   **Dropped (2026-12-29, decided by the operator):** the talk key that works from anywhere and the
+   Silero detector, since the service first has to be used. The energy check and the key on the
+   focused page stay; either can come back.
    *Proves:* decision 3 and the numbers behind decisions 18 and 19. *Built:* `speech.py`,
    `audio.py`, `talk.py`, `ws.py`, `stt.py`, `cancel.py` and the page's `/ws`; **not built:** the
    Pipecat wiring (decision 2), the talk key that works from anywhere (answer 7), the
