@@ -21,10 +21,12 @@ verified within ``--max-age`` (X-07: an export hook was exercised, not only an i
 with no guest at all fail: nothing was drilled.
 
 ``--exports REGISTRY`` (X-07) asks for a verified export restore, within ``--max-age``, of every
-``recovery`` entry of the registry.  ``--rto REGISTRY`` (F-14) compares each entry's ``rto`` with
-the measured time of the drill that restored its application: the restore of the guest image and the
-checks of its exports, which starts no service, so it can show a missed ``rto`` but is a floor, not
-the whole time to be back.  An entry the records say nothing about fails.  Exit 0
+``recovery`` entry of the registry.  ``--rto REGISTRY`` (F-14) compares each entry's ``rto`` with a
+measured time.  Where the row has a service drill, it is that drill's: from an empty instance to a
+service that answers its suite.  Elsewhere it is the drill that restored the entry's application: the
+restore of the guest image and the checks of its exports, which starts no service, so it can show a
+missed ``rto`` but is a floor, not the whole time to be back.  A service drill that proved nothing
+(``not-proven``) gives no time.  An entry the records say nothing about fails.  Exit 0
 when no row fails, 1 when one does, 2 on a usage error or an unreadable file; warnings alone
 exit 0 (``--strict`` makes them fail).  Nothing here reads dumped content: a record carries none.
 """
@@ -132,6 +134,23 @@ def _export_record(doc: dict, app: str) -> tuple[dict | None, dict]:
     return {**rec, **later}, guest
 
 
+def _within_rto(took: Any, rto: str, what: str, state: str, why: str) -> tuple[str, str]:
+    """``(state, why)`` of a drill that passed, with the seconds it ``took`` held against ``rto``."""
+    if isinstance(took, bool) or not isinstance(took, int | float) or not 0 <= took < float("inf"):
+        return "fail", "not judged: the drill record holds no time for this restore"
+    if took > parse_duration(rto).total_seconds():
+        return "fail", f"the drill took {took:.0f} s (rto {rto})"
+    return state, f"{what} took {took:.0f} s (rto {rto}); {why}"
+
+
+def _service_record(doc: dict, row: str) -> dict | None:
+    """The row's service drill, unless there is none or the last one proved nothing."""
+    services = doc.get("services")
+    entry = services.get(row) if isinstance(services, dict) else None
+    rec = entry.get("service") if isinstance(entry, dict) else None
+    return rec if isinstance(rec, dict) and rec.get("outcome") != "not-proven" else None
+
+
 def against_registry(
     doc: dict,
     registry: Any,
@@ -151,6 +170,14 @@ def against_registry(
     out: list[tuple[str, str, str]] = []
     for row, name, entry in entries(registry):
         item = f"{kind}:{row.name}/{name}"
+        service = _service_record(doc, row.name) if kind == "rto" else None
+        if service is not None:
+            state, why = judge(service, now, interval, max_age)
+            if state != "fail":
+                what = "the service drill's restore"
+                state, why = _within_rto(service.get("duration"), entry["rto"], what, state, why)
+            out.append((item, state, why))
+            continue
         dump = entry.get("dump")
         if not dump:
             out.append((item, "fail", "not judged: the entry names no export job (dump)"))
@@ -167,17 +194,8 @@ def against_registry(
         if state != "fail" and "snapshot" not in guest:
             state, why = "fail", "not judged: the export is not of a guest's last verified drill"
         if kind == "rto" and state != "fail":
-            took = guest.get("duration_s")
-            if (
-                isinstance(took, bool)
-                or not isinstance(took, int | float)
-                or not 0 <= took < float("inf")
-            ):
-                state, why = "fail", "not judged: the drill record holds no time for this restore"
-            elif took > parse_duration(entry["rto"]).total_seconds():
-                state, why = "fail", f"the drill took {took:.0f} s (rto {entry['rto']})"
-            else:
-                why = f"restore and checks took {took:.0f} s (rto {entry['rto']}); {why}"
+            took, what = guest.get("duration_s"), "restore and checks"
+            state, why = _within_rto(took, entry["rto"], what, state, why)
         out.append((item, state, why))
     if not out:
         out.append((kind, "fail", "not judged: the registry has no recovery entry"))
