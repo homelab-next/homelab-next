@@ -3,7 +3,8 @@
 
 The line is one JSON object with the keys ``event``, ``caller``, ``tool``, ``outcome``,
 ``reason``, ``ms``, ``rows`` and ``wait_ms`` (the part of ``ms`` the call waited for its place
-among the reads that run at once). It never holds anything a caller or the engine wrote: no
+among the reads that run at once); a ``run_lookup`` of a configured lookup adds ``lookup``, its id
+in the settings' folder. It never holds anything a caller or the engine wrote: no
 statement, parameter, value, table or column name and no message text, because a query holds
 addresses, accounts and search terms. ``reason`` is the engine's own error name, one of the fixed
 words of :data:`homelabnext.lake.readonly.QueryRefused.kind`, ``timeout``, ``connection``,
@@ -66,6 +67,7 @@ def emit(
     ms: int,
     rows: int | None = None,
     wait_ms: int = 0,
+    lookup: str | None = None,
 ) -> None:
     """Write the line to stderr. It never raises: a log that cannot be written costs the line,
     not the call."""
@@ -80,6 +82,8 @@ def emit(
             "rows": rows,
             "wait_ms": wait_ms,
         }
+        if lookup is not None:
+            line["lookup"] = lookup
         with _WRITING:
             sys.stderr.write(json.dumps(line, separators=(",", ":")) + "\n")  # ASCII: one line
             sys.stderr.flush()
