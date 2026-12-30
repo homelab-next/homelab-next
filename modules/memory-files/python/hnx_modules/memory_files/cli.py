@@ -2,26 +2,37 @@
 # hnx-script:
 #   id: memory-files-cli
 #   kind: tool
-#   purpose: Run the scan, report and copies commands.
+#   purpose: Run the scan, report, copies, screen and marks commands.
 #   owner: platform
 #   trigger: [manual]
 #   inputs: the command line
-#   outputs: counts, ids and line ranges
+#   outputs: counts, ids, line ranges and labels
 #   exit:
 #     "0": imported
-"""``scan``, ``report`` and ``copies``. Exit 0: done; 2: something cannot be read or is
-misconfigured. Output is counts, ids, line ranges and sizes, never text of a memory."""
+"""``scan``, ``report``, ``copies``, ``screen`` and ``marks``. Exit 0: done; 2: something cannot be
+read or is misconfigured, or a model call failed. Output is counts, ids, line ranges, sizes and
+labels, never text of a memory."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+import time
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
+
+from homelabnext._secretfile import SecretFileError, read_secret_file
+from homelabnext.decide.ask import CouldNotAsk
+from homelabnext.decide.questions import Question, QuestionError
+from homelabnext.registry.models import Transport
 
 from .config import Config, ConfigError, load_config
 from .index import files_by_id, open_index, scan
+from .screen import NOT_CALIBRATED, PERSON, Settings, load_screen_question, screen
 from .sources import Walk
 from .state import StateError
 
@@ -92,7 +103,100 @@ def _copies(config: Config) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
+def _key(args: argparse.Namespace) -> str | None:
+    key = os.environ.get(args.key_env, "").strip()
+    if key or not args.key_file:
+        return key or None
+    try:
+        return read_secret_file(Path(args.key_file), "--key-file", one_token=True)
+    except (SecretFileError, OSError, UnicodeDecodeError):
+        raise ConfigError("--key-file cannot be used") from None
+
+
+def _screen(
+    config: Config,
+    args: argparse.Namespace,
+    question: Question,
+    now: datetime | None,
+    transport: Transport | None,
+    timing: Mapping[str, Callable[..., Any]],
+) -> int:
+    settings = Settings(
+        metrics=Path(args.metrics),
+        api_key=_key(args),
+        timeout_ms=args.fallback_timeout_ms,
+        limit=args.limit,
+    )
+    print(NOT_CALIBRATED)
+    done = screen(
+        config,
+        question,
+        settings,
+        now=now,
+        transport=transport,
+        say=lambda line: print(line, flush=True),
+        **timing,
+    )
+    labels = [*question.label_ids, PERSON]
+    print(f"asked {done.asked} entries, marked {sum(done.marked.values())}")
+    print("marks: " + ", ".join(f"{label} {done.marked.get(label, 0)}" for label in labels))
+    print(f"not asked: changed since the scan {done.changed}, too long {done.too_long}")
+    print(f"calls that failed: {done.failed} (no mark, asked again by the next run)")
+    print(f"entries still without a mark: {done.left}")
+    if done.uncounted:
+        print(f"memory-files: the counts could not be written to {args.metrics}", file=sys.stderr)
+    if done.stopped:
+        print("memory-files: stopped after several failures in a row", file=sys.stderr)
+    return 2 if done.failed or done.stopped else 0
+
+
+def _marks(config: Config, question: Question, as_json: bool) -> int:
+    with open_index(config) as index:
+        marks, older = index.marks(question.id, question.version)
+    order = [PERSON, *reversed(question.label_ids)]  # what to look at first, "belongs" last
+    marks.sort(
+        key=lambda m: (
+            order.index(m["label"]),
+            not m["always_loaded"],
+            -m["files"],
+            m["entry"],
+        )
+    )
+    if as_json:
+        head = {"note": NOT_CALIBRATED, "question": question.id, "version": question.version}
+        print(json.dumps({**head, "other_version": older, "marks": marks}, indent=2))
+        return 0
+    print(NOT_CALIBRATED)
+    print(f"{len(marks)} entries marked by {question.id} version {question.version}")
+    if older:
+        print(f"{older} entries have a mark of another version only: run screen")
+    for m in marks:
+        print(
+            f"entry {m['entry']}: {m['label']}, tier {m['tier'] or '-'}, {m['kind']},"
+            f" {m['chars']} characters, {m['files']} files,"
+            f" {'always loaded' if m['always_loaded'] else 'not always loaded'}"
+        )
+        for b in m["blocks"]:
+            print(f"  file {b['file']}  block {b['block']}  lines {b['start']}-{b['end']}")
+    return 0
+
+
+def _at_least_one(value: str) -> int:
+    n = int(value)
+    if n < 1:
+        raise argparse.ArgumentTypeError("a number from 1")
+    return n
+
+
+def main(
+    argv: list[str] | None = None,
+    *,
+    now: datetime | None = None,
+    question: Question | None = None,
+    transport: Transport | None = None,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> int:
     parser = argparse.ArgumentParser(
         prog=PROG, description="A read-only index of memory kept as markdown files."
     )
@@ -101,9 +205,19 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
         ("scan", "read the sources and rebuild the index"),
         ("report", "counts and sizes per source and kind"),
         ("copies", "the entries that stand in more than one file, by id"),
+        ("screen", "ask a local model about each entry that has no mark"),
+        ("marks", "what the screen said, by id"),
     ):
         p = sub.add_parser(name, help=text)
         p.add_argument("--config", required=True, metavar="FILE")
+        if name == "marks":
+            p.add_argument("--json", action="store_true")
+        if name == "screen":
+            p.add_argument("--metrics", required=True, metavar="FILE", help="counts (.prom)")
+            p.add_argument("--limit", type=_at_least_one, help="ask at most N entries")
+            p.add_argument("--key-env", default="HNX_DECIDE_KEY", help="variable with the key")
+            p.add_argument("--key-file", metavar="FILE", help="used when the variable is empty")
+            p.add_argument("--fallback-timeout-ms", type=_at_least_one, help="of one model call")
         if name == "report":
             p.add_argument("--json", action="store_true")
             p.add_argument(
@@ -118,9 +232,17 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
             return _scan(config, now or datetime.now(UTC))
         if args.command == "report":
             return _report(config, args.json, args.names)
-        return _copies(config)
-    except (ConfigError, StateError) as exc:
+        if args.command == "copies":
+            return _copies(config)
+        question = question or load_screen_question()
+        if args.command == "marks":
+            return _marks(config, question, args.json)
+        timing = {"clock": clock, "sleep": sleep}
+        return _screen(config, args, question, now, transport, timing)
+    except (ConfigError, StateError, CouldNotAsk) as exc:
         print(f"memory-files: {exc}", file=sys.stderr)
+    except QuestionError:
+        print("memory-files: the screen's question file is not valid", file=sys.stderr)
     except Exception as exc:
         # the message of an unforeseen error could quote a file: its type only, no traceback
         print(f"memory-files: failed ({type(exc).__name__})", file=sys.stderr)

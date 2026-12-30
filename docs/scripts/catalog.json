@@ -3324,10 +3324,10 @@
       "inputs": "the command line",
       "kind": "tool",
       "language": "python",
-      "outputs": "counts, ids and line ranges",
+      "outputs": "counts, ids, line ranges and labels",
       "owner": "platform",
       "path": "modules/memory-files/python/hnx_modules/memory_files/cli.py",
-      "purpose": "Run the scan, report and copies commands.",
+      "purpose": "Run the scan, report, copies, screen and marks commands.",
       "status": "active",
       "trigger": [
         "manual"
@@ -3379,6 +3379,23 @@
       "owner": "platform",
       "path": "modules/memory-files/python/hnx_modules/memory_files/__init__.py",
       "purpose": "Mark the memory-files module's package.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "imported"
+      },
+      "id": "memory-files-screen",
+      "inputs": "the index, the files it names, the role table, the gateway and the time",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "a label per entry in the index, and counts",
+      "owner": "platform",
+      "path": "modules/memory-files/python/hnx_modules/memory_files/screen.py",
+      "purpose": "Ask a local model which memory entries a person should look at.",
       "status": "active",
       "trigger": [
         "manual"

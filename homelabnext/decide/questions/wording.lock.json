@@ -16,6 +16,9 @@
     "malicious-url": {
       "1": "sha256:7faf8fec84dd58177cb8d85dc223cd52974f7c59cbfdfcfb637e01c8ea9c0f81"
     },
+    "memory-entry-fit": {
+      "1": "sha256:837a5863fa693dde92d96cb6f7f6f4b472baa5ae153540d115257f8ff83650eb"
+    },
     "phishing-email": {
       "1": "sha256:eec38588e201ea3f3e5e0bc7f859ad5c1f447d72257d0578da3985819a571963"
     },
