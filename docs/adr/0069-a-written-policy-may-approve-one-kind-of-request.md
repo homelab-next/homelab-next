@@ -1,10 +1,11 @@
 ---
 summary: A written policy may approve one kind of waiting request, vault.gate, unchanged; it is never a person, a person's word wins and it has its own off switch.
 summary_of: outline:sha256:245bc3f4f4d1c356
+build: built
 ---
 # ADR-0069: Let a written policy approve one kind of request
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-30)
 - **Date:** 2026-12-29
 - **Related:** ADR-0017 (the broker service), ADR-0054 (the risk gate),
   [Broker service](../broker.md) ("A written policy as approver")
