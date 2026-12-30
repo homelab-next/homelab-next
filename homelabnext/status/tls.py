@@ -80,6 +80,21 @@ def peer_names(cert: Mapping[str, Any] | None) -> frozenset[str]:
     return frozenset(n.strip().lower().rstrip(".") for n in names if n.strip())
 
 
+def _server_context(cert_file: Path, key_file: Path) -> ssl.SSLContext:
+    """A server context: TLS 1.2 or later, no renegotiation or compression, this certificate."""
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.options |= ssl.OP_NO_RENEGOTIATION | ssl.OP_NO_COMPRESSION
+    try:
+        ctx.load_cert_chain(cert_file, key_file)
+    except (OSError, ssl.SSLError) as exc:
+        raise TLSConfigError(
+            f"cannot load the server certificate {cert_file} with its key "
+            f"{key_file}: {type(exc).__name__}"
+        ) from None
+    return ctx
+
+
 @dataclass(frozen=True)
 class TLSSettings:
     """The listener's certificate and key, the CA bundle client certificates must chain to, and
@@ -150,16 +165,7 @@ class TLSSettings:
         """A server context: TLS 1.2 or later, this certificate, and a client certificate
         required and verified against the CA bundle (OpenSSL's ``ssl_client`` purpose: a
         certificate whose extended key usage excludes client authentication is refused)."""
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-        ctx.options |= ssl.OP_NO_RENEGOTIATION | ssl.OP_NO_COMPRESSION
-        try:
-            ctx.load_cert_chain(self.cert_file, self.key_file)
-        except (OSError, ssl.SSLError) as exc:
-            raise TLSConfigError(
-                f"cannot load the server certificate {self.cert_file} with its key "
-                f"{self.key_file}: {type(exc).__name__}"
-            ) from None
+        ctx = _server_context(self.cert_file, self.key_file)
         try:
             ctx.load_verify_locations(cafile=self.client_ca_file)
         except (OSError, ssl.SSLError) as exc:
@@ -185,6 +191,25 @@ class TLSSettings:
             if bound is None or (here is not None and here in bound):
                 return True
         return False
+
+
+@dataclass(frozen=True)
+class ServerTLSSettings:
+    """TLS with the server's certificate only: **no client certificate is asked for**.  For one
+    listener, the push ingest (:mod:`homelabnext.status.agents.ingest`), where every request
+    proves itself with its sender's bearer token and TLS keeps that token and the body off the
+    wire.  The console refuses it: its private tier trusts a verified client certificate."""
+
+    cert_file: Path
+    key_file: Path
+
+    def context(self) -> ssl.SSLContext:
+        """A server context: TLS 1.2 or later and this certificate."""
+        return _server_context(self.cert_file, self.key_file)
+
+    def name_allowed(self, cert: Mapping[str, Any] | None, source: str | None = None) -> bool:
+        """No client certificate is asked for, so there is no name to pin."""
+        return True
 
 
 # ---------------------------------------------------------------- the hooks' probe

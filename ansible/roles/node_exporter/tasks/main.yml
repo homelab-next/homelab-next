@@ -20,6 +20,33 @@
     mode: "0644"
     force: false
 
+# The exporter listens on one address. On a host whose address comes late (a wireless link, a slow lease) the
+# start fails, and the package's unit tries five times within a second and then stays failed until a person
+# starts it (seen after a restart, 2026-12-30). With this it tries again until the address is there.
+- name: Create the exporter unit's drop-in directory
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ node_exporter_service }}.service.d"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Let the exporter retry a start that failed before the host had its address
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ node_exporter_service }}.service.d/10-hnx-retry.conf"
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by homelabnext (role node_exporter); local changes are overwritten.
+      [Unit]
+      StartLimitIntervalSec=0
+
+      [Service]
+      Restart=on-failure
+      RestartSec=5
+  # the last task reloads systemd (daemon_reload) before it starts the unit
+
 # Without recommends: Debian's package recommends the textfile collectors, which pull in ipmitool and openipmi, and
 # openipmi's init script fails at every boot on a guest with no IPMI device: a standing failed unit on every
 # guest hides the real ones (seen on all node-a guests, 2026-11-17).
@@ -38,3 +65,4 @@
     name: "{{ node_exporter_service }}"
     enabled: true
     state: started
+    daemon_reload: true

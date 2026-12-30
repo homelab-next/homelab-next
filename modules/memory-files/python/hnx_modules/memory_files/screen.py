@@ -31,6 +31,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 from homelabnext import tlp
@@ -83,6 +84,19 @@ class Result:
 
 def load_screen_question() -> Question:
     return load_question(QUESTIONS_DIR / f"{QUESTION_ID}.yml")
+
+
+def look_first(question: Question) -> Callable[[Mapping[str, Any]], tuple[Any, ...]]:
+    """The sort key of a list of entries: what to look at first, "belongs" (the question's first
+    label) last, an entry without a mark just before it."""
+    order = [PERSON, *reversed(question.label_ids)]
+
+    def key(entry: Mapping[str, Any]) -> tuple[Any, ...]:
+        label = entry["label"]
+        rank = len(order) - 1.5 if label is None else order.index(label)
+        return (rank, not entry["always_loaded"], -entry["files"], entry["entry"])
+
+    return key
 
 
 def _check_roles(config: Config, question: Question) -> None:
@@ -224,6 +238,9 @@ def screen(
                         allow_plaintext=config.allow_plaintext,
                         fallback_timeout_ms=settings.timeout_ms,
                         transport=pace.send,
+                        skip_count=lambda attempt=attempt: (
+                            pace.status == 429 and attempt < MAX_RETRIES_429
+                        ),
                     )
                     limited = outcome.result != "answered" and pace.status == 429
                     if not limited:

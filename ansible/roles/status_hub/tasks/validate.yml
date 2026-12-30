@@ -43,6 +43,43 @@
       collector (status_hub_collect) and the lab's views (status_hub_views_file)
   when: status_hub_sender | bool
 
+- name: Validate the memory reader's settings
+  ansible.builtin.assert:
+    that:
+      - status_hub_memory_reader_user is match('^[a-z_][a-z0-9_-]{0,31}\Z')
+      - status_hub_memory_reader_user not in ['root', status_hub_user, status_hub_group, status_hub_sender_user]
+      - status_hub_memory_reader_config_dir is match('^/[A-Za-z0-9._/-]+\Z')
+      - status_hub_memory_reader_config_dir not in [status_hub_config_dir, status_hub_sender_config_dir]
+      - status_hub_memory_reader_host | string in status_hub_registry_hosts
+      # the unit's IPAddressAllow takes an address, not a name
+      - >-
+        (status_hub_registry_hosts[status_hub_memory_reader_host | string] | default({})).address | default('') | string
+        is match('^([0-9]{1,3}([.][0-9]{1,3}){3}|[0-9a-f]*:[0-9a-f:.]+)\Z')
+      - status_hub_memory_reader_port | int > 0 and status_hub_memory_reader_port | int < 65536
+      - status_hub_memory_reader_ssh_user is match('^[a-z_][a-z0-9_-]{0,31}\Z') and status_hub_memory_reader_ssh_user != 'root'
+      - status_hub_memory_reader_host_key is match('^(ssh-ed25519|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ssh-rsa) [A-Za-z0-9+/]{40,}={0,3}\Z')
+      - status_hub_memory_reader_key_ref is match('^secret:[a-z0-9][a-z0-9/_.-]*\Z')
+      - status_hub_memory_reader_key_ref not in status_hub_secret_refs + [status_hub_pull_key_ref]
+    fail_msg: >-
+      status_hub: the memory reader needs a user of its own (not the hub's, not the sender's), an absolute folder of
+      its own, a registry host with an IP address, a port, the account there (never root), that machine's SSH host key
+      ("<type> <base64>") and a key of its own as a secret: reference not also in status_hub_secret_refs
+  when: status_hub_memory_reader | bool
+
+- name: Validate picking on the memory page
+  ansible.builtin.assert:
+    that:
+      - status_hub_memory_reader | bool and status_hub_memory_reader_proposes | bool
+    fail_msg: "status_hub: status_hub_memory_pick needs status_hub_memory_reader and status_hub_memory_reader_proposes"
+  when: status_hub_memory_pick | bool
+
+- name: Validate the memory reader's broker socket
+  ansible.builtin.assert:
+    that:
+      - status_hub_memory_reader_broker_socket is match('^/[A-Za-z0-9._/-]+\Z')
+    fail_msg: "status_hub: status_hub_memory_reader_broker_socket is an absolute path"
+  when: status_hub_memory_reader | bool and status_hub_memory_reader_proposes | bool
+
 - name: Validate the guest directory and the site model
   ansible.builtin.assert:
     that:
@@ -87,6 +124,13 @@
       - status_hub_ingest_senders | map(attribute='token_ref', default='') | unique | list | length == status_hub_ingest_senders | length
       - status_hub_ingest_senders | map(attribute='runtimes', default=[]) | flatten | map('string') | select('match', '^[a-z][a-z0-9-]{0,31}\Z') | list | length == status_hub_ingest_senders | map(attribute='runtimes', default=[]) | flatten | list | length
       - status_hub_ingest_senders | map('dict2items') | flatten | map(attribute='key') | difference(['name', 'token_ref', 'runtimes', 'detail']) | list | length == 0
+      - >-
+        status_hub_ingest_senders | map(attribute='detail', default=false) | map('string') | map('lower')
+        | reject('in', ['true', 'false', 'doing', 'yes', 'no']) | list | length == 0
+      # doing is a private text: it is kept only with the detail tier on
+      - >-
+        status_hub_ingest_senders | map(attribute='detail', default=false) | map('string')
+        | select('equalto', 'doing') | list | length == 0 or status_hub_detail | bool
       - status_hub_ingest_port | int > 1023 and status_hub_ingest_port | int < 65536
       - status_hub_ingest_bind_address is match('^[0-9a-f.:]+\Z') or status_hub_ingest_bind_address == 'localhost'
       - status_hub_ingest_bind_address not in ['0.0.0.0', '::']  # no-raw-endpoint: allow refused wildcards
@@ -94,12 +138,16 @@
       - status_hub_ingest_rate_per_min | int > 0
       - status_hub_ingest_bind_address in status_hub_loopback or status_hub_ingest_allowed_hosts | length > 0
       - status_hub_ingest_bind_address in status_hub_loopback or status_hub_tls | bool or status_hub_ingest_plain_http | bool
+      - status_hub_ingest_tls in ['', 'server']
+      - status_hub_ingest_tls != 'server' or (status_hub_tls | bool and not status_hub_ingest_plain_http | bool)
     fail_msg: >-
       status_hub: each push ingest sender needs a lower-case name (once), a token_ref that is also
-      listed in status_hub_secret_refs (and nobody else's), optional runtimes and detail; the port is
+      listed in status_hub_secret_refs (and nobody else's), optional runtimes and detail (true, false or "doing", which needs
+      status_hub_detail); the port is
       unprivileged, the bind address no wildcard, and off loopback the listener names the hosts senders
       address it by (status_hub_ingest_allowed_hosts) and serves TLS (the hub's
-      certificates) or the explicit opt-in status_hub_ingest_plain_http
+      certificates) or the explicit opt-in status_hub_ingest_plain_http. status_hub_ingest_tls is empty
+      or "server"; "server" needs the hub's certificate references and excludes status_hub_ingest_plain_http
   when: status_hub_ingest_senders | length > 0
 
 # The identity headers are trusted only from these hosts: never empty, never a wildcard or a range,
@@ -278,6 +326,15 @@
       status_hub: status_hub_agent_answers_dir is an absolute path without "//", "." or ".." parts,
       and needs status_hub_sender
   when: status_hub_agent_answers_dir | length > 0
+
+- name: Validate the agent runs' file
+  ansible.builtin.assert:
+    that:
+      - status_hub_agent_runs_file is match('^/[A-Za-z0-9._/-]+\Z')
+      - status_hub_agent_runs_file is not search('//|(^|/)\.\.?(/|$)|/$')
+    fail_msg: >-
+      status_hub: status_hub_agent_runs_file is an absolute path without "//", "." or ".." parts
+  when: status_hub_agent_runs_file | length > 0
 
 # Pulled status files (ADR-0049 decision 7): every value lands in the helper's configuration, a
 # known_hosts file and an ssh argv, so each is checked; the host is a registry host (its address is

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Remove: stop and disable the timer, delete the units and the settings. The lake table and its rows
+# Remove: stop and disable the timer, delete the units, the settings and the runs file. The lake table and its rows
 # are kept, and nothing of the broker is touched.
 - name: Remove the agent run traces
   hosts: mod_agent_ops_collector
@@ -22,6 +22,17 @@
         - /etc/hnx-modules/agent-ops/secrets.env
         - /etc/hnx-modules/agent-ops/profiles
         - /etc/hnx-modules/agent-ops/schemas
+    # only a file is taken: its folder stays
+    - name: Look at the runs file
+      ansible.builtin.stat:
+        path: "{{ agent_ops_runs_file }}"
+      register: agent_ops_runs_stat
+      when: agent_ops_runs_file | default('') | length > 0
+    - name: Remove the runs file
+      ansible.builtin.file:
+        path: "{{ agent_ops_runs_file }}"
+        state: absent
+      when: agent_ops_runs_stat.stat.isreg | default(false)
     - name: Reload systemd
       ansible.builtin.command:
         argv: [systemctl, daemon-reload]

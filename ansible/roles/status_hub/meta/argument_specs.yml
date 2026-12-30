@@ -197,6 +197,10 @@ argument_specs:
         type: path
         description: "The folder agent-answers.json is delivered into (hnx status serve --agent-answers), readable by the hub's user: what a sent agent found, on the page of the item; the sender then tells the agent so (hnx status sender --answers-shown). Needs status_hub_sender; empty: nothing is said of an answer."
         default: ""
+      status_hub_agent_runs_file:
+        type: path
+        description: "The run file the agent-ops collector writes on this host (hnx status serve --agent-runs), readable by the hub's user: the signed-in Agent runs pages; empty: no page."
+        default: ""
       status_hub_hud_history:
         type: path
         description: "A file under the state directory where the collector keeps the value history the HUD's trend lines and normal ranges read (hnx status collect and serve --hud-history); 7 days are kept. Empty: no history, and the HUD says so."
@@ -233,7 +237,7 @@ argument_specs:
       status_hub_ingest_senders: &ingsenders
         type: list
         elements: dict
-        description: "The push ingest's senders (agents that report from other hosts): each {name, token_ref (a secret: reference also in status_hub_secret_refs), runtimes (optional), detail (default false: summary tier only)}. Empty: no ingest listener."
+        description: "The push ingest's senders (agents that report from other hosts): each {name, token_ref (a secret: reference also in status_hub_secret_refs), runtimes (optional), detail (default false: summary tier only; \"doing\": also the agent's own words for a tool call and no other detail, with status_hub_detail on)}. Empty: no ingest listener."
         default: []
       status_hub_ingest_port: &ingport
         type: int
@@ -251,6 +255,11 @@ argument_specs:
         type: bool
         description: "Serve the ingest over plain HTTP off loopback, whether or not the hub has certificates (the explicit opt-in: the senders' bearer tokens then cross the network in clear). Wins over the hub's own certificates for this listener."
         default: false
+      status_hub_ingest_tls: &ingtls
+        type: str
+        choices: ["", "server"]
+        description: "server: the ingest serves TLS with the hub's certificate and asks no client certificate (senders prove themselves with their bearer token). Needs the hub's TLS references; exclusive with status_hub_ingest_plain_http. Empty: as before."
+        default: ""
       status_hub_ingest_rate_per_min: &ingrate
         type: int
         description: "Events per minute each sender may push (shared by all of a sender's runs)."
@@ -300,6 +309,50 @@ argument_specs:
         type: str
         description: "The broker action the sender asks for."
         default: agent.job.submit
+      status_hub_memory_reader:
+        type: bool
+        description: "The memory reader (docs/status.md): run `hnx status memory-reader` as a user of its own, which asks one machine for a page of memory entries over one SSH forced command and stores none of it."
+        default: false
+      status_hub_memory_pick:
+        type: bool
+        description: "Tick boxes on the memory page: a press asks the memory reader for one proposal (needs status_hub_memory_reader)."
+        default: false
+      status_hub_memory_reader_user:
+        type: str
+        description: "The memory reader's own account and group; the hub joins the group to open the socket."
+        default: hnx-hub-memory
+      status_hub_memory_reader_config_dir:
+        type: path
+        description: "The memory reader's key, pinned host key and configuration."
+        default: /etc/hnx-hub-memory
+      status_hub_memory_reader_host:
+        type: str
+        description: "The registry host that holds the memory folders (its registry address an IP address)."
+        default: ""
+      status_hub_memory_reader_port:
+        type: int
+        description: "That host's SSH port."
+        default: 22
+      status_hub_memory_reader_ssh_user:
+        type: str
+        description: "The account there whose authorized_keys line runs the forced command (never root)."
+        default: ""
+      status_hub_memory_reader_host_key:
+        type: str
+        description: "That host's SSH host key (\"<type> <base64>\"), pinned."
+        default: ""
+      status_hub_memory_reader_key_ref:
+        type: str
+        description: "secret:<name> of the private key, one of its own, not also in status_hub_secret_refs."
+        default: ""
+      status_hub_memory_reader_proposes:
+        type: bool
+        description: "The memory reader may file a proposal note about picked entries (the broker action proposal.file, its only one)."
+        default: false
+      status_hub_memory_reader_broker_socket:
+        type: path
+        description: "The broker's socket the memory reader files over, when status_hub_memory_reader_proposes."
+        default: /run/hnx-broker/broker.sock
       status_hub_retention_days: &ret
         type: int
         description: "Days of agent activity kept."
@@ -363,6 +416,10 @@ argument_specs:
       status_hub_tls_server_name: *servername
       status_hub_health_client_cert_ref: *hcert
       status_hub_health_client_key_ref: *hkey
+      status_hub_memory_reader:
+        type: bool
+        description: "The memory reader: fail unless its socket is there."
+        default: false
   readiness:
     short_description: "Fail unless the broker's socket (with the Approvals page) is there, the registry copy validates and, over TLS, a peer without a client certificate is refused in the handshake."
     options:

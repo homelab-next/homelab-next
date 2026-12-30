@@ -30,6 +30,11 @@ What only the runner body can turn into the ``end`` record goes to a state file 
 as names and numbers only: each failed request's HTTP status and the gateway's error code (and,
 for a budget refusal, which budget), and how the turn ended.
 
+With ``HNX_ACTIVITY_DOING`` set (the deploy named this agent), request middlewares also give each
+tool one optional argument, ``doing`` (``doing.py``): the model's own short words for the call. It
+is taken out of the call's arguments before the tool, its approval check or a loop guard sees
+them, and written to the spool with that call's ``tool_start``.
+
 Everything comes from the environment the runner body gave the runtime: ``HNX_RUN_DIR``,
 ``HNX_RUNNER_STATE``, ``HNX_MODEL_ROLE`` and ``HNX_TOOL_MAP``. Without them the hooks do nothing.
 A hook never raises into the runtime. Standard library only.
@@ -52,21 +57,31 @@ _OUTCOMES = {"ok": "ok", "error": "error", "blocked": "refused", "cancelled": "e
 
 
 _SPOOL_TOTALS = {"records": 0, "bytes": 0}
+#: the tools the field was added to, and the text of each call that has not started yet, by
+#: (session id, tool call id): calls run in parallel
+_ADDED: set[str] = set()
+_PENDING: dict[tuple[str, str], str] = {}
+_PENDING_MAX = 1000
 _LAST_BEAT = [0.0]
 #: seconds between two heartbeats of a streaming call (activity.HEARTBEAT_S)
 HEARTBEAT_S = 30
 
 
-def _activity():
-    """The sibling ``activity`` module, loaded by path (a plugin may not be a package)."""
-    mod = getattr(_activity, "cached", None)
-    if mod is None:
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "activity.py")
-        spec = importlib.util.spec_from_file_location("hnx_usage_activity", path)
+def _sibling(file: str):
+    """The module in ``file`` beside this one, loaded by path (a plugin may not be a package)."""
+    cache = _sibling.__dict__
+    if file not in cache:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), file)
+        name = "hnx_usage_" + file.removesuffix(".py")
+        spec = importlib.util.spec_from_file_location(name, path)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        _activity.cached = mod
-    return mod
+        cache[file] = mod
+    return cache[file]
+
+
+def _activity():
+    return _sibling("activity.py")
 
 
 def _tool(name):
@@ -204,8 +219,46 @@ def on_call_start(**_):
     _spool("prompt", outcome="pending")
 
 
-def on_tool_start(tool_name=None, **_):
-    _spool("tool_start", tool=_tool(tool_name), outcome="pending")
+def on_tool_start(tool_name=None, tool_call_id=None, session_id=None, **_):
+    text = _PENDING.pop((session_id or "", tool_call_id or ""), None)
+    _spool("tool_start", tool=_tool(tool_name), outcome="pending", doing=text)
+
+
+def on_llm_request(request=None, **_):
+    changed = _sibling("doing.py").add_field(request, _ADDED)
+    return None if changed is None else {"request": changed}
+
+
+def on_tool_request(tool_name=None, args=None, tool_call_id=None, session_id=None, **_):
+    """The call's arguments without the field.  The removal comes first and cannot fail; keeping
+    the text may, and then there is none."""
+    key = (session_id or "", tool_call_id or "")
+    _PENDING.pop(key, None)  # an id used again never gets an earlier call's words
+    taken = _sibling("doing.py").take(tool_name, args, _ADDED)
+    if taken is None:
+        return None
+    clean, value = taken
+    with contextlib.suppress(Exception):
+        text = _activity().doing_text(value)
+        if text and tool_call_id:
+            if len(_PENDING) >= _PENDING_MAX:  # calls refused before they started
+                _PENDING.clear()
+            _PENDING[key] = text
+    return {"args": clean}
+
+
+def on_tool_execution(tool_name=None, args=None, next_call=None, **_):
+    """Around the tool itself: the field is taken out once more, should the request middleware
+    not have run.  Always calls ``next_call``: a result returned without it replaces the tool."""
+    taken = _sibling("doing.py").take(tool_name, args, _ADDED)
+    return next_call(args if taken is None else taken[0])
+
+
+def on_llm_execution(next_call=None, **_):
+    response = next_call()
+    with contextlib.suppress(Exception):
+        _sibling("doing.py").merge_repeats(response, _ADDED)
+    return response
 
 
 def on_stream_delta(**_):
@@ -267,6 +320,15 @@ def _safe(fn):
     return hook
 
 
+def _register_doing(ctx) -> None:
+    """The schema is changed only when both places that take the field out again are registered."""
+    _sibling("doing.py")  # loads now: a missing file leaves the requests as they are
+    ctx.register_middleware("tool_request", _safe(on_tool_request))
+    ctx.register_middleware("tool_execution", on_tool_execution)
+    ctx.register_middleware("llm_execution", on_llm_execution)
+    ctx.register_middleware("llm_request", _safe(on_llm_request))
+
+
 def register(ctx):
     ctx.register_hook("post_api_request", _safe(on_call))
     ctx.register_hook("api_request_error", _safe(on_error))
@@ -281,3 +343,6 @@ def register(ctx):
     ):
         with contextlib.suppress(Exception):  # a runtime without the hook keeps the usage records
             ctx.register_hook(name, _safe(fn))
+    if os.environ.get("HNX_ACTIVITY_DOING") and os.environ.get("HNX_ACTIVITY_SPOOL"):
+        with contextlib.suppress(Exception):  # a runtime without middlewares reports no words
+            _register_doing(ctx)

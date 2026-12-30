@@ -640,7 +640,7 @@ def test_an_unreadable_source_is_an_error_line_not_a_crash(tmp_path):
 
 # a hang guard only, not a speed requirement: the first request builds the whole map (a graph build), which a loaded
 # runner takes well over ten seconds for; a generous bound keeps the test about behaviour, not about the machine's speed
-HANG_GUARD_S = 120
+HANG_GUARD_S = 300
 
 
 def _get(host, port, route):
@@ -655,6 +655,7 @@ def test_serve_routes_the_maps():
 
     site = MapSite(root=ROOT, registry=load(REGISTRY))
     srv = make_server(lambda: _doc(site.available()), maps=site, agents=FrontDoorPass())
+    srv.deadline_s = HANG_GUARD_S  # the server's own minute would cut a slow first drawing
     threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()
     host, port = srv.server_address[:2]
     try:

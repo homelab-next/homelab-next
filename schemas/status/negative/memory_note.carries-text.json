@@ -1,0 +1,27 @@
+{
+  "want": "note",
+  "data": {
+    "reason": "picked",
+    "entries": [
+      {
+        "entry": "fedcba9876543210",
+        "kind": "paragraph",
+        "chars": 42,
+        "copies": 1,
+        "rule": "all",
+        "out": [
+          {
+            "source": "session",
+            "file": "0123456789ab",
+            "block": "0123456789ab:fedcba987654:0",
+            "start": 3,
+            "end": 3
+          }
+        ],
+        "stays": [],
+        "at_source": [],
+        "text": "words that must not be here"
+      }
+    ]
+  }
+}

@@ -176,7 +176,7 @@ imports its package lazily). Current names, in that order: `registry`, `new`, `g
 `golden`,
 `evals`, `site`, `guests`, `schema-check`, `secrets`, `swap`, `conform`, `fleet`, `honeytokens`, `decommission`, `cutover`, `docs`, `agent`, `workflows`,
 `pins`, `recovery`, `scripts`, `events`, `status`, `publishing`, `graph`, `mcp`, `broker`, `codemode`, `modules`, `custom`,
-`ssh-ca`, `lake`, `brief`, `agent-ops`, `agent-watch`, `risk`, `metrics`, `clients`, `dns`, `vault`, `tasking`, `cases`, `backups`, `repo`, `facts`, `ghidra`, `logbursts`, `novelty`, `grounding`, `prompt-check`, `hunt`, `retro`, `github-usage`, `drift`, `range`, `exercise`, `governance`.
+`ssh-ca`, `lake`, `brief`, `agent-ops`, `agent-watch`, `risk`, `metrics`, `clients`, `dns`, `vault`, `tasking`, `cases`, `backups`, `repo`, `library`, `facts`, `ghidra`, `logbursts`, `novelty`, `grounding`, `prompt-check`, `hunt`, `retro`, `github-usage`, `drift`, `range`, `exercise`, `governance`.
 `parity` is a library only (the swap runner calls it; no sub-command).
 Exit codes everywhere: `0` ok, `1` a check failed, `2` misconfiguration or bad input, `>=100` the
 check itself could not measure.
@@ -621,9 +621,9 @@ change until its ADR is accepted):
 | `runner/session` | 1.1 | `schemas/runner/session.schema.json` | stable |
 | `runner/usage_record` | 1.2 | `schemas/runner/usage_record.schema.json` | stable |
 | `status/agent_activity` | 1.1 | `schemas/status/agent_activity.schema.json` | stable |
-| `status/agent_activity_detail` | 1.0 | `schemas/status/agent_activity_detail.schema.json` | stable |
+| `status/agent_activity_detail` | 1.1 | `schemas/status/agent_activity_detail.schema.json` | stable |
 | `status/agent_answers` | 1.0 | `schemas/status/agent_answers.schema.json` | draft |
-| `status/agents` | 1.4 | `schemas/status/agents.schema.json` | stable |
+| `status/agents` | 1.5 | `schemas/status/agents.schema.json` | stable |
 | `status/app_brief` | 1.0 | `schemas/status/app_brief.schema.json` | draft |
 | `status/app_home` | 1.0 | `schemas/status/app_home.schema.json` | draft |
 | `status/app_projects` | 1.0 | `schemas/status/app_projects.schema.json` | draft |
@@ -637,10 +637,12 @@ change until its ADR is accepted):
 | `status/fleet_record` | 1.0 | `schemas/status/fleet_record.schema.json` | draft |
 | `status/lab_map` | 1.0 | `schemas/status/lab_map.schema.json` | draft |
 | `status/last_run` | 1.0 | `schemas/status/last_run.schema.json` | stable |
+| `status/memory_note` | 1.0 | `schemas/status/memory_note.schema.json` | draft |
+| `status/memory_page` | 1.0 | `schemas/status/memory_page.schema.json` | draft |
 | `status/observation` | 1.0 | `schemas/status/observation.schema.json` | stable |
 | `status/orchestration_export` | 1.5 | `schemas/status/orchestration_export.schema.json` | stable |
 | `status/roster` | 1.0 | `schemas/status/roster.schema.json` | stable |
-| `status/views` | 1.30 | `schemas/status/views.schema.json` | stable |
+| `status/views` | 1.31 | `schemas/status/views.schema.json` | stable |
 | `strategy/doctrine` | 1.1 | `schemas/strategy/doctrine.schema.json` | stable |
 | `strategy/measure` | 2.0 | `schemas/strategy/measure.schema.json` | stable |
 | `strategy/objective` | 2.0 | `schemas/strategy/objective.schema.json` | stable |

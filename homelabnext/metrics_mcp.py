@@ -521,7 +521,17 @@ def make_http_server(
                 return self._send(202)
             self._send(200, json.dumps(out, separators=(",", ":")).encode())
 
-    server = ThreadingHTTPServer((host, port), Handler)
+    class Server(ThreadingHTTPServer):
+        def handle_error(self, request: Any, client_address: Any) -> None:
+            """A caller that hung up is one line, not a traceback; anything else is unexpected."""
+            exc = sys.exc_info()[1]
+            if isinstance(exc, (ConnectionError, TimeoutError)):
+                with contextlib.suppress(OSError, ValueError):
+                    sys.stderr.write(f"{name} the caller hung up ({type(exc).__name__})\n")
+            else:
+                super().handle_error(request, client_address)
+
+    server = Server((host, port), Handler)
     server.daemon_threads = True
     server.timeout = timeout_s
     return server

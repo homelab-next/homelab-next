@@ -11,6 +11,8 @@ The rules of a light.  Red is ``fail``, yellow is ``warn``.  ``unknown``, ``stal
 nothing measures are a dashed question mark, never the look of a healthy machine, and a question
 mark outranks a warning.  Every light has its own shape.  Nothing is dropped: each reading stands
 on a machine or under "Whole lab", and the page says both counts.
+
+With ``agent_cards`` in the layout the page also shows the scheduled agents (:mod:`.lab_map_agents`).
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ import math
 import sys
 import urllib.parse
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -30,13 +32,24 @@ import yaml
 from homelabnext._yaml import UniqueKeyLoader
 from homelabnext.registry.model import Registry
 
+from . import lab_map_agents as AG
 from . import webapp
 from .hud import HudSite
 from .hud_words import esc
 from .lab_map_places import Places
 from .model import iso, parse_iso, schema_problems
+from .products import ALERTS_BUILTIN
 
-__all__ = ["CSP", "ROUTE", "ROUTES", "LabMapSite", "Layout", "LayoutError", "load_layout"]
+__all__ = [
+    "CSP",
+    "CSP_AGENTS",
+    "ROUTE",
+    "ROUTES",
+    "LabMapSite",
+    "Layout",
+    "LayoutError",
+    "load_layout",
+]
 
 ROUTE = "/lab-map"
 ROUTES = (ROUTE,)
@@ -88,6 +101,8 @@ class Layout:
     measured_by: tuple[str, ...] = ()
     places: Mapping[str, Sequence[str]] = field(default_factory=dict)
     notes: tuple[Mapping[str, str], ...] = ()
+    cards: tuple[AG.Card, ...] = ()  # none: no scheduled agents on the page
+    tools: Mapping[str, AG.Tool] = field(default_factory=dict)
 
     @property
     def machines(self) -> list[Machine]:
@@ -133,6 +148,11 @@ def load_layout(path: str | Path) -> Layout:
         dict(doc.get("places") or {}),
         tuple(doc.get("notes") or ()),
     )
+    try:
+        cards, tools = AG.cards_of(doc, [m.name for m in layout.machines])
+    except ValueError as exc:
+        raise LayoutError(str(exc)) from None
+    layout = replace(layout, cards=cards, tools=tools)
     names = [m.name for m in layout.machines]
     if twice := sorted({n for n in names if names.count(n) > 1}):
         raise LayoutError(f"a machine is in it more than once: {', '.join(twice)}")
@@ -153,6 +173,7 @@ class Row:
     level: str  # "alert", "warning", "silent" or "fine"
     since: str
     machines: tuple[str, ...]
+    alert: str = ""  # the alert rule's name, for a reading of a firing alert
 
 
 @dataclass
@@ -175,6 +196,9 @@ class Board:
     rows: list[Row]
     lights: dict[str, Light]
     agent: Callable[[str], str]  # "" where none is on record
+    #: (agent, how long ago) where one was sent and is at it
+    sent_to: Callable[[str], tuple[str, str] | None] = lambda key: None
+    roster: AG.Roster | None = None  # None: the layout has no agent cards
 
     @property
     def whole(self) -> list[Row]:
@@ -218,7 +242,9 @@ def _words(name: str, sentence: str) -> str:
 
 class LabMapSite:
     """``path``: the layout file, read once (a change needs a restart).  ``hud``: the signed-in
-    home page's site, whose reading of the hub this is.  ``guests``: guest number to name."""
+    home page's site, whose reading of the hub this is.  ``guests``: guest number to name.
+    ``agents``: the agent pages' site (:class:`.agents.pages.AgentSite`), whose store and clock
+    the agent cards are read with."""
 
     def __init__(
         self,
@@ -227,8 +253,11 @@ class LabMapSite:
         registry: Registry,
         *,
         guests: Mapping[int, str] | None = None,
+        agents: Any = None,
     ) -> None:
         self.hud = hud
+        self.agents = agents
+        self._events: tuple[Any, list[dict[str, Any]]] = (None, [])
         self.layout: Layout | None = None
         self.error = ""
         try:
@@ -255,14 +284,16 @@ class LabMapSite:
             r = ctx.of(row)
             read.add(r.source)
             facts = ctx.details.get(r.key)
+            level = _LEVEL.get(r.state, "silent")
             rows.append(
                 Row(
                     r.key,
                     r.source,
                     _words(r.name, ctx.names.text(r.sentence)),
-                    _LEVEL.get(r.state, "silent"),
+                    level,
                     r.since,
                     self.places.of(r.source, r.item, facts),
+                    self._alert(r.source, r.item) if level != "fine" else "",
                 )
             )
         for s in ctx.sources:  # a source with nothing read from it is a reading of its own
@@ -298,13 +329,44 @@ class LabMapSite:
                 light.level = "" if light.machine.planned else "never"
             else:
                 light.level = "warning" if "warning" in levels else "fine"
-        return Board(ctx.now, rows, lights, self._agents(ctx))
+        agent, sent_to = self._sent(ctx)
+        return Board(ctx.now, rows, lights, agent, sent_to, self._roster())
 
-    def _agents(self, ctx: Any) -> Callable[[str], str]:
+    def _alert(self, source: str, item: str) -> str:
+        """The alert rule a reading of the firing alerts is of, else ""."""
+        spec = self.hud.specs.get(source)
+        if spec is None or spec.mapping.get("builtin") != ALERTS_BUILTIN:
+            return ""
+        return item.partition(":")[0].partition("@")[0]
+
+    def _roster(self) -> AG.Roster | None:
+        """The scheduled agents as the hub's own agent list has them now.  A store that cannot
+        be read is said on the cards; the lights go on."""
+        assert self.layout is not None
+        if not self.layout.cards:
+            return None
+        try:
+            store = self.agents.store
+            token = store.state_token()
+            if token != self._events[0]:  # read again only after a write, or a minute on
+                self._events = (token, store.events(limit=None))
+            return AG.read(
+                store, self._events[1], self.agents.clock(), self.layout.cards, self.layout.tools
+            )
+        except Exception as exc:
+            print(
+                f"hnx status serve: lab map: the agents cannot be read ({type(exc).__name__})",
+                file=sys.stderr,
+            )
+            return AG.Roster(self.layout.cards, error=AG.UNREADABLE)
+
+    def _sent(
+        self, ctx: Any
+    ) -> tuple[Callable[[str], str], Callable[[str], tuple[str, str] | None]]:
         """What the ledger of "Send an agent" says of a reading; never that it was repaired."""
         sender = self.hud.sender
         if sender is None or ctx.sent is None:
-            return lambda key: ""
+            return lambda key: "", lambda key: None
         try:
             sent_at = sender.last_sent()
         except Exception as exc:
@@ -313,7 +375,15 @@ class LabMapSite:
                 f"({type(exc).__name__})",
                 file=sys.stderr,
             )
-            return lambda key: SENT_UNREADABLE
+            return lambda key: SENT_UNREADABLE, lambda key: None
+
+        def ago(key: str) -> str:
+            since = age(ctx.now, iso(sent_at[key]))
+            return "just now" if since == "new" else f"{since} ago"
+
+        def at_it(key: str) -> tuple[str, str] | None:
+            sent = ctx.sent(key) if key in sent_at else None
+            return (sent.agent, ago(key)) if sent is not None and sent.state == "working" else None
 
         def of(key: str) -> str:
             if key not in sent_at:
@@ -323,13 +393,11 @@ class LabMapSite:
                 return ""  # sent for an earlier failure, not for this one
             if sent.state == "unreadable":
                 return SENT_UNREADABLE
-            since = age(ctx.now, iso(sent_at[key]))
-            ago = "just now" if since == "new" else f"{since} ago"
             if sent.state == "unsure":
-                return f"Not known whether {sent.agent} got the job, sent {ago}"
-            return f"{sent.agent} was sent, {ago}"
+                return f"Not known whether {sent.agent} got the job, sent {ago(key)}"
+            return f"{sent.agent} was sent, {ago(key)}"
 
-        return of
+        return of, at_it
 
     # ------------------------------------------------------------ the route
     def handle(self, route: str, query: str, doc: Mapping[str, Any]) -> Response | None:
@@ -337,13 +405,16 @@ class LabMapSite:
             return None
         if self.layout is None:
             return _page("Live lab map", f"<p>The map cannot be drawn: {esc(self.error)}</p>")
+        cards = bool(self.layout.cards)
         try:
             params = urllib.parse.parse_qs(query, max_num_fields=4)
             machine = (params.get("machine") or [""])[0]
             board = self.board(doc)
             if machine or "readings" in params:
                 return _page(self.layout.title, _readings(self.layout, board, machine))
-            return _page(self.layout.title, _map(self.layout, board), refresh=REFRESH_S)
+            return _page(
+                self.layout.title, _map(self.layout, board), refresh=REFRESH_S, cards=cards
+            )
         except Exception as exc:  # a page that cannot be built says so, it never becomes a 500
             print(f"hnx status serve: lab map: {type(exc).__name__}: {exc}", file=sys.stderr)
             return _page(
@@ -448,6 +519,11 @@ def _svg(layout: Layout, board: Board) -> str:
         f'<svg class="map" viewBox="-{_BOX} -{_BOX} {2 * _BOX} {2 * _BOX}" role="group" '
         'aria-label="Every machine of the lab around a circle, each with its light">'
     ]
+    roster = board.roster
+    badges = ""
+    if roster is not None:  # the lines first: every machine is drawn over them
+        threads, badges = AG.badges_svg(roster, angles, _BOX)
+        out.append(threads)
     for i, (g, (a0, a1)) in enumerate(zip(layout.groups, groups, strict=True)):
         mid = (a0 + a1) / 2
         low = math.sin(mid) > 0
@@ -518,16 +594,22 @@ def _svg(layout: Layout, board: Board) -> str:
         out.append("</a>")
     whole = _worst_first([r for r in board.whole if r.level != "fine"])
     level = whole[0].level if whole else "fine"
+    # with the agents' number in the middle too, "Whole lab" stands higher
+    lamp_at, size, title, first, step = (
+        (-52, 1.7, 14, 52, 34) if roster is None else (-92, 1.2, -52, -22, 26)
+    )
     out.append(
         f'<a class="whole" href="{ROUTE}?readings=all" aria-label="Whole lab">'
         f'<g class="lamp {level}{_pulse(level, _newest_red(whole), board.now)}" '
-        f'transform="translate(0 -52) scale(1.7)" data-light="{level}">{lamp(level)}</g>'
-        f'<text class="big" y="14">{WHOLE}</text>'
+        f'transform="translate(0 {lamp_at}) scale({size})" data-light="{level}">{lamp(level)}</g>'
+        f'<text class="big" y="{title}">{WHOLE}</text>'
     )
     # a count to a line: one line of all of them would be wider than the ring's inside
     for i, said in enumerate((_counts(whole) or "nothing wrong").split(_AND)):
-        out.append(f'<text class="sub" y="{52 + i * 34}">{esc(said)}</text>')
+        out.append(f'<text class="sub" y="{first + i * step}">{esc(said)}</text>')
     out.append("</a>")
+    if roster is not None:
+        out.append(AG.centre_svg(roster) + badges)
     out.append("</svg>")
     return "".join(out)
 
@@ -554,6 +636,39 @@ class _Line:
     more: int
     agent: str
     href: str
+    # with agent cards: how the agent stands to the problem, whose it is and what it is doing
+    look: str = ""  # "on" or ""
+    chip: str = ""
+    doing: str = ""
+
+
+def _with_agents(line: _Line, board: Board, wrong: Sequence[Row], machine: str) -> _Line:
+    """The agent line of an alert.  "On this alert" only where the lab knows it: the agent was
+    sent to it, or its own words of its current call name the alert.  Any other agent working
+    with a program of that machine is there for other work."""
+    roster = board.roster
+    if roster is None:
+        return line
+    working = roster.working
+
+    def said(words: str, agents: Sequence[AG.Agent], look: str, who: AG.Agent | None) -> _Line:
+        more = f" (+{len(agents) - 1} more)" if len(agents) > 1 else ""
+        doing = who.doing if who is not None and who.working else ""
+        return replace(line, agent=words + more, look=look, chip=AG.chip(who), doing=doing)
+
+    if wrong and (sent := board.sent_to(wrong[0].key)):
+        name, ago = sent
+        who = next((a for a in (*roster.agents.values(), *roster.extra) if a.name == name), None)
+        return said(f"On this alert: {name}, sent {ago}", [], "on", who)
+    for i, row in enumerate(wrong):
+        if named := [a for a in working if AG.named_in(a.own, row.alert)]:
+            words = "On this alert" if i == 0 else "On another problem here"
+            return said(f"{words}: {named[0].name}", named, "on" if i == 0 else "", named[0])
+    if line.agent:
+        return line
+    if there := [a for a in working if a.tool is not None and a.tool.machine == machine]:
+        return said(f"Here for other work: {there[0].name}", there, "", there[0])
+    return line
 
 
 def _lines(board: Board) -> list[_Line]:
@@ -579,20 +694,20 @@ def _lines(board: Board) -> list[_Line]:
                     agent = f"On another problem here: {said}"
                     break
         level = light.level if light.level in LEVELS else top.level
-        out.append(_Line(level, name, words, top.since, max(0, len(wrong) - 1), agent, _href(name)))
+        line = _Line(level, name, words, top.since, max(0, len(wrong) - 1), agent, _href(name))
+        out.append(_with_agents(line, board, wrong, name))
     for r in board.whole:
         if r.level != "fine":
-            out.append(
-                _Line(
-                    r.level,
-                    WHOLE,
-                    r.words,
-                    r.since,
-                    0,
-                    board.agent(r.key),
-                    f"{ROUTE}?readings=all#whole",
-                )
+            line = _Line(
+                r.level,
+                WHOLE,
+                r.words,
+                r.since,
+                0,
+                board.agent(r.key),
+                f"{ROUTE}?readings=all#whole",
             )
+            out.append(_with_agents(line, board, [r], ""))
     return sorted(out, key=lambda x: (-LEVELS[x.level][0], -(_ts(x.since) or 0.0), x.who, x.words))
 
 
@@ -626,12 +741,18 @@ def _map(layout: Layout, board: Board) -> str:
     for x in lines:
         more = f" (+{x.more} more)" if x.more else ""
         agent = x.agent or (NO_AGENT if x.who != WHOLE else "No agent on record for it")
+        # with agent cards a wide window cuts the words to two lines: the whole of them on hover
+        full = f' title="{esc(x.words + more)}"' if board.roster is not None else ""
+        their = (
+            f'<span class="their" title="{esc(x.doing)}">{esc(x.doing)}</span>' if x.doing else ""
+        )
         cards.append(
             f'<li><a class="light {x.level}" href="{esc(x.href)}">{icon(x.level)}<span class="body">'
-            f'<span class="top"><b>{esc(x.who)}</b><span class="say"><span class="sr">'
+            f'<span class="top"><b>{esc(x.who)}</b><span class="say"{full}><span class="sr">'
             f"{LEVELS[x.level][1]}: </span>{esc(x.words)}{more}</span>"
             f'<span class="ago">{age(board.now, x.since)}</span></span>'
-            f'<span class="here">{esc(agent)}</span></span></a></li>'
+            f'<span class="here{" on" if x.look else ""}">{x.chip}{esc(agent)}</span>'
+            f"{their}</span></a></li>"
         )
     listed = (
         f'<ul id="wrong" aria-label="What is wrong, the worst first">{"".join(cards)}</ul>'
@@ -647,6 +768,10 @@ def _map(layout: Layout, board: Board) -> str:
         source = note.get("without")
         if not source or not any(r.source == source for r in light.rows):
             gaps.append(f"<p><b>{esc(note['machine'])}</b>: {esc(note['text'])}.</p>")
+    stage = f'<section class="stage" aria-label="Map of the lab">{_svg(layout, board)}</section>'
+    if board.roster is not None:
+        stage = f'<div class="lower">{stage}{AG.cards_html(board.roster)}</div>'
+        gaps.append(AG.gaps_html(board.roster))
     stamp = f"{iso(board.now)[11:16]} UTC"
     key = "".join(
         f'<span class="key">{icon(level)}{word}</span>'
@@ -661,8 +786,7 @@ def _map(layout: Layout, board: Board) -> str:
     return (
         f'<header><h1>{esc(layout.title)}</h1><a class="home" href="/">Hub</a>'
         f'<p class="counts">{"".join(chips)}</p><span class="clock">As of {stamp}</span></header>'
-        f'<main>{listed}<section class="stage" aria-label="Map of the lab">{_svg(layout, board)}'
-        "</section></main>"
+        f"<main>{listed}{stage}</main>"
         f'<footer><p class="keys">{key}</p>{"".join(gaps)}'
         f'<p>{_totals(board)} <a href="{ROUTE}?readings=all">See every reading</a></p></footer>'
     )
@@ -797,20 +921,31 @@ _CSS += "".join(
 _CSS += "\n@media (prefers-reduced-motion:reduce){.lamp.fresh{animation:none}}\n"
 _CSS += webapp.BACK_CSS
 
-#: the hub's policy with this page's one stylesheet: no script, no outside resource, no form
-CSP = (
-    "default-src 'none'; style-src 'sha256-"
-    + base64.b64encode(hashlib.sha256(_CSS.encode("utf-8")).digest()).decode("ascii")
-    + "'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
-)
+_CSS_AGENTS = _CSS + AG.CSS
 
 
-def _page(title: str, body: str, *, refresh: int = 0) -> Response:
+def _policy(css: str) -> str:
+    """The hub's policy with a page's one stylesheet: no script, no outside resource, no form."""
+    return (
+        "default-src 'none'; style-src 'sha256-"
+        + base64.b64encode(hashlib.sha256(css.encode("utf-8")).digest()).decode("ascii")
+        + "'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+    )
+
+
+CSP = _policy(_CSS)
+#: of the map with agent cards
+CSP_AGENTS = _policy(_CSS_AGENTS)
+
+
+def _page(title: str, body: str, *, refresh: int = 0, cards: bool = False) -> Response:
     meta = f'<meta http-equiv="refresh" content="{refresh}">' if refresh else ""
     page = (
         '<!doctype html>\n<html lang="en"><head><meta charset="utf-8">'
         f'<meta name="viewport" content="width=device-width,initial-scale=1">{meta}'
-        f"<title>{esc(title)}</title>{webapp.HEAD}<style>{_CSS}</style></head><body>{body}</body>"
+        f"<title>{esc(title)}</title>{webapp.HEAD}<style>{_CSS_AGENTS if cards else _CSS}</style>"
+        f"</head><body>{body}</body>"
         "</html>\n"
     )
-    return 200, HTML, page.encode("utf-8"), {"Content-Security-Policy": CSP}
+    csp = CSP_AGENTS if cards else CSP
+    return 200, HTML, page.encode("utf-8"), {"Content-Security-Policy": csp}

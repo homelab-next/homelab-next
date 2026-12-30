@@ -1,9 +1,9 @@
 ---
 summary: A feature module copied in part from AMNESIA reads memory kept as markdown files; it only marks, and a person approves every take-out.
-summary_of: outline:sha256:cb0620cbc3cc9b8a
+summary_of: outline:sha256:070a326b7b19b71f
 build: partly
-build_done: 2
-build_total: 8
+build_done: 9
+build_total: 13
 ---
 # ADR-0070: Memory kept as markdown files is read and tidied by a person
 
@@ -90,12 +90,35 @@ a folder.
     - No automatic removal at write time. No enforce mode exists in the copied code.
     - No write over a file that changed since it was read.
 
+### The page on the hub (proposed, not decided by the operator)
+
+These points come from the design of the page. They extend decisions 3, 5, 8 and 10.
+
+11. **How the hub gets the text (recommended).** The hub asks the folder's machine when the page
+    opens, over one SSH forced command of the folder's user: the command `page`, which writes
+    nothing. A small helper on the hub, with a user of its own, holds the key. So the module gets
+    one key and the hub one service. The hub holds the text in memory only, writes it to no file
+    or log, and shows it to the approver group only. That is a new right.
+12. **Keep (recommended)** is the deny of that entry's proposal note, so it is remembered and needs
+    no new kind of record. The scan files no second note for the same keyed hash.
+13. **Later steps (recommended), each on its own:** ticking single entries (now decision 14); and "send to": another
+    agent on the same machine, a draft for a runbook or a lesson, or only some models. The last
+    changes decision 3, which is changed first.
+
+14. **The page proposes in one press (recommended).** A person ticks entries and presses "Take out"
+    or "Send to". That files one proposal note about all of them, at once. It does not approve:
+    approval stays on the Approvals page, and `take-out` or `send` is run by hand. This replaces
+    filing a note ahead for every marked entry, which would fill Approvals. The hub holds and
+    forwards no text: it passes ids to the helper of decision 11, which asks the folder's machine
+    for the note's data, writes the note and files it (`proposal.file`, its only broker right, off
+    by default). `POST /memory/pick` joins the hub's closed list of writes by this decision.
+
 The screen's evaluation samples would hold judged text in clear. For this question that folder is
 local, mode 0700, and never shipped.
 
 ### Status of the build (2026-12-29)
 
-One pull request per step. Each is useful alone. Steps 1 to 5 are the small release; steps 6 to 8
+One pull request per step; step 4 has three, step 10 two. Each is useful alone. Steps 1 to 5 are the small release; steps 6 to 10
 are growth. "Operator" marks what a step needs from the operator first.
 
 | Step | State | What shows it works | Operator |
@@ -103,11 +126,16 @@ are growth. "Operator" marks what a step needs from the operator first.
 | 1. This record | Not built: proposed | the record's checks pass | accepts it |
 | 2. Blocks and index, read-only; a command prints counts and copies by id | Built: [module memory-files](../../modules/memory-files/README.md); no real folder read yet | tests on the made-up tree; no output line holds its text | the right to read one folder |
 | 3. The screen as one `decide` question, in draft | Built: question `memory-entry-fit`, commands `screen` and `marks`; not run on a real folder yet | its eval on 65 invented entries (2026-12-29, `main-reasoner`): 63 right, all 13 `instruction` found, 2 false marks; shown as not calibrated | |
-| 4. The review screen on the hub, read-only | Not built | page tests; text only behind sign-in | the drawing, then the switch |
-| 5. Take out and put back | Not built | refused without an approved note; put back restores byte for byte | the first approval, and who runs it |
+| 4a. The command `page`: a request in, entries and their text out | Built: [page](../../modules/memory-files/docs/page.md); not run on a real folder yet | tests on the made-up tree; the text is on standard output only; nothing is written | |
+| 4b. The helper on the hub that asks over SSH, off by default | Built: [the memory reader](../status.md#the-memory-reader); tests with a stand-in for `ssh`; not run against a real machine | only the hub's user is answered; no file or log holds text | the key and its right |
+| 4c. The page on the hub, read-only | Built: [the memory page](../status.md#the-memory-page), off unless its socket is named; not switched on anywhere | tests with invented notes; text only for the approver group | the drawing, then the switch |
+| 5. Take out and put back | Built: [take-out](../../modules/memory-files/docs/take-out.md), commands `note`, `take-out`, `put-back`, `taken`; notes are printed, not filed; no real folder | tests on the made-up tree: refused without an approved note; put back restores byte for byte | the first approval, and who runs it |
 | 6. The broker's memory lane as a second source | Not built | refuses to run as an agent's user | the right to read it |
 | 7. Tracing a block to where it came from | Not built | tracing tests on made-up logs | may session logs be read, and kept how long |
 | 8. Calibration from real decisions; the question goes live only past its bar | Not built | a passed eval report | |
+| 9. Send to another source on the same machine | Built: [take-out](../../modules/memory-files/docs/take-out.md#send), command `send` and `note --send-to`; notes are printed, not filed; no real folder | tests on the made-up tree: refused without an approved note; the text is never missing from both files; put back restores both byte for byte | which sources may receive, and the first approval |
+| 10a. Propose picked entries (module and reader) | Built: [the `note` request](../../modules/memory-files/docs/page.md#the-note-request) and [the reader's `propose`](../status.md#the-memory-reader), off by default; tests with a stand-in for `ssh` and a test broker; not switched on | refused unless the answer is for exactly the ids asked; no file or log holds text | the broker's caller entry, then the switch |
+| 10b. Ticks and buttons on the page | Built: [picking on the memory page](../status.md#the-memory-page), off unless `status_hub_memory_pick`; not switched on anywhere | tests from the tick to the proposal, the take-out and back, with a stand-in for `ssh` and for the broker | the switch |
 
 ## Consequences
 

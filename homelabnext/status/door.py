@@ -37,9 +37,11 @@ Response = tuple[int, str, bytes, dict[str, str]]
 DECIDE = "/approvals/decide"
 DISPATCH = "/item/dispatch"
 NOTIFY = "/settings/notify"
+#: one proposal for the entries ticked on the memory page (ADR-0070 decision 14)
+PICK = "/memory/pick"
 #: every ``POST`` the hub may ever answer (ADR-0065 decision 1).  A route on it that no page site
 #: serves answers ``405`` like any other
-WRITES = (DECIDE, "/item/dismiss", "/item/undo", DISPATCH, NOTIFY)
+WRITES = (DECIDE, "/item/dismiss", "/item/undo", DISPATCH, NOTIFY, PICK)
 
 FORM_TYPE = "application/x-www-form-urlencoded"
 TOKEN_TTL_S = 1800

@@ -394,8 +394,11 @@ def test_remove_takes_what_was_placed_and_leaves_the_table(host):
     text = (MODULE / "playbooks" / "remove.yml").read_text()
     text = text.replace("/etc/systemd/system/", f"{host}/units/")
     text = text.replace("/etc/hnx-modules/agent-ops/", f"{host}/etc/modules/ops/")
+    kept = host / "runs.json"
+    kept.write_text("{}")
     play = yaml.safe_load(text)
     play[0].update(hosts="localhost", connection="local", become=False, gather_facts=False)
+    play[0]["vars"] = {"agent_ops_runs_file": str(kept)}
     moved = host / "remove.yml"
     moved.write_text(yaml.safe_dump(play))
     r = playbook(host, moved)
@@ -403,6 +406,7 @@ def test_remove_takes_what_was_placed_and_leaves_the_table(host):
     assert not list((host / "units").iterdir())
     assert not list((host / "etc" / "modules" / "ops").iterdir())
     assert not (host / "ensured").exists(), "nothing was asked of the lake"
+    assert not kept.exists()
     assert [t for t in play[0]["tasks"] if "ansible.builtin.command" in t] == [play[0]["tasks"][-1]]
 
 
@@ -411,3 +415,66 @@ def test_a_site_that_selects_no_host_gets_nothing(host):
     r = playbook(host, MODULE / "playbooks" / "install.yml")
     assert r.returncode == 0 and "no hosts matched" in r.stdout + r.stderr, r.stdout + r.stderr
     assert sorted(p for p in host.rglob("*") if ".ansible" not in p.parts) == before
+
+
+def runs_vars(tmp: Path, **kw) -> dict:
+    """The runs file under this host's stand-in for /var/lib."""
+    return {
+        "runs_file": str(tmp / "lib" / "agent-runs" / "runs.json"),
+        "runs_file_under": str(tmp),
+        "runs_file_group": GROUP,
+        **kw,
+    }
+
+
+def test_the_runs_file_gets_a_folder_and_the_unit_that_one_path(host):
+    folder = host / "lib" / "agent-runs"
+    installed(host, **runs_vars(host, runs_file_days=7))
+    assert mode(folder) == 0o2750 and (folder.owner(), folder.group()) == (USER, GROUP)
+    assert mode(folder.parent) == 0o755
+    unit = (host / "units" / "hnx-agent-ops.service").read_text()
+    assert [x for x in unit.splitlines() if x.startswith("ReadWritePaths=")] == [
+        f"ReadWritePaths={folder}"
+    ]
+    assert "It writes to one file alone, the runs file." in unit
+    cfg = load_settings(host / "etc" / "modules" / "ops" / "agent-ops.yml")
+    assert cfg.runs_file == {"path": folder / "runs.json", "days": 7}
+    assert "changed=0" in installed(host, **runs_vars(host, runs_file_days=7)).stdout
+
+
+def test_unset_again_the_unit_loses_the_path_and_the_file_stays(host):
+    installed(host, **runs_vars(host))
+    kept = host / "lib" / "agent-runs" / "runs.json"
+    kept.write_text("{}")
+    installed(host)
+    unit = (host / "units" / "hnx-agent-ops.service").read_text()
+    assert "ReadWritePaths" not in unit and "It writes to no file." in unit
+    assert "runs_file" not in rendered(host) and kept.read_text() == "{}"
+
+
+def test_the_runs_file_stays_under_var_lib_by_default():
+    assert (
+        yaml.safe_load((Path(ROLE) / "vars" / "main.yml").read_text())["agent_ops_runs_file_under"]
+        == "/var/lib"
+    )
+
+
+@pytest.mark.parametrize(
+    "where",
+    [
+        "/srv/agent-runs/runs.json",  # outside
+        "{tmp}/runs.json",  # in no folder of its own
+        "{tmp}/broker/out/runs.json",  # the broker's state root
+        "{tmp}/last-run/runs.json",  # the folder of other records
+        "{tmp}/lib/../x/runs.json",
+    ],
+)
+def test_a_runs_file_in_a_wrong_place_is_refused(host, where):
+    assert run(host, "validate", **runs_vars(host)).returncode == 0
+    r = run(host, "validate", **runs_vars(host, runs_file=where.format(tmp=host)))
+    assert r.returncode != 0 and "folder of its own" in r.stdout, r.stdout
+
+
+@pytest.mark.parametrize("over", [{"runs_file_days": 15}, {"runs_file_group": "a b"}])
+def test_the_runs_files_days_and_group_are_checked(host, over):
+    assert run(host, "validate", **runs_vars(host, **over)).returncode != 0

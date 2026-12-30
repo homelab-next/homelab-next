@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: Apache-2.0
+# The memory reader (docs/status.md "The memory reader"; ADR-0070): `hnx status memory-reader` under a user of its
+# own. It listens on a socket in /run that only its group (itself and the hub) may open, answers the hub's uid alone,
+# and signs in to one machine with its own key. It has no state folder; root owns what it reads.
+- name: Create the memory reader's account
+  ansible.builtin.user:
+    name: "{{ status_hub_memory_reader_user }}"
+    group: "{{ status_hub_memory_reader_user }}"
+    system: true
+    create_home: false
+    home: /nonexistent
+    shell: /usr/sbin/nologin
+
+- name: Create the memory reader's configuration directory
+  ansible.builtin.file:
+    path: "{{ status_hub_memory_reader_config_dir }}"
+    state: directory
+    owner: root
+    group: "{{ status_hub_memory_reader_user }}"
+    mode: "0750"
+
+# root's file: ssh judges the mode of a key only when the user who runs it owns the file
+- name: Write the memory reader's key (its group reads it)
+  ansible.builtin.copy:
+    dest: "{{ status_hub_memory_reader_config_dir }}/id_memory"
+    content: "{{ lookup('hnx_secret', status_hub_memory_reader_key_ref) | trim }}\n"
+    owner: root
+    group: "{{ status_hub_memory_reader_user }}"
+    mode: "0640"
+  no_log: true
+  diff: false
+  register: status_hub_memory_reader_key
+
+- name: Pin the other machine's host key (strict checking; no other host key is accepted)
+  ansible.builtin.copy:
+    dest: "{{ status_hub_memory_reader_config_dir }}/known_hosts"
+    content: |
+      # Managed by homelabnext (role status_hub); local changes are overwritten.
+      {% set address = status_hub_registry_hosts[status_hub_memory_reader_host | string].address | string %}
+      {{ address if status_hub_memory_reader_port | int == 22 else '[' ~ address ~ ']:' ~ (status_hub_memory_reader_port | int) }} {{ status_hub_memory_reader_host_key }}
+    owner: root
+    group: "{{ status_hub_memory_reader_user }}"
+    mode: "0640"
+  register: status_hub_memory_reader_pin
+
+- name: Write the memory reader's configuration
+  ansible.builtin.copy:
+    dest: "{{ status_hub_memory_reader_config_dir }}/reader.json"
+    content: |
+      {{ {'host': status_hub_registry_hosts[status_hub_memory_reader_host | string].address | string,
+          'port': status_hub_memory_reader_port | int,
+          'user': status_hub_memory_reader_ssh_user,
+          'identity_file': status_hub_memory_reader_config_dir ~ '/id_memory',
+          'known_hosts': status_hub_memory_reader_config_dir ~ '/known_hosts'}
+         | combine({'broker_socket': status_hub_memory_reader_broker_socket}
+                   if status_hub_memory_reader_proposes | bool else {}) | to_nice_json }}
+    owner: root
+    group: "{{ status_hub_memory_reader_user }}"
+    mode: "0640"
+  register: status_hub_memory_reader_config
+
+- name: Write the memory reader's unit
+  ansible.builtin.template:
+    src: hnx-hub-memory-reader.service.j2
+    dest: "{{ status_hub_systemd_dir }}/hnx-hub-memory-reader.service"
+    owner: root
+    group: root
+    mode: "0644"
+  register: status_hub_memory_reader_unit
+
+- name: Enable and start the memory reader, restarting it when its unit, configuration or key changed
+  ansible.builtin.systemd_service:
+    name: hnx-hub-memory-reader.service
+    enabled: true
+    daemon_reload: "{{ status_hub_memory_reader_unit is changed }}"
+    state: >-
+      {{ 'restarted' if (status_hub_memory_reader_unit is changed or status_hub_memory_reader_config is changed
+         or status_hub_memory_reader_pin is changed or status_hub_memory_reader_key is changed) else 'started' }}
+  when: status_hub_start | bool and not ansible_check_mode

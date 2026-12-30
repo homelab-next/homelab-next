@@ -48,6 +48,12 @@ agent_ops_settle_s: 3600
 agent_ops_window_s: 86400
 # The TLP label of every row (never clear).
 agent_ops_tlp: red
+# The runs file the collector writes for the status hub, under /var/lib; empty: none. Its folder is the module's own.
+agent_ops_runs_file: ''
+# The group that may read the runs file; it must exist.
+agent_ops_runs_file_group: "{{ agent_ops_group }}"
+# How many days of runs the file holds, 1 to 14.
+agent_ops_runs_file_days: 3
 # The broker's system user, the only one that may read its audit records.
 agent_ops_user: hnx-broker
 # The broker's system group.

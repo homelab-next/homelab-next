@@ -135,6 +135,18 @@ argument_specs:
         type: str
         description: The TLP label of every row (never clear).
         default: red
+      agent_ops_runs_file:
+        type: str
+        description: 'The runs file the collector writes for the status hub, under /var/lib, in a folder of its own; empty: none.'
+        default: ''
+      agent_ops_runs_file_group:
+        type: str
+        description: The group that may read the runs file; it must exist.
+        default: hnx-broker
+      agent_ops_runs_file_days:
+        type: int
+        description: How many days of runs the file holds, 1 to 14.
+        default: 3
       agent_ops_profiles_src:
         type: path
         description: On the control host, the folder of the controller's profile files (orchestration_profiles_src).

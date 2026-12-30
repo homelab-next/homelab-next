@@ -300,7 +300,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
     ),
     "status": (
         "the status hub: sources (the menu)|catalog|views|collect|render|serve|ingest|probe-tls|rfi-feed|"
-        "sender (sends an agent to an item)",
+        "sender (sends an agent to an item)|memory-reader (asks a machine for memory entries)",
         lambda a: importlib.import_module("homelabnext.status.cli").main(a),
     ),
     "publishing": (
@@ -441,6 +441,13 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "mirror at one ref; the caller is the OS user that owns the connecting socket and its "
         "file grants are the settings'; --check resolves the ref)",
         lambda a: importlib.import_module("homelabnext.repo_mcp").main(a),
+    ),
+    "library": (
+        "mcp (one family library's own stdio MCP server, from a pinned copy, served read-only "
+        "over streamable HTTP: only the tools the settings list, their text answers, no variable "
+        "of the server's environment; the caller is the OS user that owns the connecting socket; "
+        "--check starts the library and lists its tools)",
+        lambda a: importlib.import_module("homelabnext.library_mcp").main(a),
     ),
     "facts": (
         "mcp (the read-only agent-fleet facts MCP server over streamable HTTP: schedule_facts, "

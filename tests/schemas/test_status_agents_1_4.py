@@ -16,10 +16,8 @@ FROZEN_14 = json.loads((ROOT / "schemas/_frozen/1.4/status/agents.schema.json").
 DOC = yaml.safe_load((ROOT / "examples/status/agents.yml").read_text())
 
 
-def test_version_is_1_4_frozen_and_additive():
-    assert CURRENT["$id"].endswith("/status/agents/1.4")
-    assert CURRENT == FROZEN_14
-    assert sc.is_additive(FROZEN_13, CURRENT) == []
+def test_1_4_stays_additive_to_1_3():
+    assert sc.is_additive(FROZEN_13, FROZEN_14) == []
 
 
 def test_the_example_names_no_group_and_validates_in_1_4_only():

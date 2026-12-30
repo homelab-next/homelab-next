@@ -1,6 +1,6 @@
 ---
-summary: 'The status hub, read-only but for a few writes: sources, views, collector, mTLS edge, Approvals, messages, registers, phone app, sending an agent and Dismiss.'
-summary_of: outline:sha256:c21becab5b7e31bf
+summary: 'The status hub, read-only but for a few writes: sources, collector, mTLS edge, Approvals, messages, registers, phone app, send an agent, memory page.'
+summary_of: outline:sha256:c1a6d10f7757c48b
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Status hub: one read-only place for activity and status
@@ -594,7 +594,7 @@ decision: ADR-0013 "Stage 1b".
 | Tier | Schema | Holds | Where it goes |
 |---|---|---|---|
 | summary | `schemas/status/agent_activity.schema.json` | `event_id`, `session_id`, `parent_session_id`, `runtime`, `surface` (local, cloud), `host`, `project`, `model`, `agent`, `engine` (claude, local, codex), `workflow` (`run`, `lane`, `role`, `lens`, `phase`), `time`, `kind`, `tool` (name only), `outcome`, `tokens_in`, `tokens_out`, `cost_usd`, `has_detail` | stored at `red`; the hub pages, `status.json` (`agents`) and CSV/JSONL export show only what their release transforms keep (`host`, `project`, `model`, `engine` and `workflow` are withdrawn: [TLP ceilings and release transforms](#tlp-ceilings-and-release-transforms)); the bus (`homelabnext.agent.activity`) carries all of it, unreleased, so the bus is a `red` reader until its egress check exists ([modules](modules/egress.md#egress-points-adr-0033-decision-13)) |
-| detail | `schemas/status/agent_activity_detail.schema.json` | `prompt`, `command`, `tool_input`, `tool_output`, `error`, `approval` (`decision`, `payload`), plus `truncated` and `redactions` set by the hub | the activity store and the private pages; never the bus, never `status.json` |
+| detail | `schemas/status/agent_activity_detail.schema.json` | `prompt`, `command`, `tool_input`, `tool_output`, `error`, `approval` (`decision`, `payload`), `doing` (one line, 80 characters), plus `truncated` and `redactions` set by the hub | the activity store and the private pages; never the bus, never `status.json` |
 
 Both schemas are closed: a summary event that carries a detail field is refused everywhere
 (ingest, spool, store, bus).
@@ -647,7 +647,7 @@ Each source reports the sessions it fed: an errored session is a `fail` item, a 
 counts. `hnx status collect --agents examples/status/agents.yml` runs them.
 
 **Push ingest** (`hnx status ingest --agents FILE [--bind ... --allow-remote --allowed-host
-NAME] [--tls-cert F --tls-key F --client-ca F [--client-name N ...] | --plain-http]`, default port 8098, loopback by default; off loopback it refuses to serve unless it serves TLS with client certificates (as `serve` does) or `--plain-http` names the plaintext choice): `POST /ingest/agent-activity` with
+NAME] [--tls-cert F --tls-key F (--client-ca F [--client-name N ...] | --server-tls-only) | --plain-http]`, default port 8098, loopback by default; off loopback it refuses to serve unless it serves TLS (with client certificates, as `serve` does, or with the server's certificate alone: `--server-tls-only`) or `--plain-http` names the plaintext choice): `POST /ingest/agent-activity` with
 `Authorization: Bearer <token>` and a JSON body `{"summary": [...], "detail": [...]}`. Answers:
 403 foreign Host/Origin, 404 other path, 405 other method, 401 no or unknown token, 429 over the
 sender's `rate_per_min`, 411 no length, 413 over `max_body_bytes` or `max_events`, 415 not JSON,
@@ -657,7 +657,8 @@ sender's `runtimes`, a session another sender or a local source started, an even
 stored for another session or sender: what is stored decides ownership), 409 a second, different
 detail for an event (a detail is written once; the same one again is a retry), 200 `{added,
 duplicates, details, detail_dropped}`. A sender with `detail: false` has its details dropped and
-its summaries' `has_detail` cleared. Before any of that the listener bounds its peers: each read
+its summaries' `has_detail` cleared. A sender with `detail: doing` may send `doing` in a detail record
+and nothing else: a batch with any other key in one is refused whole (422) and counted. Before any of that the listener bounds its peers: each read
 must complete within 30 s (as the console's), and so must the whole request -- a deadline that
 shuts the socket however slowly the peer drips headers in -- and at most 32 connections are
 served at once (the console: 64), at most 4 from one client address (`--max-per-client`; behind a
@@ -674,7 +675,7 @@ only).
 
 Every run of the agent runner (`modules/agent-runtime-hermes`, started per job by the orchestration
 controller) can report itself to this ingest, so the Agents page shows each running agent with its state
-and current step. It is **summary tier only** (`detail: false` on its sender): names, kinds, outcomes and
+and current step. It is **summary tier only** (`detail: false` on its sender, or `doing`, below): names, kinds, outcomes and
 token counts, never a prompt, a tool's input or output.
 
 | Who | Sends |
@@ -705,9 +706,38 @@ wrote into the spool cannot add a field. The unit's firewall (`IPAddressDeny=any
 `orchestration_agent_resolver_addresses`; the egress is the optional
 `grants.egress.orchestration.server: [svc:status-hub]`. The hub side is the status hub role's
 `status_hub_ingest_senders` (one sender, `detail: false`, `runtimes: [hermes]`) and its `hnx-hub-ingest`
-unit; off loopback the ingest serves TLS with client certificates, or plain HTTP only by the explicit
-opt-in `status_hub_ingest_plain_http` (and then `--activity-allow-plain-http` on the body: the token
-crosses the network in clear).
+unit.
+
+**Encrypting the reports.** The runner has no client certificate, and needs none: each sender already
+proves itself with its own bearer token. `status_hub_ingest_tls: server` makes the ingest serve TLS 1.2 or
+later with the hub's certificate (`status_hub_tls_cert_ref`, `status_hub_tls_key_ref`) and ask for no
+client certificate. The body then uses an `https://` URL; it always checks the certificate chain and the
+name, against the machine's trust store or, with `--activity-ca-file FILE`, against that CA alone. The file
+must be readable by the run units' users. There is no switch that skips the check; a CA file that cannot be
+loaded turns reporting off (the run goes on). One port serves TLS or plain HTTP, never both, so switch the
+hub and the body's URL together: a report sent in between is dropped and counted. Without the setting,
+off loopback the ingest serves TLS with client certificates when the hub has them, or plain HTTP by the
+explicit opt-in `status_hub_ingest_plain_http` (and then `--activity-allow-plain-http` on the body: the
+token crosses the network in clear).
+
+**What an agent says it is doing** (off by default). With `--activity-doing-agents NAME[,NAME...]`
+(agent keys), a named agent's model is offered one optional argument on each tool call, `doing`:
+at most 80 characters on what the call is for. The runner takes it out before the tool, its
+approval check and the loop guard see the arguments, so the tool gets what it would have got.
+Every other agent's requests are unchanged. A tool that has a `doing` of its own, or whose
+arguments are not a closed set of named properties, is not offered one.
+
+The line goes to the hub as a detail record, on an `https` `--activity-url` only; over plain http
+it is left out and counted on the runner's last line. It needs `detail: true` on the hub and
+`detail: doing` on the sender. The hub screens it for passwords and keys and cuts it before it is
+stored. It is in no export, `status.json` or bus event and on no agent page;
+`ActivityStore.doing(session_ids)` is the one way to read it. The screen reads patterns: a
+password that is a plain word with no label before it is not caught.
+
+The line is also in two places on the runner's host, unscreened: the run directory's
+`activity.jsonl`, and the run's own conversation (which the model sees again, and which goes to
+the gateway with every later request; the runtime's temporary home is removed at the run's end).
+Usage records and the trace export hold no arguments.
 
 ### The Claude Code hook
 
@@ -1220,6 +1250,24 @@ the role variable, and add the menu entry to `views.yml`:
 `{id: work, title: Who works on what, panel: work, group: private, tlp: red}` or
 `{id: file-results, title: Files handed in, panel: file-results, group: private, tlp: red}`.
 
+### Agent runs page
+
+`hnx status serve --agent-runs FILE` adds two signed-in pages, menu entry `panel: agent-runs`
+(views 1.31). `/agent-runs` lists the newest 100 runs, with filters for one agent and for runs
+with a problem. `/agent-runs/run?id=ID` shows one run: its outcome, time, tokens and cloud
+fallback, then every step in order with a bar for its time.
+
+`FILE` is one JSON file, `homelabnext.agent_ops.runs/1`, that the agent-ops collector writes
+(example `examples/status/agent-runs.json`). It holds names and numbers only, never what an agent
+asked, read or wrote. A number it lacks reads "not known". The hub reads it again when it changes
+and says so when it is more than an hour old. For a missing or wrong file the page answers 500 with
+the kind of error; the hub starts and runs without it. Role variable: `status_hub_agent_runs_file`;
+the hub's user must be able to read the file (`agent_ops_runs_file_group`).
+
+Both pages are withheld: any viewer of the trusted front door sees them, each view is
+access-logged, and nothing of them is in the public page or `status.json`
+([ADR-0047](adr/0047-agent-runs-are-traced-budgeted-and-evaluated.md)).
+
 ### Lab map page
 
 `/lab-map` shows every machine in a fixed place around a circle, each with one light, and a list of
@@ -1254,7 +1302,48 @@ readings are on machines and how many under "Whole lab". `?readings=all` lists e
 
 The list says "... was sent" only when the ledger of "Send an agent" (below) shows a job for that
 failure, and "No agent on record there" otherwise. It never says that something was repaired. Agents
-started any other way are not seen.
+started any other way are not seen (the cards below show the agents that report to the hub).
+
+**The scheduled agents (`agent_cards`, `agent_tools`).** With `agent_cards` in the layout the page shows the scheduled agents beside the map (under it on a
+phone). Without the key the page is the one described above, byte for byte: removing it and
+restarting the hub switches this part off and leaves the lights as they are.
+
+```yaml
+agent_cards:
+  - id: health
+    title: Health watch
+    colour: teal          # teal, tan, green, purple, blue or violet: red and yellow are the lights'
+    icon: pulse           # pulse, shield, clipboard or globe
+    agents:
+      - {name: example-watcher, job: "Are the services up?"}   # at most 70 characters
+agent_tools:              # tool server, or <server>/<tool> for one tool of it (which wins)
+  metrics-read: {program: Prometheus, machine: app-01}
+```
+
+**Nothing new is collected.** The agents are those of the hub's own agent list: the same activity
+store, the same derivation of sessions, thresholds and clock. The page reads the summary tier, plus
+the one line an agent gives of what it is doing where the store keeps it (`ActivityStore.doing`); no
+prompt, command, tool input or output is read.
+
+- A card has two places. Working agents come first, the newest first, then the most recently active.
+  Working agents that do not fit are counted ("3 working, 1 not shown"). A place says the agent's
+  job, what it is doing, the machine and program of its latest tool call, and its name. An agent that
+  is not working is dimmed and its step is marked "Last" (with "failed", "stuck" or "waiting" where
+  its session is in that state). An agent that never reported says "What it's doing isn't recorded".
+- The doing line is the agent's own words for exactly the call it is making, when there are any; else
+  "Using <program>, reason not recorded". A tool that is not in `agent_tools` says "machine not
+  known" and gets no badge.
+- A working agent puts a badge in its card's colour at the machine of its tool, with a line from the
+  card; several of one card at one machine are one badge with a number. The middle of the circle says
+  "N of M working".
+- An agent that reports and stands on no card is counted and named at the foot of the page.
+- An alert's agent line says "On this alert" only where the hub knows it: the agent was sent to it
+  ("Send an agent") and is at it, or its own words for its current call name the firing alert rule
+  as a whole word. Any other agent working with a program of that machine is "Here for other work".
+
+On a wide window the cards stand at the right edge and the map in what is left of it, and an alert's
+words are cut to two lines (the whole of them on hover and behind the click), so that the map is on
+the first screen. If the activity store cannot be read the cards say so and the lights go on.
 
 ### Baselines page
 
@@ -1978,11 +2067,50 @@ judges the person. The notes count as waiting, in the page's head, the menu and 
 requests and notes apart. The phone app's number counts requests only; a line on *Now* and on
 *Approvals* says the notes and leads to the website, where they are decided.
 
+### The memory page
+
+ADR-0070 step 4c (proposed). `hnx status serve --memory-reader-socket PATH` adds `/memory`: the entries of
+a memory index, read only unless picking is on (below). It needs `approvals:` in `agents.yml`. Without the option there is no
+route and no menu entry. Only the approver group gets the page or its menu entry.
+
+- **Tabs**, by URL: *Worth a look* (entries with a mark, or in more than one place), *All notes*
+  (with a search and two filters that run in the browser) and *Taken out* (what
+  [take-out](../modules/memory-files/docs/take-out.md) removed or sent elsewhere, with its note; never a button).
+- **Where the text comes from:** when the page opens, the hub asks a reader on the socket, one line
+  of JSON each way: `{"want": "all"}` (or `taken-out`, for that tab), answered by `{"ok": true, "asked_at": ..., "page": ...}` with
+  `page` as [memory_page.schema.json](../schemas/status/memory_page.schema.json), or by `{"ok":
+  false, "code": ..., "last": ...}` with the times and counts of the last good answer. The hub takes
+  at most 5 MiB and waits at most 25 s. The reader is [the memory reader](#the-memory-reader).
+- **Where the text goes:** to that page only. The hub writes it to no file, log or `status.json`.
+  The access log gets the view's name. Text is drawn escaped, with unseen characters marked.
+- A reader that cannot answer is a sentence on the page with the last counts, not an alarm.
+
+**Picking** (ADR-0070 decision 14) is off by default: `--memory-pick` with the option above (role:
+`status_hub_memory_pick`, with `status_hub_memory_reader` and
+`status_hub_memory_reader_proposes`). Off, the page is as described above and
+`POST /memory/pick` answers `405`.
+
+- Each entry of the first two tabs gets a tick box, except one that only a deploy writes (it says so).
+  A bar says how many are picked, with *Send to*, *Take out* and *Clear*. A source is offered under
+  *Send to* only when the answer's `targets` name it and every picked entry stands in its `from`;
+  front matter cannot be sent. The bar needs the script.
+- A press makes one proposal for all picked entries (1 to 50). It changes no note: a person approves
+  it on [Approvals](#the-approvals-page-broker-stage-2b) and then runs `take-out` or `send`.
+- `POST /memory/pick` passes [the door](#the-closed-list-of-writes-and-their-door) with the fields
+  `action`, `to`, `entries`, `seen`, `tab` and `token`; the token is bound to the person and to the time the
+  page's notes were read. The hub asks the reader, `{"want": "propose", "action": ..., "to": ...,
+  "entries": [...]}`, holds and forwards no text, and answers `303` back to the same tab with one
+  sentence, so a reload asks nothing again. After a press that made nothing the ticks are still there
+  (the browser keeps their ids for that one step). Where the reader gave no sure answer the page says to
+  look on Approvals before pressing again.
+- The access log gets the outcome, the action, the count and the note's name: no ids and no text.
+- With picking on, the page's policy allows posting a form to the hub itself (`form-action 'self'`).
+
 ### The closed list of writes and their door
 
 `homelabnext.status.door.WRITES` is every `POST` the hub may answer: `/approvals/decide`,
-`/settings/notify`, `/item/dismiss` and `/item/undo` (with the item store on), and `/item/dispatch`
-(with the sender configured). One that is not configured answers `405`, like every other `POST`; a test walks
+`/settings/notify`, `/item/dismiss` and `/item/undo` (with the item store on), `/item/dispatch`
+(with the sender configured) and `/memory/pick` (with [picking on the memory page](#the-memory-page)). One that is not configured answers `405`, like every other `POST`; a test walks
 the routes to hold that. A write passes one door, the same code for each: the host guard, the front
 door and an approver group, a canonical username, the same-origin check, a form body of a bounded
 length with exactly the route's fields, then its form token; one access-log line per attempt, a
@@ -2288,6 +2416,65 @@ stops the unit. For the answers: the record on the agent's host first, then its 
 entry, then `status_hub_agent_answers_dir`; emptying that takes the part off the page. A state file that the hub had
 to set aside as corrupt is written anew as `0600`: every request then answers `state-unreadable`
 until the role is applied again.
+
+### The memory reader
+
+Off by default (`status_hub_memory_reader`). `hnx status memory-reader` asks one other machine for a
+page of the memory entries it keeps as markdown files, and, when allowed, files one proposal about picked entries
+([ADR-0070](adr/0070-memory-kept-as-markdown-files-is-read-and-tidied-by-a-person.md)). It runs as a
+user of its own on a Unix socket that answers the hub's user alone (`SO_PEERCRED`); another peer gets
+nothing. [The memory page](#the-memory-page) asks it.
+
+**What it may read.** It signs in to `status_hub_memory_reader_host` as
+`status_hub_memory_reader_ssh_user` with a key of its own. That key's line in `authorized_keys` there
+must run one forced command with `restrict`: see
+[the module's page](../modules/memory-files/docs/page.md#the-forced-command). The command decides what
+is read: every entry of the sources its configuration names, with its text. A key line without the
+forced command would be an ordinary sign-in, so write it as that page shows.
+
+A request is one line, `{"want": "all"}`, `{"want": "marked"}` or `{"want": "taken-out"}`; the word
+goes to the command on standard input and never onto the command line. The host key is pinned. The
+answer is checked against `schemas/status/memory_page.schema.json`, at most 4 MiB, within 20 seconds,
+one question at a time. A refusal is a code (`asleep`, `refused`, `bad_answer`, `busy`, `bad_request`)
+with the counts and times of the last good answer. Text is held in memory only: the service has no
+state directory, and its log lines are a code and a duration (for `propose` also a count of entries).
+Its unit may reach that one address.
+
+**Proposing picked entries** (ADR-0070 decision 14). Off by default
+(`status_hub_memory_reader_proposes`). One more request, from the hub's user:
+
+```json
+{"want": "propose", "action": "send", "to": "notes", "entries": ["0123456789abcdef"]}
+```
+
+`action` is `take-out` or `send` (`to` only for `send`), with 1 to 50 different ids. The reader sends
+the [`note` request](../modules/memory-files/docs/page.md#the-note-request) to the other machine and
+checks that the answer is for exactly that action, target and set of ids. It writes the note itself
+and files it with the broker action `proposal.file`. The answer is `{"ok": true, "name": ...}` (the
+file in the inbox) or `{"ok": false, "code": ...}`. Filing is not approving: a person decides on
+Approvals, and `take-out` or `send` is still run by hand. It can take the 20 seconds of the other
+machine and then 10 of the broker.
+
+| `code` | Meaning |
+|---|---|
+| `bad_request`, `busy`, `asleep`, `refused`, `bad_answer` | as above |
+| `changed`, `at_source`, `not_received`, `front_matter`, `already_there`, `other` | the other machine's refusal |
+| `off` | no broker is configured |
+| `too_many` | 6 notes in the last hour (counted in memory) |
+| `denied` | the broker said no |
+| `unconfirmed` | the broker did not say (also when it is away): look at Approvals before pressing again |
+
+With the setting on, the unit joins `status_hub_broker_clients_group` and the configuration names
+`status_hub_memory_reader_broker_socket`; off again removes both. The broker's manifest (the site's
+own) needs a caller for the reader's user whose profile has `proposal.file` and nothing else. The
+broker host must have the account first. For example:
+
+```yaml
+callers:
+  - {user: hnx-hub-memory, actor: "profile:memory-reader"}
+grants:
+  - {profiles: [memory-reader], actions: [proposal.file]}
+```
 
 ### Dismiss and Undo
 

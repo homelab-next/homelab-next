@@ -17,6 +17,7 @@ from homelabnext._cliargs import load_doc
 from homelabnext.agent_watch.settings import SettingsError, _known
 
 from .judge import Limits
+from .runs_file import MAX_DAYS
 
 __all__ = ["Settings", "SettingsError", "load_env", "load_settings", "settings_from"]
 
@@ -32,6 +33,7 @@ _SECTIONS = {
 _TOP = {
     *_SECTIONS, "broker_audit", "profiles_dir", "schema_dir", "env_file", "measure_from",
     "run_binding_required_from", "gateway_tag_prefix", "settle_s", "window_s", "lookback_s", "tlp",
+    "runs_file",
 }  # fmt: skip
 _DAY = re.compile(r"\d{4}-\d\d-\d\d")
 _ENV = re.compile(r"(HNX_[A-Z0-9_]+)=(.*)")
@@ -51,6 +53,8 @@ class Settings:
     limits: Limits
     lookback_s: int
     tlp: str
+    #: ``path`` and ``days`` of the runs file; None: no file is written
+    runs_file: Mapping[str, Any] | None = None
 
 
 def _day(value: Any, what: str) -> str:
@@ -84,6 +88,18 @@ def limits_from(top: Mapping[str, Any]) -> Limits:
         binding_from=_day(binding, "run_binding_required_from") if binding else None,
         tag_prefix=prefix,
     )
+
+
+def _runs_file(value: Any) -> Mapping[str, Any] | None:
+    if value is None:
+        return None
+    live = _known(value, {"path", "days"}, "runs_file")
+    path, days = live.get("path"), live.get("days", 3)
+    if not isinstance(path, str) or not Path(path).is_absolute():
+        raise SettingsError("runs_file.path is an absolute path")
+    if type(days) is not int or not 1 <= days <= MAX_DAYS:
+        raise SettingsError(f"runs_file.days is a whole number, 1 to {MAX_DAYS}")
+    return {"path": Path(path), "days": days}
 
 
 def settings_from(doc: Any) -> Settings:
@@ -120,6 +136,7 @@ def settings_from(doc: Any) -> Settings:
         limits=limits_from(top),
         lookback_s=_seconds(top, "lookback_s", 2 * 86400),
         tlp=tlp,
+        runs_file=_runs_file(top.get("runs_file")),
     )
 
 

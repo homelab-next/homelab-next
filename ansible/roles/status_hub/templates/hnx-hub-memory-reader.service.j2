@@ -1,0 +1,62 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role status_hub, service {{ status_hub_logical_id }}); local changes are overwritten.
+# docs/status.md "The memory reader": it asks one machine for a page of memory entries and hands it to the hub. It
+# holds the text in memory only: no state directory, and no core dump. With status_hub_memory_reader_proposes it is a
+# broker caller too (proposal.file only, by the broker's manifest), never an approval relay, so it cannot approve.
+[Unit]
+Description=homelab-next status hub: memory reader ({{ status_hub_logical_id }})
+After=network.target{% if status_hub_memory_reader_proposes | bool %} hnx-broker.service{% endif %}
+
+
+[Service]
+Type=simple
+User={{ status_hub_memory_reader_user }}
+Group={{ status_hub_memory_reader_user }}
+{% if status_hub_memory_reader_proposes | bool %}
+SupplementaryGroups={{ status_hub_broker_clients_group }}
+{% endif %}
+RuntimeDirectory=hnx-hub-memory-reader
+RuntimeDirectoryMode=0750
+ExecStart={{ status_hub_hnx_bin }} status memory-reader --config {{ status_hub_memory_reader_config_dir }}/reader.json --socket /run/hnx-hub-memory-reader/reader.sock --hub-user {{ status_hub_user }}
+
+{% if status_hub_runtime_release %}
+Environment=HNX_RUNTIME_RELEASE={{ status_hub_runtime_release }}
+{% endif %}
+Restart=on-failure
+RestartSec=5
+UMask=0077
+LimitCORE=0
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+# the network: the one machine it asks, and nothing else
+IPAddressDeny=any
+{% if status_hub_memory_reader_host %}
+IPAddressAllow={{ status_hub_registry_hosts[status_hub_memory_reader_host | string].address }}
+{% endif %}
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+
+[Install]
+WantedBy=multi-user.target

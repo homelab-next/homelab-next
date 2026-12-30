@@ -12,6 +12,19 @@
   when: status_hub_tls | bool
   tags: [health]
 
+# the socket only: a health run never asks the other machine, and reads no entry
+- when: status_hub_memory_reader | default(false) | bool
+  block:
+    - name: Look for the memory reader's socket
+      ansible.builtin.stat:
+        path: /run/hnx-hub-memory-reader/reader.sock
+      register: status_hub_memory_reader_socket
+    - name: Fail unless the memory reader listens
+      ansible.builtin.assert:
+        that: status_hub_memory_reader_socket.stat.exists and status_hub_memory_reader_socket.stat.issock
+        fail_msg: "status_hub: no memory reader socket (hnx-hub-memory-reader.service)"
+  tags: [health]
+
 - when: not status_hub_tls | bool
   block:
     - name: Ask the hub for status.json on its bind address

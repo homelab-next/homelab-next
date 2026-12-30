@@ -29,6 +29,8 @@ from homelabnext.status import (
     sources_from_registry,
     webapp,
 )
+from homelabnext.status.agent_runs import CSP as AGENT_RUNS
+from homelabnext.status.agent_runs import AgentRunsSite
 from homelabnext.status.agents import ActivityStore, boardpage
 from homelabnext.status.agents.pages import AgentSite
 from homelabnext.status.approvals import ApprovalsSite
@@ -90,6 +92,9 @@ EXPECTED_MANIFEST = {
 # from the code it judges
 _END = "frame-ancestors 'none'; base-uri 'none'; form-action "
 
+#: a hang guard for a page, not a speed requirement
+PAGE_TIMEOUT_S = 300
+
 
 @pytest.fixture
 def served(tmp_path, clock):
@@ -132,6 +137,9 @@ def served(tmp_path, clock):
                 "approved": ApprovedSite(empty, clock=clock),
                 "work": WorkSite(empty, clock=clock),
                 "file_results": FileResultsSite(empty, clock=clock),
+                "agent_runs": AgentRunsSite(
+                    ROOT / "examples" / "status" / "agent-runs.json", clock=clock
+                ),
                 "lab_map": LabMapSite(
                     ROOT / "examples" / "status" / "lab_map.yml",
                     HudSite(views, specs, clock=clock),
@@ -150,6 +158,9 @@ def served(tmp_path, clock):
             hud=HudSite(views, specs, clock=clock) if hud else None,
             **kw,
         )
+        # the server cuts a connection after a minute; a map's first drawing (seconds of CPU) can
+        # take longer than that on a loaded machine, and these tests are not about that limit
+        srv.deadline_s = PAGE_TIMEOUT_S
         threading.Thread(target=srv.serve_forever, args=(0.005,), daemon=True).start()
         servers.append(srv)
         host, port = srv.server_address[:2]
@@ -163,7 +174,7 @@ def served(tmp_path, clock):
 
 def _page(base: str, path: str):
     """As :func:`request` for a signed-in reader, with time for a map's first drawing."""
-    conn = http.client.HTTPConnection(base.removeprefix("http://"), timeout=120)
+    conn = http.client.HTTPConnection(base.removeprefix("http://"), timeout=PAGE_TIMEOUT_S)
     conn.request("GET", path, headers=AUTHORIZED)
     resp = conn.getresponse()
     out = resp.status, dict(resp.getheaders()), resp.read()
@@ -270,6 +281,7 @@ PAGES = (
 OWN_POLICY = {
     "/approvals": APPROVALS,
     "/board": boardpage.CSP,
+    "/agent-runs": _shape(AGENT_RUNS),
     "/topology": MAP,
     "/dataflow": MAP,
     **dict.fromkeys(("/kanban", "/lessons", "/runbooks", "/invariants"), REGISTERS),

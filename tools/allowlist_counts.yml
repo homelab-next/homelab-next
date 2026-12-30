@@ -9,7 +9,7 @@
 counts:
   product-names-allow: 160
   no-raw-endpoints-allow: 97
-  scripts-allow: 58
+  scripts-allow: 63
   caddy-lint-allow: 4
   credential-headers-allow: 1
   criterion-observable-allow: 0
@@ -23,7 +23,7 @@ counts:
   tls-verify-allow: 0
   workstation-refs-allow: 2
   yaml-loader-allow: 51
-  codeql-baseline: 47
+  codeql-baseline: 48
   in-house-waivers: 51
   in-house-ledger: 1
   scrub-allow-markers: 102
@@ -32,7 +32,7 @@ counts:
 digests:
   product-names-allow: sha256:494e8eb85fec9f9aeda771ef47a190b15ee66a396a217ef152941676053d29f0
   no-raw-endpoints-allow: sha256:f5b6d0ae45fa6e6d692bb496b1b58c855298f51b184842b87d7bf19487d04e3d
-  scripts-allow: sha256:5a0649ab79114ae8cd579de402d3cd5cc4188c11b7d0bfbde50ec0df170fce7a
+  scripts-allow: sha256:af4a2cb77e6f28ba8c6c0e118fab839535129bdd09aefcebb81a49164746448d
   caddy-lint-allow: sha256:b14357e3e396abaf43255c870a43e23f4acedbdb85692c67777de507fe0740c8
   credential-headers-allow: sha256:741f0c84795e4d682d16a229a223a75fc3080304ad8d56716be9730c2524c230
   criterion-observable-allow: sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
@@ -46,6 +46,6 @@ digests:
   tls-verify-allow: sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
   workstation-refs-allow: sha256:388154541b15647ec1ee61f7577d16de8239ee71335d36f7e1e4a1b79a1473fb
   yaml-loader-allow: sha256:d138c81cae38ab78b22bcf12b40bf13e1b80bbb0ec8f51e5571b6acfcd158894
-  codeql-baseline: sha256:86414585595bb98fbd12973bd3ab5553bffed4ae5b55aa2d9864a63557c7780d
+  codeql-baseline: sha256:fd739e98b3fe06aae6f29bfddbea4d17fd0145479a8cad931f01270a4b8686cb
   in-house-waivers: sha256:bbd7e138e6d64fb02a9be00c98f3dfe613cb8858845b9b319b30f26dec80b4e4
   in-house-ledger: sha256:f3d80cf9b90dcb05d96b0cfc29833fc21a2e4cdee4ca4aaf86c25ccf5aa5865b

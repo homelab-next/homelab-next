@@ -20,6 +20,8 @@ from homelabnext.orchestration.store import TelemetryStore
 from homelabnext.projects.pages import ProjectsSite
 from homelabnext.registry.model import load
 from homelabnext.status import webapp
+from homelabnext.status.agent_runs import CSP as AGENT_RUNS_CSP
+from homelabnext.status.agent_runs import AgentRunsSite
 from homelabnext.status.approved import ApprovedSite
 from homelabnext.status.changes import ChangesSite
 from homelabnext.status.file_results_page import FileResultsSite
@@ -28,6 +30,7 @@ from homelabnext.status.lab_map import CSP as LAB_MAP_CSP
 from homelabnext.status.lab_map import LabMapSite
 from homelabnext.status.maps import MapSite
 from homelabnext.status.maps.pages import MAP_ROUTES
+from homelabnext.status.memory_page import MemorySite
 from homelabnext.status.model import sources_from_registry
 from homelabnext.status.person_store import PersonStore
 from homelabnext.status.render import render_html, style_hash, write
@@ -88,6 +91,7 @@ def _rig(tmp_path_factory, **kw):
             approved=ApprovedSite(tmp, clock=clock),
             work=WorkSite(tmp, clock=clock),
             file_results=FileResultsSite(tmp, clock=clock),
+            agent_runs=AgentRunsSite(ROOT / "examples" / "status" / "agent-runs.json", clock=clock),
             lab_map=LabMapSite(
                 ROOT / "examples" / "status" / "lab_map.yml",
                 HudSite(views, sources_from_registry(registry), clock=clock),
@@ -100,6 +104,7 @@ def _rig(tmp_path_factory, **kw):
             settings=SettingsSite(
                 approvals, PersonStore(tmp / "p.sqlite", clock=clock), views, mode="off"
             ),
+            memory=MemorySite(approvals, tmp / "no-reader.sock"),
             **sites,
         )
 
@@ -145,6 +150,7 @@ def test_a_page_of_a_signed_in_person_leads_back_to_the_app_once(hub, route):
     assert re.search(rb"<body[^>]*>" + re.escape(LINK), body), "not first in the page"
     policy = head["Content-Security-Policy"]
     own = LAB_MAP_CSP in policy and route == "/lab-map"  # a page with a stylesheet of its own
+    own = own or (AGENT_RUNS_CSP in policy and route == "/agent-runs")
     assert own or style_hash() in policy or "style-src 'self';" in policy  # its style is allowed
     if route.startswith("/board"):
         assert webapp.BACK_CSS.encode() in _get(hub, "/board/app/own.css")[2]

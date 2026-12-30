@@ -14,7 +14,8 @@
 Two halves, joined by one file. The usage plugin runs inside the runtime and appends **one
 summary record per step** to the run's *activity spool*, ``$HNX_RUN_DIR/activity.jsonl``
 (``kind``, ``time``, a tool's *name*, an outcome, token counts: no prompt, no tool input or
-output). The runner body runs the :class:`Sender`: a daemon thread that reads the spool, adds
+output; for an agent the deploy named, a ``tool_start`` may carry ``doing``, the model's own
+words for that call). The runner body runs the :class:`Sender`: a daemon thread that reads the spool, adds
 the run's identity, builds schema-valid summary events (``schemas/status/agent_activity``) and
 POSTs them in small batches to the hub's ``POST /ingest/agent-activity`` with
 ``Authorization: Bearer <token>``. The token lives only in the runner body (read from a systemd
@@ -27,8 +28,12 @@ fails (refused, timed out, a non-200 answer) drops that batch, counts it and bac
 :meth:`Sender.close`, which flushes the last events for at most ``flush_s`` seconds. Every error
 is swallowed. The sender follows no redirect (the token never reaches another host), refuses a
 plain ``http://`` URL unless the caller opted in, and rebuilds every event from a whitelist, so
-a line a tool wrote into the spool can name nothing but a kind, a tool name, an outcome and
-counts.
+a line a tool wrote into the spool can name nothing but a kind, a tool name, an outcome,
+counts and ``doing``.
+
+``doing`` is never in a summary event: it goes as a detail record ``{event_id, session_id, time,
+doing}`` of its ``tool_start``, and only over ``https://``. Over plain HTTP it is left out and
+counted (``doing_withheld``).
 
 **What "working" and "stuck" mean here.** The hub derives a session's state from its last event
 and an injected clock: a session with no event for its stuck threshold is ``stuck``. A model call
@@ -47,8 +52,10 @@ import contextlib
 import json
 import os
 import re
+import ssl
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 from typing import Any
@@ -86,6 +93,8 @@ _HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}\Z")
 _TOOL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}\Z")
 _TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z")
 _COUNT_MAX = 10_000_000_000
+#: characters of the one text a tool call may carry
+DOING_MAX = 80
 
 
 def now_iso(t: float | None = None) -> str:
@@ -95,6 +104,25 @@ def now_iso(t: float | None = None) -> str:
 def tool_name(name: Any) -> str | None:
     """The tool's name when the schema accepts it, else None (never anything but the name)."""
     return name if isinstance(name, str) and _TOOL.match(name) else None
+
+
+def doing_text(value: Any) -> str | None:
+    """``value`` as one line of at most :data:`DOING_MAX` characters, control characters out, or
+    None. A longer text loses whole words from its end, never part of one: a secret cut in half
+    would no longer be recognised by the hub's screen."""
+    if not isinstance(value, str):
+        return None
+    chars = []
+    for c in value[:4096]:
+        kind = unicodedata.category(c)
+        if kind in ("Cc", "Zl", "Zp"):
+            chars.append(" ")
+        elif not kind.startswith("C"):  # format characters and the like are dropped
+            chars.append(c)
+    text = " ".join("".join(chars).split())
+    if len(text) > DOING_MAX:
+        text = text[: DOING_MAX + 1].rpartition(" ")[0]
+    return text or None
 
 
 def spool_append(run_dir: str | None, record: dict[str, Any], state: dict[str, int]) -> None:
@@ -119,6 +147,15 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def tls_context(ca_file: str = "") -> ssl.SSLContext:
+    """How the hub is verified: its certificate chain and its name, always, TLS 1.2 or later.
+    ``ca_file`` (a site's own CA) is then the only trust anchor; without it, the machine's store.
+    Raises when the file cannot be loaded."""
+    ctx = ssl.create_default_context(cafile=ca_file or None)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    return ctx
+
+
 def url_ok(url: str, allow_plain_http: bool) -> bool:
     """``https://host[:port]/path`` always; ``http://`` only when the caller opted in."""
     m = re.fullmatch(r"(https?)://[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9/._-]*", url or "")
@@ -130,7 +167,7 @@ class Sender:
 
     ``identity`` holds the run's ``session_id`` (the run id), ``agent``, ``model``, ``host``,
     ``runtime`` and ``surface``; a value the schema would refuse is left out of every event.
-    ``sent``/``dropped``/``failed_posts`` are the counters. ``post`` is the transport (tests
+    ``sent``/``dropped``/``failed_posts``/``doing_withheld`` are the counters. ``post`` is the transport (tests
     inject one); the default is :func:`_post`.
     """
 
@@ -142,6 +179,7 @@ class Sender:
         identity: dict[str, str],
         *,
         allow_plain_http: bool = False,
+        ca_file: str = "",
         post=None,
         clock=time.time,
         flush_interval_s: float = FLUSH_INTERVAL_S,
@@ -154,6 +192,12 @@ class Sender:
             and _ID.match(identity.get("session_id", "")) is not None
         )
         self.url, self.token, self.run_dir = url, token, run_dir
+        self._tls = None
+        if self.enabled and url.startswith("https://"):
+            try:
+                self._tls = tls_context(ca_file)
+            except (OSError, ValueError):  # no trust anchor, nothing is sent
+                self.enabled = False
         self.timeout_s, self.backoff_s = timeout_s, backoff_s
         self.identity = {
             "session_id": identity.get("session_id", ""),
@@ -163,7 +207,8 @@ class Sender:
         for key, pattern in (("agent", _AGENT), ("model", _MODEL), ("host", _HOST)):
             if isinstance(identity.get(key), str) and pattern.match(identity[key]):
                 self.identity[key] = identity[key]
-        self.sent = self.dropped = self.failed_posts = 0
+        self.sent = self.dropped = self.failed_posts = self.doing_withheld = 0
+        self._doing: dict[str, str] = {}  # event_id -> text, until its batch is sent or dropped
         self._post = post or self._default_post
         self._clock = clock
         self._interval = flush_interval_s
@@ -247,10 +292,21 @@ class Sender:
                 self.dropped += 1
                 continue
             if isinstance(rec, dict) and rec.get("kind") in KINDS:
-                out.append(self.event(rec["kind"], **{k: v for k, v in rec.items() if k != "kind"}))
+                ev = self.event(rec["kind"], **{k: v for k, v in rec.items() if k != "kind"})
+                out.append(ev)
+                self._keep_doing(ev, rec.get("doing"))
             else:
                 self.dropped += 1
         return out
+
+    def _keep_doing(self, ev: dict[str, Any], value: Any) -> None:
+        text = doing_text(value) if ev["kind"] == "tool_start" else None
+        if text is None:
+            return
+        if self.url.startswith("https://"):
+            self._doing[ev["event_id"]] = text
+        else:
+            self.doing_withheld += 1
 
     def _drain(self, final: bool, deadline: float | None = None) -> None:
         events = self._read_spool()
@@ -268,13 +324,25 @@ class Sender:
                 return
 
     def _send(self, events: list[dict[str, Any]]) -> bool:
+        body: dict[str, Any] = {"summary": events}
+        detail = [
+            {
+                "event_id": e["event_id"],
+                "session_id": e["session_id"],
+                "time": e["time"],
+                "doing": self._doing.pop(e["event_id"]),
+            }
+            for e in events
+            if e["event_id"] in self._doing
+        ]
+        if detail:
+            body["detail"] = detail
         try:
-            return bool(self._post(self.url, self.token, {"summary": events}, self.timeout_s))
+            return bool(self._post(self.url, self.token, body, self.timeout_s))
         except Exception:
             return False
 
-    @staticmethod
-    def _default_post(url: str, token: str, body: dict[str, Any], timeout_s: float) -> bool:
+    def _default_post(self, url: str, token: str, body: dict[str, Any], timeout_s: float) -> bool:
         req = urllib.request.Request(
             url,
             data=json.dumps(body, separators=(",", ":")).encode(),
@@ -285,7 +353,10 @@ class Sender:
                 "User-Agent": "hnx-agent-activity",
             },
         )
-        opener = urllib.request.build_opener(NoRedirect)
+        handlers: list[Any] = [NoRedirect]
+        if self._tls is not None:
+            handlers.append(urllib.request.HTTPSHandler(context=self._tls))
+        opener = urllib.request.build_opener(*handlers)
         try:
             with opener.open(req, timeout=timeout_s) as resp:
                 resp.read(4096)

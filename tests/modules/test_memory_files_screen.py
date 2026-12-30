@@ -588,6 +588,21 @@ def test_a_429_is_waited_out_and_the_same_entry_asked_again(lab, capsys, shape):
     assert [m["label"] for m in lab.marks(capsys)] == ["belongs"] * 3
 
 
+def test_a_429_waited_out_counts_only_the_answered_ask(lab, capsys):
+    sent = Timed(lab, lambda text, n: limited("json") if n == 1 else answer())
+    assert lab.screen("--limit", "1", transport=sent) == 0
+    counts = {
+        k: int(v)
+        for ln in lab.metrics.read_text().splitlines()
+        if ln.startswith("hnx_decide_asks_total{") and (k := ln.rsplit(" ", 1)[0])
+        for v in [ln.rsplit(" ", 1)[1]]
+    }
+    non_zero = {k: n for k, n in counts.items() if n}
+    assert non_zero == {
+        'hnx_decide_asks_total{question="memory-entry-fit",result="fallback_only"}': 1
+    }, "the waited-out try was not counted, only the answered one was"
+
+
 @pytest.mark.parametrize("shape", ["json", "not-json"])
 def test_a_429_that_stays_is_a_failed_call_and_never_a_mark(lab, capsys, shape):
     sent = Timed(lab, lambda text, n: limited(shape))
@@ -596,6 +611,21 @@ def test_a_429_that_stays_is_a_failed_call_and_never_a_mark(lab, capsys, shape):
     assert all(b - a == 60 for a, b in zip(sent.times[:3], sent.times[1:4], strict=True))
     assert "calls that failed: 3" in capsys.readouterr().out
     assert lab.marks(capsys) == []
+
+
+def test_a_429_that_stays_counts_only_the_final_failed_ask(lab, capsys):
+    sent = Timed(lab, lambda text, n: limited("json"))
+    assert lab.screen("--limit", "1", transport=sent) == 2
+    counts = {
+        k: int(v)
+        for ln in lab.metrics.read_text().splitlines()
+        if ln.startswith("hnx_decide_asks_total{") and (k := ln.rsplit(" ", 1)[0])
+        for v in [ln.rsplit(" ", 1)[1]]
+    }
+    non_zero = {k: n for k, n in counts.items() if n}
+    assert non_zero == {'hnx_decide_asks_total{question="memory-entry-fit",result="person"}': 1}, (
+        "only the final try was counted, not each of the four 429s"
+    )
 
 
 def test_a_stop_during_a_wait_keeps_the_marks(lab, capsys):

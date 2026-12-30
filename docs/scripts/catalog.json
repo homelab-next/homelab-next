@@ -160,6 +160,23 @@
     },
     {
       "exit": {
+        "0": "not run as a program; the usage plugin imports it"
+      },
+      "id": "agent-runtime-hermes-doing",
+      "inputs": "a model request's tool schemas and a call's arguments, handed over by the usage plugin",
+      "kind": "job",
+      "language": "python",
+      "outputs": "changed copies of both, and the words, returned to the plugin; nothing on stdout",
+      "owner": "platform",
+      "path": "modules/agent-runtime-hermes/runtime/plugin/hnx-usage/doing.py",
+      "purpose": "Give the tool schemas a model sees one optional argument, what the call is for in its own words, and take it out again before anything runs or judges the call.",
+      "status": "active",
+      "trigger": [
+        "script:agent-runtime-hermes-usage-plugin"
+      ]
+    },
+    {
+      "exit": {
         "0": "the release is installed and holds to the pins",
         "1": "a part did not match its pin, the bundle holds something it may not, or the release is not what its record says",
         "2": "usage error"
@@ -711,20 +728,18 @@
       "purpose": "Fold the per-PR fragments in changelog.d/ into the [Unreleased] section of CHANGELOG.md and delete them.",
       "status": "active",
       "trigger": [
-        "make:changelog-compile"
+        "make:changelog-compile",
+        "script:check-changelog"
       ]
     },
     {
       "exit": {
-        "0": "both sections present",
-        "1": "a section is missing",
-        "2": "the version or CHANGELOG.md cannot be read"
+        "0": "the check passed",
+        "1": "the check failed",
+        "2": "the version, CHANGELOG.md or --base cannot be read"
       },
       "id": "check-changelog",
-      "inputs": [
-        "CHANGELOG.md",
-        "homelabnext/_version.py"
-      ],
+      "inputs": "CHANGELOG.md; homelabnext/_version.py; the changelog.d/ fragments added or changed since --base REF",
       "invariant": [
         "F-15"
       ],
@@ -733,10 +748,11 @@
       "outputs": "the reason on stderr when it fails",
       "owner": "maintainers",
       "path": "tools/check_changelog.py",
-      "purpose": "Fail unless CHANGELOG.md keeps an Unreleased section and one for the current version.",
+      "purpose": "Fail unless CHANGELOG.md keeps an Unreleased section and one for the current version; with --base, also judge added or changed changelog.d/*.md fragments; with --cadence, fail when the newest released section is older than 28 days.",
       "status": "active",
       "trigger": [
-        "make:changelog-check"
+        "make:changelog-check",
+        "make:changelog-cadence"
       ]
     },
     {
@@ -3324,10 +3340,10 @@
       "inputs": "the command line",
       "kind": "tool",
       "language": "python",
-      "outputs": "counts, ids, line ranges and labels",
+      "outputs": "counts, ids, line ranges, labels and notes; page also the text of entries",
       "owner": "platform",
       "path": "modules/memory-files/python/hnx_modules/memory_files/cli.py",
-      "purpose": "Run the scan, report, copies, screen and marks commands.",
+      "purpose": "Run the commands of memory-files.",
       "status": "active",
       "trigger": [
         "manual"
@@ -3388,6 +3404,40 @@
       "exit": {
         "0": "imported"
       },
+      "id": "memory-files-page",
+      "inputs": "a JSON request, the index, the files it names",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one JSON document; with entries it holds text of memory",
+      "owner": "platform",
+      "path": "modules/memory-files/python/hnx_modules/memory_files/page.py",
+      "purpose": "Answer one request with entries and their text, or with a note's data, writing nothing.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "imported"
+      },
+      "id": "memory-files-proposal",
+      "inputs": "entry ids, the index, the files it names, decided notes and holds",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "a note of ids (never text), or the checked approved note",
+      "owner": "platform",
+      "path": "modules/memory-files/python/hnx_modules/memory_files/proposal.py",
+      "purpose": "Make, and read back, the proposal notes to take memory entries out or put them back.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "imported"
+      },
       "id": "memory-files-screen",
       "inputs": "the index, the files it names, the role table, the gateway and the time",
       "kind": "tool",
@@ -3422,6 +3472,23 @@
       "exit": {
         "0": "imported"
       },
+      "id": "memory-files-splice",
+      "inputs": "a file's text and the blocks",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "the new text, and what is needed to undo it",
+      "owner": "platform",
+      "path": "modules/memory-files/python/hnx_modules/memory_files/splice.py",
+      "purpose": "Cut blocks out of a file's text and put them back where they were.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "imported"
+      },
       "id": "memory-files-state",
       "inputs": "the state folder and key file paths",
       "kind": "tool",
@@ -3430,6 +3497,40 @@
       "owner": "platform",
       "path": "modules/memory-files/python/hnx_modules/memory_files/state.py",
       "purpose": "Keep the memory-files state folder private and make the site's key.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "imported"
+      },
+      "id": "memory-files-store",
+      "inputs": "the state folder",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "a SQLite file (0600) that holds the text of what is taken out",
+      "owner": "platform",
+      "path": "modules/memory-files/python/hnx_modules/memory_files/store.py",
+      "purpose": "Keep the private store of blocks that are taken out of memory files.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "imported"
+      },
+      "id": "memory-files-takeout",
+      "inputs": "an approved note, the files it names, the store and the time",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "the changed files, rows in the private store, ids",
+      "owner": "platform",
+      "path": "modules/memory-files/python/hnx_modules/memory_files/takeout.py",
+      "purpose": "Take approved memory entries out of their files, put them back, and list them.",
       "status": "active",
       "trigger": [
         "manual"

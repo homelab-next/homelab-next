@@ -1165,6 +1165,25 @@ def test_the_body_reports_nothing_without_the_url_or_the_credential(tmp_path, hu
 
 
 @pytest.mark.parametrize(
+    ("named", "env"),
+    [(None, False), ("other", False), ("triage", True)],
+    ids=["default", "another", "named"],
+)
+def test_only_a_named_agents_runtime_is_told_to_ask_for_words(tmp_path, hub, named, env):
+    url, _ = hub
+    args = ["--activity-url", url, "--activity-allow-plain-http"]
+    if named:
+        args += ["--activity-doing-agents", named]
+    _run_body(
+        tmp_path,
+        runtime="env > {ran}.env\nexit 1\n",
+        extra_argv=tuple(args),
+        extra_creds={"activity-token": "tok-" + "c" * 12},
+    )
+    assert ("HNX_ACTIVITY_DOING=1" in (tmp_path / "ran.env").read_text().splitlines()) is env
+
+
+@pytest.mark.parametrize(
     ("args", "code"), [(["--check", "no-such-check"], 2), (["--variant", "stock"], 1)]
 )
 def test_the_tool_does_not_pass_a_run_of_nothing(args, code, tmp_path, capsys):

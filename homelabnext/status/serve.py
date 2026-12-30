@@ -13,14 +13,14 @@ Read-only by construction: the handler answers ``GET`` and ``HEAD`` (every other
   (:mod:`homelabnext.status.hud_panels`) instead; no other request does, and ``/status.json``
   never does;
 - **withheld** (:data:`~homelabnext.status.views.WITHHELD_ROUTES`, ``red``): the strategy,
-  projects, orchestration, baselines, map and directory pages, the HUD's lists (``/hud``) and the
+  projects, orchestration, agent runs, baselines, map and directory pages, the HUD's lists (``/hud``) and the
   maps' script, the agent board's data (:mod:`homelabnext.status.agents.board`), the web app's
   manifest and icons (:mod:`homelabnext.status.webapp`) and the
   phone app (``/app``: its page and files, :mod:`homelabnext.status.appshell`, and its data,
   :mod:`homelabnext.status.app`), ``403`` unless the request passes the trusted front door, judged
   before any site does any work, and access-logged;
 - **private** (:data:`~homelabnext.status.views.PRIVATE_ROUTES`, ``red``): ``/private/*``, front
-  door plus the access log; ``/approvals``, front door plus the approver group.
+  door plus the access log; ``/approvals`` and ``/memory``, front door plus the approver group.
 
 A ``POST`` is answered only on a route of the closed list :data:`homelabnext.status.door.WRITES`
 that a configured page site serves, and every write passes that door (front door, approver group,
@@ -28,7 +28,8 @@ same-origin, a form token): ``/approvals/decide`` with the Approvals page
 (:mod:`homelabnext.status.approvals`, which also binds the digest the person saw),
 ``/settings/notify`` with the message settings (:mod:`homelabnext.status.settings_page`),
 ``/item/dispatch`` with "Send an agent" (:mod:`homelabnext.status.send_site`) and
-``/item/dismiss`` and ``/item/undo`` with the item store (:mod:`homelabnext.status.dismiss`).  Every
+``/item/dismiss`` and ``/item/undo`` with the item store (:mod:`homelabnext.status.dismiss`),
+``/memory/pick`` with picking on the memory page (:mod:`homelabnext.status.memory_page`).  Every
 other ``POST`` is ``405``.
 Each request builds the document from the state file only -- it never calls a source -- so a hung
 or blackholed source cannot stall the console (O-07); collection runs elsewhere
@@ -88,7 +89,7 @@ from . import appshell, webapp
 from .agents import boardpage
 from .release import ReleaseError
 from .render import render_html, shell_html, style_hash
-from .tls import CONNECTION_DEADLINE_S, HANDSHAKE_TIMEOUT_S, TLSSettings
+from .tls import CONNECTION_DEADLINE_S, HANDSHAKE_TIMEOUT_S, ServerTLSSettings, TLSSettings
 from .views import dumps, public_status, route_ceiling, withheld_route
 
 LOOPBACK = "127.0.0.1"  # no-raw-endpoint: allow the read-only console binds loopback by default
@@ -267,7 +268,7 @@ class BoundedHTTPServer(ThreadingHTTPServer):
         max_connections: int = DEFAULT_MAX_CONNECTIONS,
         max_per_client: int | None = None,
         deadline_s: float | None = None,
-        tls: TLSSettings | None = None,
+        tls: TLSSettings | ServerTLSSettings | None = None,
         clock: Callable[[], float] = time.monotonic,
     ):
         if max_connections < 1:
@@ -501,10 +502,12 @@ def make_server(
     maps: Any = None,
     hud: Any = None,
     lab_map: Any = None,
+    agent_runs: Any = None,
     app: Any = None,
     app_names: webapp.AppNames | None = None,
     settings: Any = None,
     sender: Any = None,
+    memory: Any = None,
     releases: Any = None,
     max_connections: int = DEFAULT_MAX_CONNECTIONS,
     max_per_client: int | None = None,
@@ -537,6 +540,9 @@ def make_server(
     ``lab_map``: a :class:`homelabnext.status.lab_map.LabMapSite` adds the lab map (a withheld
     route).
 
+    ``agent_runs``: a :class:`homelabnext.status.agent_runs.AgentRunsSite` adds the agent runs and
+    the page of one run (withheld routes).
+
     ``hud``: a :class:`homelabnext.status.hud.HudSite`: the signed-in home page at ``/`` and its
     lists under ``/hud`` (a withheld route).  ``/`` answers by the viewer's grant: a request that
     passes the trusted front door and holds a viewer group gets the HUD (access-logged); every
@@ -549,6 +555,10 @@ def make_server(
 
     ``sender``: a :class:`homelabnext.status.send_site.SendSite` adds ``POST /item/dispatch``,
     served only while the sender's socket is there, and lets the HUD draw its button.
+
+    ``memory``: a :class:`homelabnext.status.memory_page.MemorySite` adds ``/memory`` (approver
+    group only) and, for an approver, its menu entry on every page; with its ``pick``, also
+    ``POST /memory/pick``.
 
     ``app``: a :class:`homelabnext.status.app.AppSite`: what those pages say as JSON, under
     ``/app`` (a withheld route), and with it the phone app's page and files
@@ -574,6 +584,8 @@ def make_server(
             f"refusing to bind {host}: the status console is loopback-only unless allow_remote "
             "is set (put the forward-auth proxy in front of it)"
         )
+    if isinstance(tls, ServerTLSSettings):
+        raise ValueError("the console needs client certificates: server-only TLS is the ingest's")
     if tls is not None and plain_http:
         raise ValueError("plain_http and tls are exclusive: choose one listener")
     if tls is None and not is_loopback(host) and not plain_http:
@@ -635,6 +647,8 @@ def make_server(
             return sender.write(client, headers, read, cards)
 
         writers[door.DISPATCH] = (sender.refuse, dispatch_item)
+    if memory is not None and memory.pick:
+        writers[door.PICK] = (memory.refuse, memory.write)
     if not set(writers) <= set(door.WRITES):
         raise ValueError("a write outside the closed list (door.WRITES)")
 
@@ -654,6 +668,8 @@ def make_server(
                 ctype, body = self._dead_end(code, ctype, body)
                 if ctype.startswith("text/html"):
                     body = webapp.way_back(body)
+            if memory is not None and code == 200 and ctype.startswith("text/html"):
+                body = memory.menu(body, self._client(), self.headers)
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
@@ -823,7 +839,7 @@ def make_server(
             once, and only when some site is configured.
 
             A withheld route (:func:`homelabnext.status.views.withheld_route`: strategy,
-            projects, orchestration, the registers, the daily brief, what changed, what is approved and waits, who works on what, the files handed in, baselines, the maps and the directory pages,
+            projects, orchestration, the registers, the daily brief, what changed, what is approved and waits, who works on what, the files handed in, the agent runs, baselines, the maps and the directory pages,
             which have no release transform, ADR-0033 decision 8) is judged **first**: a request that does not
             pass the trusted front door gets ``403`` before any site does any work, and the same
             ``403`` whether or not that site is configured (always, without an activity store's
@@ -891,6 +907,7 @@ def make_server(
                         approved,
                         work,
                         file_results,
+                        agent_runs,
                         baselines,
                         maps,
                     )
@@ -911,7 +928,7 @@ def make_server(
                             agents.access_log.append(decision.user or "", route.lstrip("/"))
                         return hit
                 return None
-            sites = [s for s in (settings, approvals, agents) if s is not None]
+            sites = [s for s in (memory, settings, approvals, agents) if s is not None]
             if not sites:
                 return None
             doc = document()

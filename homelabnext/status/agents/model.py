@@ -39,7 +39,11 @@ ACTIVITY_EVENT = "homelabnext.agent.activity"
 #: the private text fields of a detail record (``approval.payload`` is the sixth)
 DETAIL_TEXT = ("prompt", "command", "tool_input", "tool_output", "error")
 #: the keys only the detail tier may carry: a summary event holding one of them is refused
-DETAIL_KEYS = frozenset({*DETAIL_TEXT, "approval", "truncated", "redactions"})
+DETAIL_KEYS = frozenset({*DETAIL_TEXT, "approval", "doing", "truncated", "redactions"})
+#: what a detail record of a sender limited to ``doing`` holds, exactly
+DOING_KEYS = frozenset({"event_id", "session_id", "time", "doing"})
+#: characters of ``doing`` as stored
+DOING_MAX = 80
 SESSION_STATES = ("working", "waiting", "stuck", "errored", "done")
 #: worst first, for sorting and for the hub's attention items
 SESSION_SEVERITY = {"errored": 4, "stuck": 3, "waiting": 1, "working": 0, "done": -1}

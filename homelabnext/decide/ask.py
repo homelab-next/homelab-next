@@ -207,13 +207,15 @@ def ask_question(
     samples: str | Path | None = None,
     item_id: str | None = None,
     now: Callable[[], datetime] = _utc_now,
+    skip_count: Callable[[], bool] = lambda: False,
 ) -> Outcome:
     """Ask ``q`` about ``state``.  The fast call has the question's ``latency_p95_ms`` in all,
     the fallback call ``fallback_timeout_ms`` (the argument, else the question's, else
     :data:`FALLBACK_TIMEOUT_MS`); an answer that comes later does not count.  ``usable``: the labels the caller can act on (default: all).  ``metrics`` is the
     ``.prom`` file the counts go to.  ``samples``: the audit's private directory; ``item_id``
-    names the item in the choice of what is sampled (default: a hash of ``state``).  Raises
-    :class:`CouldNotAsk`."""
+    names the item in the choice of what is sampled (default: a hash of ``state``).  ``skip_count``
+    returns ``True`` when this ask must not be counted (a caller that waits out a retry): the
+    counters are left alone and ``counted`` stays ``True``.  Raises :class:`CouldNotAsk`."""
     want = str if q.input["state"] == "string" else dict
     if not isinstance(state, want) or not state:
         raise CouldNotAsk(f"{q.id} takes a non-empty {q.input['state']} as its input")
@@ -264,11 +266,14 @@ def ask_question(
     if samples is not None:
         fast = found.get("tier") == "fast"
         sampled = _sample(q, samples, item_id, state, found, now) if fast else ""
-    try:
-        count(metrics, q.id, counter, misses, sampled)
+    if skip_count():
         counted = True
-    except OSError:
-        counted = False
+    else:
+        try:
+            count(metrics, q.id, counter, misses, sampled)
+            counted = True
+        except OSError:
+            counted = False
     return Outcome(
         q.id,
         q.version,

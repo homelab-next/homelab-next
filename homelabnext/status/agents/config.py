@@ -122,13 +122,14 @@ class FrontDoor:
 
 @dataclass(frozen=True)
 class Sender:
-    """One push sender: its token, whether it may send the detail tier, and the runtimes it may
+    """One push sender: its token, whether it may send the detail tier (True, False, or
+    ``"doing"``: that one text and no other detail), and the runtimes it may
     report (empty: any).  Its events are stored ``via push:<name>``, and it may only add to
     sessions it started (``homelabnext.status.agents.ingest.check_batch``)."""
 
     name: str
     token: str
-    detail: bool = True
+    detail: bool | str = True
     runtimes: tuple[str, ...] = ()
 
 

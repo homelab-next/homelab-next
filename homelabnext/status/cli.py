@@ -20,6 +20,7 @@
                      [--strategy DIR] [--projects DIR]
                      [--orchestration-source FILE]
                      [--registers DIR] [--briefs DIR] [--applies DIR] [--lab-map FILE]
+                     [--agent-runs FILE]
                      [--approved DIR]
                      [--fleet-record DIR] [--file-results DIR]
                      [--guests DIR --guests-site SITE [--guests-registry FILE]]
@@ -28,6 +29,7 @@
     hnx status sender --socket PATH --hub-user NAME --broker-socket PATH --ledger FILE
                       [--state FILE] [--views FILE] [--registry FILE] [--max-per-hour N]
                       [--hold-s S] [--action NAME]
+    hnx status memory-reader --config FILE --socket PATH --hub-user NAME
     hnx status probe-tls --address ADDR [--port N] --host-header NAME --server-cert FILE
                          --server-name NAME [--client-cert FILE --client-key FILE]
     hnx status ingest --agents FILE [--registry FILE] [--bind HOST] [--port N] [--publish-to URL]
@@ -163,6 +165,7 @@ def _document(args, reg, specs, views, clock, site=None, *, approvals=False, map
         approved=bool(getattr(args, "approved", None)),
         delivered=_delivered_panels(args),
         lab_map=bool(getattr(args, "lab_map", None)),
+        agent_runs=bool(getattr(args, "agent_runs", None)),
     )
 
 
@@ -178,7 +181,7 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
     sub = ap.add_subparsers(
         dest="cmd",
         required=True,
-        metavar="{sources,catalog,views,collect,render,serve,ingest,sender,probe-tls,rfi-feed}",
+        metavar="{sources,catalog,views,collect,render,serve,ingest,sender,memory-reader,probe-tls,rfi-feed}",
     )
 
     def agents_opt(p, *, required=False):
@@ -414,6 +417,17 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
     )
     p.add_argument("--sender-ledger", help="the sender's ledger, read to say what was sent")
     p.add_argument(
+        "--memory-reader-socket",
+        help="the socket of the memory reader: serve the read-only page /memory to the approver "
+        "group (needs approvals: in --agents)",
+    )
+    p.add_argument(
+        "--memory-pick",
+        action="store_true",
+        help="tick boxes and buttons on /memory and POST /memory/pick: a press asks the memory "
+        "reader for one proposal (needs --memory-reader-socket)",
+    )
+    p.add_argument(
         "--sender-max-per-hour",
         type=int,
         default=6,
@@ -509,6 +523,11 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         "(docs/status.md, section 'Who works on what page')",
     )
     p.add_argument(
+        "--agent-runs",
+        help="the run file the agent-ops collector writes: serve the signed-in Agent runs pages "
+        "(docs/status.md, section 'Agent runs page')",
+    )
+    p.add_argument(
         "--lab-map",
         help="the site's layout of its machines (schemas/status/lab_map): serve the signed-in Lab "
         "map page (docs/status.md, section 'Lab map page')",
@@ -577,6 +596,12 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         "source addresses)",
     )
     p.add_argument(
+        "--server-tls-only",
+        action="store_true",
+        help="serve TLS with --tls-cert and --tls-key and ask for no client certificate (every "
+        "sender has its own bearer token); not with --client-ca, --client-name or --plain-http",
+    )
+    p.add_argument(
         "--publish-to",
         metavar="URL",
         help="events forwarder URL: also publish each stored summary as homelabnext.agent.activity",
@@ -633,6 +658,14 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         help="sender: tell the agent that the item's page shows what it writes down (set it with "
         "serve's --agent-answers)",
     )
+    p = sub.add_parser(
+        "memory-reader",
+        help="ask one other machine for a page of memory entries for the hub (a Unix socket only "
+        "the hub's user is answered on; docs/status.md, 'The memory reader')",
+    )
+    p.add_argument("--config", required=True, help="the other machine and the key: a JSON file")
+    p.add_argument("--socket", required=True, help="the socket to listen on")
+    p.add_argument("--hub-user", required=True, help="the one user answered (a name or a uid)")
     argv = sys.argv[1:] if argv is None else list(argv)
     if (
         argv and argv[0] == "rfi-feed"
@@ -649,6 +682,8 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         return 2 if exc.code else 0
     if args.cmd == "probe-tls":
         return _probe_tls(args)
+    if args.cmd == "memory-reader":
+        return _memory_reader(args)
     try:
         reg = load(args.registry)
     except RegistryError as exc:
@@ -886,9 +921,11 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
             approvals=approvals,
             settings=settings,
             sender=sender,
+            memory=_memory_site(args, approvals),
             maps=maps,
             hud=hud,
-            lab_map=_lab_map_site(args, hud, reg),
+            lab_map=_lab_map_site(args, hud, reg, site),
+            agent_runs=_agent_runs_site(args, clock),
             app=_app_site(hud, approvals, brief, views, registers),
             app_names=AppNames.of(views),
             tls=tls,
@@ -1225,6 +1262,29 @@ def _send_site(args, specs, views, approvals, orchestration, agents, dismissals=
     )
 
 
+def _memory_site(args, approvals):
+    """The memory page, with ``--memory-reader-socket``; without the Approvals page's door there is
+    none, and that is said."""
+    if not args.memory_reader_socket:
+        if getattr(args, "memory_pick", False):
+            print(
+                "hnx status serve: --memory-pick: no picking without --memory-reader-socket",
+                file=sys.stderr,
+            )
+        return None
+    if approvals is None:
+        print(
+            "hnx status serve: --memory-reader-socket: no /memory without approvals: in --agents",
+            file=sys.stderr,
+        )
+        return None
+    from .memory_page import MemorySite
+
+    return MemorySite(
+        approvals, args.memory_reader_socket, pick=getattr(args, "memory_pick", False)
+    )
+
+
 def _names(reg, guests, registers):
     """The plain names of the signed-in pages: hosts from the registry, guests from ``--guests``,
     criteria from the ``--registers`` page (read per page: the register changes under us)."""
@@ -1289,7 +1349,17 @@ def _hud_site(
     )
 
 
-def _lab_map_site(args, hud, reg):
+def _agent_runs_site(args, clock: Callable[[], float]):
+    """The Agent runs pages for ``--agent-runs FILE``, or None.  The file is another service's: one
+    that is not there or not a run file is said on the page and never keeps the hub from starting."""
+    if not getattr(args, "agent_runs", None):
+        return None
+    from .agent_runs import AgentRunsSite
+
+    return AgentRunsSite(args.agent_runs, clock=clock)
+
+
+def _lab_map_site(args, hud, reg, agents=None):
     """The lab map page for ``--lab-map FILE``, or None.  It reads what the signed-in home page
     reads, so there is none without that page; a layout that cannot be used is said on the page
     and never stops the hub."""
@@ -1305,7 +1375,8 @@ def _lab_map_site(args, hud, reg):
     from .lab_map import LabMapSite
     from .names import guest_names
 
-    return LabMapSite(args.lab_map, hud, reg, guests=guest_names(getattr(args, "guests", None)))
+    guests = guest_names(getattr(args, "guests", None))
+    return LabMapSite(args.lab_map, hud, reg, guests=guests, agents=agents)
 
 
 def _app_site(hud, approvals, brief, views, registers=None):
@@ -1381,6 +1452,36 @@ def _sender(args, specs, clock: Callable[[], float]) -> int:
     return 0
 
 
+def _memory_reader(args) -> int:
+    import logging
+    import pwd
+
+    from homelabnext.broker.server import supported
+
+    from .memory_reader import MemoryReader, load_config, serve
+
+    if not supported():
+        print("hnx status memory-reader: needs SO_PEERCRED (Linux)", file=sys.stderr)
+        return 2
+    try:
+        user = args.hub_user
+        hub_uid = int(user) if user.isdigit() else pwd.getpwnam(user).pw_uid
+    except KeyError:
+        print(f"hnx status memory-reader: no such user {args.hub_user!r}", file=sys.stderr)
+        return 2
+    logging.basicConfig(level=logging.INFO, format="hnx status memory-reader: %(message)s")
+    try:
+        reader = MemoryReader(load_config(args.config))
+        with sigterm_ends_at_once():
+            serve(reader, args.socket, hub_uid)
+    except KeyboardInterrupt:
+        pass
+    except (OSError, ValueError) as exc:
+        print(f"hnx status memory-reader: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
 def _ingest(args, cfg, store, clock: Callable[[], float]) -> int:
     from .agents.ingest import make_ingest_server
     from .serve import LOOPBACK
@@ -1388,10 +1489,21 @@ def _ingest(args, cfg, store, clock: Callable[[], float]) -> int:
     if cfg.ingest is None or not cfg.ingest.senders:
         print("hnx status ingest: no sender with a resolvable token in --agents", file=sys.stderr)
         return 2
-    from .tls import TLSConfigError, TLSSettings
+    from .tls import ServerTLSSettings, TLSConfigError, TLSSettings
 
     try:
-        tls = TLSSettings.from_args(args.tls_cert, args.tls_key, args.client_ca, args.client_name)
+        if args.server_tls_only:
+            if args.client_ca or args.client_name or args.plain_http:
+                raise TLSConfigError(
+                    "--server-tls-only takes no --client-ca, --client-name or --plain-http"
+                )
+            if not (args.tls_cert and args.tls_key):
+                raise TLSConfigError("--server-tls-only needs --tls-cert and --tls-key")
+            tls = ServerTLSSettings(Path(args.tls_cert), Path(args.tls_key))
+        else:
+            tls = TLSSettings.from_args(
+                args.tls_cert, args.tls_key, args.client_ca, args.client_name
+            )
     except TLSConfigError as exc:
         print(f"hnx status ingest: {exc}", file=sys.stderr)
         return 2
