@@ -66,6 +66,7 @@ DRAFTS = {
     "status/approved_items.schema.json",  # the record of the page "Approved, not done yet"
     "status/brief.schema.json",  # PRJ-074: the daily brief document, draft until it has run for real
     "status/fleet_record.schema.json",  # ADR-0035, its first step
+    "status/lab_map.schema.json",  # the layout of the page "Lab map"
     "status/file_results.schema.json",  # the file behind the page "Files handed in"
     "status/memory_page.schema.json",  # ADR-0070: draft until the memory page has run for real
     "agent/ledger_value.schema.json",  # ADR-0035 step 2: nothing calls the ledger yet

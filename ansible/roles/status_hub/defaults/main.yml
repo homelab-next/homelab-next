@@ -181,6 +181,11 @@ status_hub_fleet_record_dir: ""
 # AssemblyLine module's triage log): serves the page "Files handed in"; empty: no page. The menu
 # entry (panel: file-results) as above.
 status_hub_file_results_dir: ""
+# the layout of the lab map on the controller (schemas/status/lab_map: the site's machines, their
+# groups and places): serves the signed-in page "Lab map"; empty: no page. It needs the signed-in
+# home page (approvals and a hud: block in status_hub_views_file). The menu entry (panel: lab-map)
+# only once a release that knows this variable is installed.
+status_hub_lab_map_src: ""
 # the HUD's value history (one SQLite file the collector writes and the hub reads); empty: no history
 status_hub_hud_history: ""
 # the lab's own views (a file on the controller replacing the built-in two-entry menu)
