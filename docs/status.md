@@ -1949,9 +1949,10 @@ a memory index, read only. It needs `approvals:` in `agents.yml`. Without the op
 route and no menu entry. Only the approver group gets the page or its menu entry.
 
 - **Tabs**, by URL: *Worth a look* (entries with a mark, or in more than one place), *All notes*
-  (with a search and two filters that run in the browser) and *Taken out* (empty: not built).
+  (with a search and two filters that run in the browser) and *Taken out* (what
+  [take-out](../modules/memory-files/docs/take-out.md) removed, with its note; no button).
 - **Where the text comes from:** when the page opens, the hub asks a reader on the socket, one line
-  of JSON each way: `{"want": "all"}`, answered by `{"ok": true, "asked_at": ..., "page": ...}` with
+  of JSON each way: `{"want": "all"}` (or `taken-out`, for that tab), answered by `{"ok": true, "asked_at": ..., "page": ...}` with
   `page` as [memory_page.schema.json](../schemas/status/memory_page.schema.json), or by `{"ok":
   false, "code": ..., "last": ...}` with the times and counts of the last good answer. The hub takes
   at most 5 MiB and waits at most 25 s. The reader is [the memory reader](#the-memory-reader).

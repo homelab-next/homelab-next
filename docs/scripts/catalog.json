@@ -3324,10 +3324,10 @@
       "inputs": "the command line",
       "kind": "tool",
       "language": "python",
-      "outputs": "counts, ids, line ranges and labels; page also the text of entries",
+      "outputs": "counts, ids, line ranges, labels and notes; page also the text of entries",
       "owner": "platform",
       "path": "modules/memory-files/python/hnx_modules/memory_files/cli.py",
-      "purpose": "Run the scan, report, copies, screen, marks and page commands.",
+      "purpose": "Run the commands of memory-files.",
       "status": "active",
       "trigger": [
         "manual"
@@ -3405,6 +3405,23 @@
       "exit": {
         "0": "imported"
       },
+      "id": "memory-files-proposal",
+      "inputs": "entry ids, the index, the files it names, decided notes and holds",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "a note of ids (never text), or the checked approved note",
+      "owner": "platform",
+      "path": "modules/memory-files/python/hnx_modules/memory_files/proposal.py",
+      "purpose": "Make, and read back, the proposal notes to take memory entries out or put them back.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "imported"
+      },
       "id": "memory-files-screen",
       "inputs": "the index, the files it names, the role table, the gateway and the time",
       "kind": "tool",
@@ -3439,6 +3456,23 @@
       "exit": {
         "0": "imported"
       },
+      "id": "memory-files-splice",
+      "inputs": "a file's text and the blocks",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "the new text, and what is needed to undo it",
+      "owner": "platform",
+      "path": "modules/memory-files/python/hnx_modules/memory_files/splice.py",
+      "purpose": "Cut blocks out of a file's text and put them back where they were.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "imported"
+      },
       "id": "memory-files-state",
       "inputs": "the state folder and key file paths",
       "kind": "tool",
@@ -3447,6 +3481,40 @@
       "owner": "platform",
       "path": "modules/memory-files/python/hnx_modules/memory_files/state.py",
       "purpose": "Keep the memory-files state folder private and make the site's key.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "imported"
+      },
+      "id": "memory-files-store",
+      "inputs": "the state folder",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "a SQLite file (0600) that holds the text of what is taken out",
+      "owner": "platform",
+      "path": "modules/memory-files/python/hnx_modules/memory_files/store.py",
+      "purpose": "Keep the private store of blocks that are taken out of memory files.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "imported"
+      },
+      "id": "memory-files-takeout",
+      "inputs": "an approved note, the files it names, the store and the time",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "the changed files, rows in the private store, ids",
+      "owner": "platform",
+      "path": "modules/memory-files/python/hnx_modules/memory_files/takeout.py",
+      "purpose": "Take approved memory entries out of their files, put them back, and list them.",
       "status": "active",
       "trigger": [
         "manual"

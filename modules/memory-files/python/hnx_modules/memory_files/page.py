@@ -32,9 +32,10 @@ from .index import blocks_now, files_by_id, open_index
 from .screen import NOT_CALIBRATED, look_first
 from .sources import MemoryFile, Walk
 from .state import StateError
+from .takeout import taken
 
 SCHEMA = "homelabnext.memory_page/1"
-#: ``taken-out`` answers an empty list: nothing is taken out yet (ADR-0070 step 5)
+#: ``taken-out`` answers what ``take-out`` removed, from the private store
 WANTS = ("marked", "all", "taken-out")
 MAX_REQUEST_BYTES = 4096
 
@@ -116,6 +117,19 @@ def _entry(
     }
 
 
+def _taken(item: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": item["entry"],
+        "label": None,
+        "kind": item["kind"],
+        "chars": len(item["text"]),
+        "always_loaded": item["always_loaded"],
+        "places": [{k: p[k] for k in ("source", "file", "start", "end")} for p in item["places"]],
+        "text": item["text"],
+        "taken": {k: item[k] for k in ("since", "note", "finished", "grew_back")},
+    }
+
+
 def page(config: Config, question: Question, want: str) -> str:
     """The answer as one line of JSON, at most ``config.page_max_bytes`` bytes: entries that do
     not fit are left out from the end and counted in ``cut``."""
@@ -132,6 +146,9 @@ def page(config: Config, question: Question, want: str) -> str:
     files = dict(files_by_id(config, key, walk)) if wanted else {}
     read: dict[str, dict[tuple[str, int], Block]] = {}
     found = [e for w in wanted if (e := _entry(config, w, files, read)) is not None]
+    changed = len(wanted) - len(found)
+    if want == "taken-out":
+        found = [_taken(item) for item in taken(config)]
     head = {
         "schema": SCHEMA,
         "want": want,
@@ -146,7 +163,7 @@ def page(config: Config, question: Question, want: str) -> str:
             "files_left_out": skipped,
         },
         "unreadable_sources": sorted({*unreadable, *walk.unreadable}),
-        "changed": len(wanted) - len(found),
+        "changed": changed,
     }
 
     def document(cut: int, listed: list[str]) -> str:

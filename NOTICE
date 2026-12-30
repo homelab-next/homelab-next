@@ -36,7 +36,8 @@ Third-party material
   commit cd251b9), Copyright (c) 2026 The Wave Factory contributors, licensed under MIT or
   Apache-2.0 (both texts and the list of changes are in that folder). Its app/fonts/ holds cut-down
   DejaVu fonts under the DejaVu Fonts License (app/fonts/LICENSE-DejaVu.txt).
-- modules/memory-files/python/hnx_modules/memory_files/ (blocks.py, sources.py, index.py) and its tests
+- modules/memory-files/python/hnx_modules/memory_files/ (blocks.py, sources.py, index.py, splice.py,
+  takeout.py) and its tests
   (tests/modules/memory_files_tree.py, tests/modules/test_memory_files_blocks.py) are derived from
   AMNESIA, "Copyright 2026 the AMNESIA authors", Apache License, Version 2.0, commit 35622c2; modified.
 

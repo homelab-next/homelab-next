@@ -340,14 +340,31 @@ def _find(entries: list[Mapping[str, Any]]) -> str:
     )
 
 
-def _main(tab: str, answer: Mapping[str, Any] | None) -> str:
-    """``answer``: None for the tab that asks nothing."""
-    if answer is None:
-        return (
-            "<h2>Memory</h2>"
-            + _tabs(tab, {})
-            + '<p class="muted">Nothing is here: taking a note out is not built yet.</p>'
-        )
+def _out_row(entry: Mapping[str, Any]) -> str:
+    """An entry that is taken out: where it was, since when and by which note."""
+    taken = entry.get("taken") or {}
+    said = []
+    if taken:
+        said.append(f"Taken out {_when(taken['since'])} by note {one_line(taken['note'])}")
+        if not taken["finished"]:
+            said.append("Stopped half way: run its command again")
+        if taken["grew_back"]:
+            said.append("It grew back")
+    return (
+        f'<div class="mrow"><div class="mtags"><span class="muted">{". ".join(said)}</span></div>'
+        f'<div class="mtext">{marked(entry["text"])}</div>{_where(entry)}</div>'
+    )
+
+
+def _taken_out(page: Mapping[str, Any]) -> str:
+    out = ["<h2>Memory</h2>", _tabs("taken-out", {"taken-out": len(page["entries"])})]
+    if page["cut"]:
+        out.append(f'<p class="muted">{_n(page["cut"])} left out to keep the page small.</p>')
+    out += [_out_row(e) for e in page["entries"]] or ['<p class="muted">Nothing is taken out.</p>']
+    return "".join(out)
+
+
+def _main(tab: str, answer: Mapping[str, Any]) -> str:
     if not answer["ok"]:
         out = ["<h2>Memory</h2>", _tabs(tab, {}), f'<p class="lead">{WORDS[answer["code"]]}</p>']
         if last := answer["last"]:
@@ -362,6 +379,8 @@ def _main(tab: str, answer: Mapping[str, Any] | None) -> str:
             out.append('<p class="muted">There are no earlier counts.</p>')
         return "".join(out)
     page = answer["page"]
+    if tab == "taken-out":
+        return _taken_out(page)
     entries = page["entries"]
     worth = [e for e in entries if worth_a_look(e)]
     total = int(page["counts"]["entries"])
@@ -424,9 +443,8 @@ class MemorySite:
         tab = (urllib.parse.parse_qs(query).get("tab") or [""])[0]
         tab = tab if tab in _TABS else "worth"
         try:
-            answer = None if tab == "taken-out" else ask(
-                self.socket_path, "all", timeout_s=self.timeout_s
-            )  # fmt: skip
+            want = "taken-out" if tab == "taken-out" else "all"
+            answer = ask(self.socket_path, want, timeout_s=self.timeout_s)
             main = _main(tab, answer)
         except Exception as exc:  # its class only: the message could quote a note
             print(f"hnx status serve: memory page: {type(exc).__name__}", file=sys.stderr)

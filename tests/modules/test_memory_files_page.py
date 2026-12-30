@@ -151,7 +151,7 @@ def test_marked_leaves_out_what_belongs_and_keeps_the_order_of_marks(lab, ask, c
     assert set(listed[0]["blocks"][0]) == {"file", "block", "start", "end"}
 
 
-def test_taken_out_is_empty_until_it_can_be_done(lab, ask):
+def test_taken_out_is_empty_until_something_is_taken_out(lab, ask):
     doc = answer(ask, lab, "taken-out")
     assert doc["entries"] == [] and doc["changed"] == 0 and doc["counts"]["entries"] > 0
 

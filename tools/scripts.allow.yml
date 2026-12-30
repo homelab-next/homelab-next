@@ -147,6 +147,10 @@ uncalled:
   memory-files-cli: *memory-files
   memory-files-screen: *memory-files
   memory-files-page: *memory-files
+  memory-files-proposal: *memory-files
+  memory-files-splice: *memory-files
+  memory-files-store: *memory-files
+  memory-files-takeout: *memory-files
 
 # checks that no invariants criterion runs
 not_in_runner:

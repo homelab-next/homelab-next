@@ -26,6 +26,7 @@ from typing import Any
 
 import yaml
 
+from homelabnext._paths import escape
 from homelabnext._yaml import UniqueKeyLoader
 
 from .sources import DEFAULT_EXCLUDE, KINDS, LOADED, SourceConfig, check_outside_roots
@@ -47,6 +48,7 @@ _KEYS = {
     "allow_plaintext",
     "calls_per_minute",
     "page_max_bytes",
+    "decided_dir",
     "sources",
 }
 _SOURCE_KEYS = {"id", "kind", "path", "paths", "glob", "loaded", "managed_by", "exclude"}
@@ -72,6 +74,13 @@ class Config:
     calls_per_minute: int = DEFAULT_CALLS_PER_MINUTE
     #: the most bytes ``page`` answers with
     page_max_bytes: int = DEFAULT_PAGE_MAX_BYTES
+    #: decided proposal notes and holds; only ``take-out`` and ``put-back`` need it
+    decided_dir: Path | None = None
+
+    @property
+    def taken_dir(self) -> Path:
+        """The private store of what is taken out. It holds text and is not rebuilt."""
+        return self.state_dir / "taken"
 
     @property
     def index_file(self) -> Path:
@@ -166,6 +175,9 @@ def load_config(file: str | Path) -> Config:
     problems = check_outside_roots(sources, state_dir, key_file)
     # a link in the state folder must not lead the index or the key into a scanned one
     problems += check_outside_roots(sources, index.resolve().parent, key_file.resolve())
+    # a link must not lead the store of text into a scanned folder
+    taken = (state_dir / "taken").resolve()
+    problems += check_outside_roots(sources, taken, key_file.resolve())
     if problems:
         raise ConfigError("; ".join(sorted(set(problems))))
     table = Path(_path(raw["role_table"], base, "role_table")) if "role_table" in raw else None
@@ -182,4 +194,13 @@ def load_config(file: str | Path) -> Config:
         raise ConfigError(
             f"page_max_bytes is a number from {MIN_PAGE_MAX_BYTES} to {MAX_PAGE_MAX_BYTES}"
         )
-    return Config(sources, state_dir, key_file, limit, table, url, plain, rate, most)
+    decided = None
+    if "decided_dir" in raw:
+        decided = Path(_path(raw["decided_dir"], base, "decided_dir"))
+        # whoever can write an approved note there can have a memory removed
+        for src in sources:
+            for root in src.roots():
+                inside = escape(root, decided, absolute=True) is None
+                if inside or escape(decided, root, absolute=True) is None:
+                    raise ConfigError(f"decided_dir and source {src.id} overlap")
+    return Config(sources, state_dir, key_file, limit, table, url, plain, rate, most, decided)

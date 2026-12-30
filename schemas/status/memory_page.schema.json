@@ -50,7 +50,19 @@
         "chars": {"$ref": "#/$defs/count", "description": "Characters of text."},
         "always_loaded": {"type": "boolean"},
         "places": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/place"}},
-        "text": {"type": "string", "description": "As the first place holds it now."}
+        "text": {"type": "string", "description": "As the first place holds it now; of an entry that is taken out, as it was."},
+        "taken": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Only for want taken-out: the entry is out of its files, its places are where it was.",
+          "required": ["since", "note", "finished", "grew_back"],
+          "properties": {
+            "since": {"type": "string", "format": "date-time"},
+            "note": {"type": "string", "maxLength": 210, "description": "The name of the approved note."},
+            "finished": {"type": "boolean", "description": "false: a take-out or put-back stopped half way."},
+            "grew_back": {"type": "boolean", "description": "The same words stand in a source again."}
+          }
+        }
       }
     },
     "place": {
