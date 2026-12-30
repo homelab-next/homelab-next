@@ -170,7 +170,7 @@ def token_file(tmp_path, value=TOK, name="t.token"):
 
 def settings(tmp_path, port, **over) -> Settings:
     kw = {"url": f"http://{LOOP}:{port}", "token_file": token_file(tmp_path),
-          "listen_host": LOOP, "listen_port": 9194}  # fmt: skip
+          "listen_host": LOOP, "listen_port": 0}  # fmt: skip
     kw.update(over)
     return Settings(**kw)
 

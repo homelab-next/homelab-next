@@ -114,7 +114,7 @@ jobs:
           set -euo pipefail
           archive="caddy_${CADDY_VERSION}_linux_amd64.tar.gz"
           base="https://github.com/caddyserver/caddy/releases/download"
-          curl -sSfL -o "$RUNNER_TEMP/$archive" "$base/v${CADDY_VERSION}/${archive}"
+          curl -sSfL --retry 5 -o "$RUNNER_TEMP/$archive" "$base/v${CADDY_VERSION}/${archive}"
           echo "${CADDY_SHA512}  $RUNNER_TEMP/$archive" | sha512sum -c -
           mkdir -p "$RUNNER_TEMP/caddy"
           tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/caddy" caddy
@@ -2050,7 +2050,7 @@ jobs:
         run: |
           set -euo pipefail
           archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
-          curl -sSfL -o "$RUNNER_TEMP/$archive" \
+          curl -sSfL --retry 5 -o "$RUNNER_TEMP/$archive" \
             "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${archive}"
           echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/$archive" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/gitleaks"

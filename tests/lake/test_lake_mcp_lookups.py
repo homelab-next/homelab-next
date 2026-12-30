@@ -309,7 +309,7 @@ def test_days_outside_the_window_are_refused_with_the_largest(tmp_path, days):
 
 def test_no_argument_beyond_the_three(tmp_path):
     err, text = run(reader(tmp_path), value="ada", sql="SELECT 1")
-    assert err and text == "the arguments are not this tool's"
+    assert err and text == "the arguments are not this tool's; it takes: id, value, days"
 
 
 def test_stdio_has_the_tools_only_with_the_setting(tmp_path):
