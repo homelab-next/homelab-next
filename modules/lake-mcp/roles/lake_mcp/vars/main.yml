@@ -27,6 +27,17 @@ lake_mcp_http_settings: >-
 lake_mcp_explain_settings: >-
   {{ ({} if lake_mcp_explain_large_rows | int == 1000000 else {'large_rows': lake_mcp_explain_large_rows | int})
      | combine({'explain_sizes': true} if lake_mcp_explain_sizes | bool else {}) }}
+# the role owns this folder: what the source no longer has is removed, and all of it without a source
+lake_mcp_lookups_dir: "{{ lake_mcp_config_dir }}/lookups"
+lake_mcp_lookups_files: >-
+  {{ ['types.yaml', 'pivots.yaml']
+     + (query('fileglob', lake_mcp_lookups_src ~ '/sources/*.yaml') | map('basename')
+        | map('regex_replace', '^', 'sources/') | sort) }}
+lake_mcp_lookups_settings: >-
+  {{ {} if lake_mcp_lookups_src == '' else
+     {'lookups': {'folder': lake_mcp_lookups_dir}
+      | combine({'max_days': lake_mcp_lookups_max_days | int} if lake_mcp_lookups_max_days | int > 0 else {})
+      | combine({'windows': lake_mcp_lookups_windows} if lake_mcp_lookups_windows | length > 0 else {})} }}
 lake_mcp_settings:
   endpoint: "{{ lake_mcp_endpoint if lake_mcp_endpoint != '' else lookup('hnx_registry', lake_mcp_lake_query_id, field='url') }}"
   user: "{{ lake_mcp_lake_user }}"

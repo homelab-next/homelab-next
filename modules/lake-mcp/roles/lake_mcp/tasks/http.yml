@@ -52,10 +52,13 @@
     enabled: true
   when: lake_mcp_http_enable | bool and lake_mcp_systemd_manage | bool and not ansible_check_mode
 
-- name: Enable and start the server (restart when its unit or its settings changed)
+- name: Enable and start the server (restart when its unit, settings or lookups changed)
   ansible.builtin.systemd_service:
     name: "{{ lake_mcp_http_unit }}"
-    state: "{{ 'restarted' if (lake_mcp_http_units is changed or lake_mcp_settings_written | default({}) is changed) else 'started' }}"
+    state: >-
+      {{ 'restarted' if (lake_mcp_http_units is changed or lake_mcp_settings_written | default({}) is changed
+                         or lake_mcp_lookups_copied | default({}) is changed
+                         or lake_mcp_lookups_pruned | default({}) is changed) else 'started' }}
     enabled: true
   when: lake_mcp_http_enable | bool and lake_mcp_systemd_manage | bool and not ansible_check_mode
 

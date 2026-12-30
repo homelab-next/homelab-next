@@ -8,6 +8,9 @@
 - name: Write the reader's credential (and the CA)
   ansible.builtin.include_tasks: credentials.yml
 
+- name: Place the checked lookups (only with lake_mcp_lookups_src)
+  ansible.builtin.include_tasks: lookups.yml
+
 - name: Write the settings
   ansible.builtin.include_tasks: config.yml
 

@@ -14,7 +14,7 @@ import stat
 from pathlib import Path
 
 import pytest
-from rolerun import run_role
+from rolerun import fake, run_role, tree
 
 from homelabnext.lake.mcp_tools import load_settings
 
@@ -62,7 +62,7 @@ def converge(tmp_path: Path, **kw):
     v = role_vars(tmp_path, **kw)
     out = [
         run_role(tmp_path, ROLE, hook, v, env=ENV)
-        for hook in ("credentials", "config", "access", "http")
+        for hook in ("credentials", "lookups", "config", "access", "http")
     ]
     return v, out
 
@@ -307,3 +307,171 @@ def test_the_explain_settings_are_written_only_when_changed(tmp_path):
     assert all(r.returncode == 0 for r in results), results[1].stdout
     s = load_settings(tmp_path / "etc" / "lake-mcp.yml")
     assert s.large_rows == 5000 and s.explain_sizes is True
+
+
+# ------------------------------------------------------------ checked lookups
+
+
+def _source(tmp_path: Path) -> Path:
+    """An invented lookup folder on the control machine: two lookups over two source files."""
+    src = tmp_path / "site-lookups"
+    (src / "sources").mkdir(parents=True)
+    (src / "types.yaml").write_text(
+        "kind: types\ntypes:\n  - {id: account, title: Account, pattern: '[a-z]{1,8}'}\n"
+    )
+    for name in ("events", "reports"):
+        (src / "sources" / f"{name}.yaml").write_text(f"kind: source\nid: {name}\n")
+    query = (
+        "SELECT host FROM soc.events WHERE user_name = {value} "
+        "AND time >= {window.from} AND time < {window.to}"
+    )
+    (src / "pivots.yaml").write_text(
+        "kind: pivots\npivots:\n"
+        + "".join(
+            f"  - {{id: {i}, source: events, needs_window: true, from: account, query: '{query}'}}\n"
+            for i in ("first", "second")
+        )
+    )
+    return src
+
+
+def _real_hnx(tmp_path: Path) -> None:
+    """``hnx`` as this tree's own ``hnx lake`` command, with a fake engine behind it."""
+    b = tmp_path / "bin"
+    b.mkdir(exist_ok=True)
+    fake(
+        b / "hnx",
+        "import sys\n"
+        f"sys.path[:0] = [{str(ROOT)!r}, {str(ROOT / 'tests' / 'lake')!r}]\n"
+        "from test_lake_mcp_http import Engine\n"
+        "import homelabnext.mcp.server\n"
+        "from homelabnext.lake import cli, mcp_tools\n"
+        "mcp_tools.engine_for = lambda s: Engine()\n"
+        "homelabnext.mcp.server.sdk_missing = lambda: False\n"
+        "sys.exit(cli.main(sys.argv[2:]))\n",
+    )
+
+
+def _ok(results) -> None:
+    assert all(r.returncode == 0 for r in results), [r.stdout + r.stderr for r in results]
+
+
+def test_lookups_are_off_by_default_and_the_settings_are_as_before(tmp_path):
+    v, results = converge(tmp_path)
+    _ok(results)
+    cred = tmp_path / "etc" / "credentials" / "reader-password"
+    ca = tmp_path / "etc" / "lake-ca.pem"
+    assert (tmp_path / "etc" / "lake-mcp.yml").read_text() == (
+        "# Managed by homelabnext (module lake-mcp); local changes are overwritten. No secret is here: the\n"
+        "# reader's password is the owner-only file credential_file.\n"
+        f"ca_file: {ca}\n"
+        "catalog: lake_ro\n"
+        f"credential_file: {cred}\n"
+        f"endpoint: {v['lake_mcp_endpoint']}\n"
+        "max_rows: 500\n"
+        "schemas:\n- soc\n- cti\n"
+        "timeout_s: 60\n"
+        "user: lake-mcp\n"
+    )
+    assert not (tmp_path / "etc" / "lookups").exists()
+
+
+def test_lookups_are_placed_pruned_and_taken_away(tmp_path):
+    _real_hnx(tmp_path)
+    src = _source(tmp_path)
+    on = {"lake_mcp_lookups_src": str(src)}
+    v, results = converge(
+        tmp_path,
+        **on,
+        lake_mcp_lookups_max_days=14,
+        lake_mcp_lookups_windows={"first": {"default": 2, "max": 3}},
+    )
+    _ok(results)
+    placed = tmp_path / "etc" / "lookups"
+    files = ["pivots.yaml", "sources/events.yaml", "sources/reports.yaml", "types.yaml"]
+    assert sorted(str(p.relative_to(placed)) for p in placed.rglob("*.yaml")) == files
+    for name in files:
+        assert (placed / name).read_bytes() == (src / name).read_bytes()
+        assert stat.S_IMODE((placed / name).stat().st_mode) == 0o644
+    for d in (placed, placed / "sources"):
+        assert stat.S_IMODE(d.stat().st_mode) == 0o755
+    s = load_settings(tmp_path / "etc" / "lake-mcp.yml")  # loads the placed folder too
+    assert {k: (x.default_days, x.max_days) for k, x in s.lookups.items.items()} == {
+        "first": (2, 3),
+        "second": (1, 14),
+    }
+    r = run_role(tmp_path, ROLE, "health", v, env=ENV)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "; 2 lookup(s)" in r.stdout
+
+    (src / "sources" / "reports.yaml").unlink()
+    (placed / "left-behind").mkdir()
+    (placed / "left-behind" / ".old").write_text("x")
+    _v, results = converge(tmp_path, **on)
+    _ok(results)
+    assert sorted(str(p.relative_to(placed)) for p in placed.rglob("*")) == [
+        "pivots.yaml",
+        "sources",
+        "sources/events.yaml",
+        "types.yaml",
+    ]
+
+    _v, results = converge(tmp_path)
+    _ok(results)
+    assert not placed.exists()
+    assert load_settings(tmp_path / "etc" / "lake-mcp.yml").lookups is None
+    assert src.is_dir() and (tmp_path / "etc" / "credentials").is_dir()
+
+
+def test_health_refuses_a_lookup_count_that_is_not_the_number_placed(tmp_path):
+    _fake_hnx(tmp_path)  # its --check names no lookups
+    v, results = converge(tmp_path, lake_mcp_lookups_src=str(_source(tmp_path)))
+    _ok(results)
+    r = run_role(tmp_path, ROLE, "health", {**v, "lake_mcp_lookups_src": ""}, env=ENV)
+    assert r.returncode == 0, r.stdout + r.stderr
+    (tmp_path / "bin" / "hnx").write_text(
+        '#!/bin/sh\ncase "$*" in *--help*) echo lookups;; *) echo "ok; 1 lookup(s)";; esac\n'
+    )
+    r = run_role(tmp_path, ROLE, "health", v, env=ENV)
+    assert r.returncode != 0 and "2 lookup(s) are placed" in r.stdout
+
+
+def test_a_release_without_lookups_is_refused_before_anything_changes(tmp_path):
+    _fake_hnx(tmp_path)  # answers --help with nothing about lookups
+    v = role_vars(tmp_path, lake_mcp_lookups_src=str(_source(tmp_path)))
+    (tmp_path / "etc").mkdir()
+    before = tree(tmp_path / "etc")
+    for hook in ("main", "readiness"):
+        r = run_role(tmp_path, ROLE, hook, v, env=ENV)
+        assert r.returncode != 0 and "no checked" in r.stdout, r.stdout
+    assert tree(tmp_path / "etc") == before and not (tmp_path / "home").exists()
+    _real_hnx(tmp_path)
+    r = run_role(tmp_path, ROLE, "validate", v)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"lake_mcp_lookups_src": "site-lookups"},
+        {"lake_mcp_lookups_src": "/nonexistent/lookups"},
+        {"lake_mcp_lookups_max_days": 367},
+        {"lake_mcp_lookups_windows": ["first"]},
+    ],
+)
+def test_validate_refuses_faulty_lookup_inputs(tmp_path, over):
+    _real_hnx(tmp_path)
+    good = {"lake_mcp_lookups_src": str(_source(tmp_path))}
+    r = run_role(tmp_path, ROLE, "validate", {**role_vars(tmp_path), **good, **over})
+    assert r.returncode != 0 and "lake_mcp_lookups_src is empty or" in r.stdout, r.stdout
+
+
+@pytest.mark.static
+def test_a_changed_lookup_file_restarts_the_unit_and_main_places_before_the_settings():
+    tasks = Path(ROLE) / "tasks"
+    http = (tasks / "http.yml").read_text()
+    for name in ("lake_mcp_lookups_copied", "lake_mcp_lookups_pruned"):
+        assert f"register: {name}" in (tasks / "lookups.yml").read_text()
+        assert f"{name} | default({{}}) is changed" in http
+    main = (tasks / "main.yml").read_text()
+    assert main.index("validate.yml") < main.index("lookups.yml") < main.index("config.yml")

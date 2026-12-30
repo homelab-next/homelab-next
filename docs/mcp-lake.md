@@ -135,7 +135,8 @@ callers:
     lookups: true                   # default false
 ```
 
-The module `lake-mcp` has no variable for it yet: a site writes the setting itself.
+With the module `lake-mcp`, set `lake_mcp_lookups_src` to the folder on the control machine: the role
+places it and writes this setting. `hnx lake mcp --check` says how many lookups the server took.
 
 Without `lookups` the server is as before. With `callers`, only a caller with `lookups: true` has
 the two tools; for any other they are unknown tools. Without `callers` everyone has them. `windows`

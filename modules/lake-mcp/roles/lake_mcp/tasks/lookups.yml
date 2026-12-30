@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: Apache-2.0
+# The site's checked lookups (docs/mcp-lake.md): root-owned, the service account only reads them. Without a source
+# nothing happens here; config.yml removes the folder after the settings no longer name it.
+- name: The lookup folders
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ lake_mcp_root_owner }}"
+    group: "{{ lake_mcp_group }}"
+    mode: "0755"
+  loop: ["{{ lake_mcp_lookups_dir }}", "{{ lake_mcp_lookups_dir }}/sources"]
+  when: lake_mcp_lookups_src != ''
+
+- name: The lookup files
+  ansible.builtin.copy:
+    src: "{{ lake_mcp_lookups_src }}/{{ item }}"
+    dest: "{{ lake_mcp_lookups_dir }}/{{ item }}"
+    owner: "{{ lake_mcp_root_owner }}"
+    group: "{{ lake_mcp_group }}"
+    mode: "0644"
+  loop: "{{ lake_mcp_lookups_files if lake_mcp_lookups_src != '' else [] }}"
+  register: lake_mcp_lookups_copied
+
+- name: What is in the lookup folder
+  ansible.builtin.find:
+    paths: "{{ lake_mcp_lookups_dir }}"
+    recurse: true
+    hidden: true
+    file_type: any
+  register: lake_mcp_lookups_found
+  when: lake_mcp_lookups_src != ''
+
+- name: Remove what the source no longer has
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: >-
+    {{ lake_mcp_lookups_found.files | default([]) | map(attribute='path')
+       | difference(['sources'] | union(lake_mcp_lookups_files)
+                    | map('regex_replace', '^', lake_mcp_lookups_dir ~ '/') | list)
+       if lake_mcp_lookups_src != '' else [] }}
+  register: lake_mcp_lookups_pruned

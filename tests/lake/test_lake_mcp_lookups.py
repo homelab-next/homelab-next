@@ -436,3 +436,21 @@ def test_the_callers_flag_is_a_boolean_and_needs_the_setting(tmp_path):
     refused(tmp_path, "lookups is true or false", callers=bad)
     with pytest.raises(SettingsError, match="a caller is"):
         load_settings(config(tmp_path, None, callers=CALLERS[:1]))
+
+
+@pytest.mark.parametrize("on", [False, True])
+def test_check_says_how_many_lookups_the_server_took(tmp_path, monkeypatch, capsys, on):
+    from homelabnext.lake import cli as lake_cli
+    from homelabnext.lake import mcp_tools
+
+    monkeypatch.setattr(mcp_tools, "engine_for", lambda s: Engine())
+    monkeypatch.setattr("homelabnext.mcp.server.sdk_missing", lambda: False)
+    path = config(tmp_path, folder(tmp_path) if on else None)
+    assert lake_cli.main(["mcp", "--config", str(path), "--check"]) == 0
+    s = load_settings(path)
+    tables = len(LakeReader(Engine(), s).list_tables()["tables"])
+    before = (
+        f"hnx lake mcp: ok, signed in as lake-mcp, {tables} table(s) in lake_ro.{{soc,cti}}; "
+        "MCP SDK present"
+    )
+    assert capsys.readouterr().out == before + ("; 3 lookup(s)" if on else "") + "\n"

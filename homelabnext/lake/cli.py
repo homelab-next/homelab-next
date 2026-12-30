@@ -44,9 +44,9 @@ serves the read-only lake MCP server over stdio (:mod:`homelabnext.lake.mcp_tool
 ``hnx-lake``): ``list_tables``, ``describe_table``, ``explain`` and ``query`` (one SELECT, bound ``:name``
 parameters, row and time limits), signed in to the engine as the settings' own reader.  ``--check``
 serves nothing: it loads the settings, signs in and lists the allowed schemas' tables, prints one
-line and exits 0, 2 on bad settings, 100 when the engine could not be read (a deploy's health
-hook).  The MCP SDK is the ``mcp`` extra (``pip install 'homelabnext[mcp]'``).  ``--http`` serves the
-same four tools over streamable HTTP instead (:mod:`homelabnext.lake.mcp_http`, standard library
+line (with the number of checked lookups when the settings have ``lookups``) and exits 0, 2 on bad
+settings, 100 when the engine could not be read (a deploy's health hook).  The MCP SDK is the
+``mcp`` extra (``pip install 'homelabnext[mcp]'``).  ``--http`` serves the same four tools over streamable HTTP instead (:mod:`homelabnext.lake.mcp_http`, standard library
 only, no SDK): on the settings' ``listen_host`` and ``listen_port`` (both required, no default
 address; ``path`` defaults to ``/mcp``), ``POST`` only, a request carrying ``Origin`` refused; the
 reader, the SELECT-only gate and the read-only catalog are the stdio form's, unchanged.  With
@@ -358,7 +358,9 @@ def _parser() -> argparse.ArgumentParser:
     mc.add_argument(
         "--check",
         action="store_true",
-        help="sign in and list the allowed tables once, then exit (serves nothing)",
+        # module lake-mcp asks --help for the word "lookups" before it writes that setting
+        help="sign in and list the allowed tables once, say how many lookups were taken, then exit "
+        "(serves nothing)",
     )
     return ap
 
@@ -394,6 +396,7 @@ def _mcp(ns: argparse.Namespace) -> int:
             f"hnx lake mcp: ok, signed in as {settings.user}, {len(got['tables'])} table(s) in "
             f"{settings.catalog}.{{{','.join(settings.schemas)}}}{where}"
             + (f"; {len(settings.callers)} caller(s)" if settings.callers is not None else "")
+            + (f"; {len(settings.lookups.items)} lookup(s)" if settings.lookups is not None else "")
         )
         return 0 if (ns.http or sdk == "present") else 2
     if ns.http:
