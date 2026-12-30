@@ -28,13 +28,15 @@ pytestmark = pytest.mark.skipif(not supported(), reason="needs SO_PEERCRED and p
 
 
 @pytest.mark.parametrize("action, to", [("take-out", ""), ("send", "notes")])
-def test_from_the_tick_to_the_file_and_back(tmp_path, capsys, registry, clock, action, to):
+def test_from_the_tick_to_the_file_and_back(
+    tmp_path, short_sock_dir, capsys, registry, clock, action, to
+):
     lab = SendLab(tmp_path, capsys)
     lab.file("session/m.md", f"# T\n\n{PLANTED}\n\nanother paragraph here\n")
     lab.scan()
     before = lab.bytes()
     broker = Broker()
-    served = Served(reader(Machine(tmp_path, lab), broker), tmp_path / "r.sock", os.getuid())
+    served = Served(reader(Machine(tmp_path, lab), broker), short_sock_dir / "r.sock", os.getuid())
     approvals = ApprovalsSite(FakeBroker(), SETTINGS, front_door(tmp_path), clock=clock, key=KEY)
     memory = MemorySite(approvals, served.path, pick=True)
     doc = _doc(registry, approvals=True)

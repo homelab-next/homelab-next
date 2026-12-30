@@ -238,19 +238,24 @@ class Served:
     def __init__(self, r, path, hub_uid):
         self.path = str(path)
         up = threading.Event()
+        kept = []  # ``mr.serve``'s exception, shown to the test rather than a timeout
 
         def ready(server):
             self.server = server
             up.set()
 
-        self.thread = threading.Thread(
-            target=mr.serve,
-            args=(r, self.path, hub_uid),
-            kwargs={"ready": ready, "read_s": 2.0},
-            daemon=True,
-        )
+        def run():
+            try:
+                mr.serve(r, self.path, hub_uid, ready=ready, read_s=2.0)
+            except Exception as exc:
+                kept.append(exc)
+                up.set()
+
+        self.thread = threading.Thread(target=run, daemon=True)
         self.thread.start()
         assert up.wait(5)
+        if kept:
+            raise kept[0]
 
     def connect(self, line=b'{"want": "marked"}\n'):
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -273,8 +278,14 @@ class Served:
         assert not self.thread.is_alive()
 
 
-def test_over_the_socket_one_line_each_way(machine, tmp_path):
-    served = Served(reader(machine), tmp_path / "r.sock", os.getuid())
+def test_a_long_socket_path_is_refused(machine):
+    long = "/tmp/" + "x" * 120  # over ``sun_path``'s 108 bytes on Linux
+    with pytest.raises(OSError):
+        Served(reader(machine), long, os.getuid())
+
+
+def test_over_the_socket_one_line_each_way(machine, short_sock_dir):
+    served = Served(reader(machine), short_sock_dir / "r.sock", os.getuid())
     try:
         assert os.stat(served.path).st_mode & 0o777 == 0o660
         got = served.read(served.connect())
@@ -286,8 +297,8 @@ def test_over_the_socket_one_line_each_way(machine, tmp_path):
         served.close()
 
 
-def test_a_wrong_peer_gets_nothing(machine, tmp_path, caplog):
-    served = Served(reader(machine), tmp_path / "r.sock", os.getuid() + 1)
+def test_a_wrong_peer_gets_nothing(machine, short_sock_dir, caplog):
+    served = Served(reader(machine), short_sock_dir / "r.sock", os.getuid() + 1)
     try:
         s = served.connect(b"")
         assert served.read(s) == b""
@@ -297,9 +308,9 @@ def test_a_wrong_peer_gets_nothing(machine, tmp_path, caplog):
     assert "refused a peer" in caplog.text
 
 
-def test_a_second_question_meanwhile_is_busy(machine, tmp_path):
+def test_a_second_question_meanwhile_is_busy(machine, short_sock_dir):
     machine.mode("slow-to-connect")
-    served = Served(reader(machine, total_s=4.0), tmp_path / "r.sock", os.getuid())
+    served = Served(reader(machine, total_s=4.0), short_sock_dir / "r.sock", os.getuid())
     try:
         first = served.connect()
         deadline = time.monotonic() + 5
