@@ -2,7 +2,7 @@
 summary: A feature module copied in part from AMNESIA reads memory kept as markdown files; it only marks, and a person approves every take-out.
 summary_of: outline:sha256:070a326b7b19b71f
 build: partly
-build_done: 8
+build_done: 9
 build_total: 13
 ---
 # ADR-0070: Memory kept as markdown files is read and tidied by a person
@@ -135,7 +135,7 @@ are growth. "Operator" marks what a step needs from the operator first.
 | 8. Calibration from real decisions; the question goes live only past its bar | Not built | a passed eval report | |
 | 9. Send to another source on the same machine | Built: [take-out](../../modules/memory-files/docs/take-out.md#send), command `send` and `note --send-to`; notes are printed, not filed; no real folder | tests on the made-up tree: refused without an approved note; the text is never missing from both files; put back restores both byte for byte | which sources may receive, and the first approval |
 | 10a. Propose picked entries (module and reader) | Built: [the `note` request](../../modules/memory-files/docs/page.md#the-note-request) and [the reader's `propose`](../status.md#the-memory-reader), off by default; tests with a stand-in for `ssh` and a test broker; not switched on | refused unless the answer is for exactly the ids asked; no file or log holds text | the broker's caller entry, then the switch |
-| 10b. Ticks and buttons on the page | Not built | | the drawing |
+| 10b. Ticks and buttons on the page | Built: [picking on the memory page](../status.md#the-memory-page), off unless `status_hub_memory_pick`; not switched on anywhere | tests from the tick to the proposal, the take-out and back, with a stand-in for `ssh` and for the broker | the switch |
 
 ## Consequences
 

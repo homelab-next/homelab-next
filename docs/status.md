@@ -1997,7 +1997,8 @@ route and no menu entry. Only the approver group gets the page or its menu entry
 - A reader that cannot answer is a sentence on the page with the last counts, not an alarm.
 
 **Picking** (ADR-0070 decision 14) is off by default: `--memory-pick` with the option above (role:
-`status_hub_memory_pick`, with `status_hub_memory_reader`). Off, the page is as described above and
+`status_hub_memory_pick`, with `status_hub_memory_reader` and
+`status_hub_memory_reader_proposes`). Off, the page is as described above and
 `POST /memory/pick` answers `405`.
 
 - Each entry of the first two tabs gets a tick box, except one that only a deploy writes (it says so).
