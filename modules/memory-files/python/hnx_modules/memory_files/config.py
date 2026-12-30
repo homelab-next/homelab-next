@@ -26,6 +26,7 @@ from typing import Any
 
 import yaml
 
+from homelabnext._paths import escape
 from homelabnext._yaml import UniqueKeyLoader
 
 from .sources import DEFAULT_EXCLUDE, KINDS, LOADED, SourceConfig, check_outside_roots
@@ -47,9 +48,20 @@ _KEYS = {
     "allow_plaintext",
     "calls_per_minute",
     "page_max_bytes",
+    "decided_dir",
     "sources",
 }
-_SOURCE_KEYS = {"id", "kind", "path", "paths", "glob", "loaded", "managed_by", "exclude"}
+_SOURCE_KEYS = {
+    "id",
+    "kind",
+    "path",
+    "paths",
+    "glob",
+    "loaded",
+    "managed_by",
+    "exclude",
+    "receives",
+}
 
 
 class ConfigError(ValueError):
@@ -72,6 +84,13 @@ class Config:
     calls_per_minute: int = DEFAULT_CALLS_PER_MINUTE
     #: the most bytes ``page`` answers with
     page_max_bytes: int = DEFAULT_PAGE_MAX_BYTES
+    #: decided proposal notes and holds; only ``take-out`` and ``put-back`` need it
+    decided_dir: Path | None = None
+
+    @property
+    def taken_dir(self) -> Path:
+        """The private store of what is taken out. It holds text and is not rebuilt."""
+        return self.state_dir / "taken"
 
     @property
     def index_file(self) -> Path:
@@ -122,7 +141,37 @@ def _source(raw: Any, base: Path, n: int) -> SourceConfig:
             raise ConfigError(f"{where}: kind {kind} takes path, not paths")
         path = _path(raw.get("path"), base, where)
     exclude = _strings(raw["exclude"], where) if "exclude" in raw else DEFAULT_EXCLUDE
-    return SourceConfig(sid, kind, path, paths, pattern, loaded, managed_by, exclude)
+    receives, senders = _receives(raw, base, where, path, paths)
+    return SourceConfig(
+        sid, kind, path, paths, pattern, loaded, managed_by, exclude, receives, senders
+    )
+
+
+def _receives(
+    raw: Mapping[str, Any], base: Path, where: str, path: str | None, paths: tuple[str, ...]
+) -> tuple[str | None, tuple[str, ...]]:
+    """(the file that takes sent entries, who may send) of a source; whether the file exists
+    and the source reads it is checked when it is used."""
+    if "receives" not in raw:
+        return None, ()
+    value = raw["receives"]
+    if not isinstance(value, Mapping) or set(value) != {"file", "from"}:
+        raise ConfigError(f"{where}: receives takes file and from")
+    if "managed_by" in raw:
+        raise ConfigError(f"{where}: a source that a deploy writes (managed_by) cannot receive")
+    senders = _strings(value["from"], f"{where}: receives.from")
+    if not senders:
+        raise ConfigError(f"{where}: receives.from names no source")
+    if path is None:
+        file = _path(value["file"], base, f"{where}: receives.file")
+        if file not in paths or any(c in file for c in "*?["):
+            raise ConfigError(f"{where}: receives.file is one of paths, with no wildcard")
+        return file, senders
+    name = value["file"]
+    bad = not isinstance(name, str) or not name or "\0" in name
+    if bad or name.startswith(("/", "~")) or ".." in name.split("/"):
+        raise ConfigError(f"{where}: receives.file is a file below path")
+    return os.path.normpath(os.path.join(path, name)), senders
 
 
 def load_config(file: str | Path) -> Config:
@@ -153,6 +202,10 @@ def load_config(file: str | Path) -> Config:
     sources = tuple(_source(s, base, n) for n, s in enumerate(listed, 1))
     if len({s.id for s in sources}) != len(sources):
         raise ConfigError("source ids must be unique")
+    ids = {s.id for s in sources}
+    for s in sources:
+        if set(s.receives_from) - (ids - {s.id}):
+            raise ConfigError(f"source {s.id}: receives.from names itself or an unknown source")
     state_dir = Path(_path(raw.get("state_dir"), base, "state_dir"))
     key_file = (
         Path(_path(raw["key_file"], base, "key_file"))
@@ -166,6 +219,9 @@ def load_config(file: str | Path) -> Config:
     problems = check_outside_roots(sources, state_dir, key_file)
     # a link in the state folder must not lead the index or the key into a scanned one
     problems += check_outside_roots(sources, index.resolve().parent, key_file.resolve())
+    # a link must not lead the store of text into a scanned folder
+    taken = (state_dir / "taken").resolve()
+    problems += check_outside_roots(sources, taken, key_file.resolve())
     if problems:
         raise ConfigError("; ".join(sorted(set(problems))))
     table = Path(_path(raw["role_table"], base, "role_table")) if "role_table" in raw else None
@@ -182,4 +238,13 @@ def load_config(file: str | Path) -> Config:
         raise ConfigError(
             f"page_max_bytes is a number from {MIN_PAGE_MAX_BYTES} to {MAX_PAGE_MAX_BYTES}"
         )
-    return Config(sources, state_dir, key_file, limit, table, url, plain, rate, most)
+    decided = None
+    if "decided_dir" in raw:
+        decided = Path(_path(raw["decided_dir"], base, "decided_dir"))
+        # whoever can write an approved note there can have a memory removed
+        for src in sources:
+            for root in src.roots():
+                inside = escape(root, decided, absolute=True) is None
+                if inside or escape(decided, root, absolute=True) is None:
+                    raise ConfigError(f"decided_dir and source {src.id} overlap")
+    return Config(sources, state_dir, key_file, limit, table, url, plain, rate, most, decided)

@@ -72,6 +72,30 @@ def test_the_unit_is_a_user_of_its_own_that_reaches_one_machine(tmp_path):
     assert served[served.index("--memory-reader-socket") + 1] == argv[argv.index("--socket") + 1]
 
 
+def test_proposing_is_off_until_set_and_adds_only_the_brokers_socket(tmp_path):
+    defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+    assert defaults["status_hub_memory_reader_proposes"] is False
+    plain = _render(tmp_path / "off", "status_hub", ON)["hnx-hub-memory-reader.service"]
+    files = _render(
+        tmp_path / "on", "status_hub", {**ON, "status_hub_memory_reader_proposes": True}
+    )
+    off, on = _directives(plain), _directives(files["hnx-hub-memory-reader.service"])
+    assert "SupplementaryGroups" not in off and "hnx-broker" not in plain.split("[Service]")[1]
+    assert on["SupplementaryGroups"] == [defaults["status_hub_broker_clients_group"]]
+    changed = {"SupplementaryGroups", "After"}
+    assert {k: v for k, v in on.items() if k not in changed} == {
+        k: v for k, v in off.items() if k not in changed
+    }
+    (config,) = [
+        t
+        for t in _tasks("memory_reader.yml")
+        if t["name"] == "Write the memory reader's configuration"
+    ]
+    content = config["ansible.builtin.copy"]["content"]
+    assert "'broker_socket': status_hub_memory_reader_broker_socket" in content
+    assert "if status_hub_memory_reader_proposes | bool else {}" in content
+
+
 def test_the_key_is_roots_file_and_stays_out_of_the_log():
     tasks = {t["name"]: t for t in _tasks("memory_reader.yml")}
     key = tasks["Write the memory reader's key (its group reads it)"]
@@ -90,6 +114,19 @@ def test_switched_off_the_key_and_the_unit_go():
     ]  # fmt: skip
 
 
+def test_picking_is_off_until_it_is_switched_on(tmp_path):
+    defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+    assert defaults["status_hub_memory_pick"] is False
+    assert "--memory-pick" not in _render(tmp_path, "status_hub", ON)["hnx-hub.service"]
+    picks = {"status_hub_memory_pick": True, "status_hub_memory_reader_proposes": True}
+    on = _render(tmp_path / "on", "status_hub", {**ON, **picks})
+    assert "--memory-pick" in _directives(on["hnx-hub.service"])["ExecStart"][0].split()
+    _refusals(tmp_path, "status_hub", ON, [
+        {**picks, "status_hub_memory_reader": False},
+        {**picks, "status_hub_memory_reader_proposes": False},
+    ])  # fmt: skip
+
+
 @pytest.mark.parametrize("bad", [
     {"status_hub_memory_reader_user": "hnx-hub"},
     {"status_hub_memory_reader_user": "hnx-hub-sender"},
@@ -104,6 +141,7 @@ def test_switched_off_the_key_and_the_unit_go():
     {"status_hub_memory_reader_host_key": "ssh-ed25519 short"},
     {"status_hub_memory_reader_key_ref": ""},
     {"status_hub_memory_reader_key_ref": "secret:status/approvals-csrf-secret"},
+    {"status_hub_memory_reader_proposes": True, "status_hub_memory_reader_broker_socket": "b"},
 ])  # fmt: skip
 def test_the_settings_are_checked(tmp_path, bad):
     _refusals(tmp_path, "status_hub", ON, [bad])

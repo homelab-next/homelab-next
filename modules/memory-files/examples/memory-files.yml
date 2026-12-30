@@ -10,6 +10,8 @@ gateway_url: https://gateway.example.com
 # allow_plaintext: true   # a gateway without TLS
 # calls_per_minute: 20    # the most requests in any 60 seconds
 # page_max_bytes: 2097152  # the most bytes page answers with
+# only for take-out and put-back: approved/, denied/ and holds, writable by nobody else
+decided_dir: /home/example/.config/memory-files/decided
 sources:
   - id: session
     kind: claude_memory_dir
@@ -31,4 +33,6 @@ sources:
     kind: markdown_dir
     path: /home/example/notes
     glob: "**/*.md"
+    # what may be sent here (docs/take-out.md, "Send"); the file must exist
+    receives: {file: inbox.md, from: [session, agents]}
     exclude: ["*.archive-*.md", "*/.trash/*"]

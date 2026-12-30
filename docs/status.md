@@ -2022,13 +2022,14 @@ requests and notes apart. The phone app's number counts requests only; a line on
 ### The memory page
 
 ADR-0070 step 4c (proposed). `hnx status serve --memory-reader-socket PATH` adds `/memory`: the entries of
-a memory index, read only. It needs `approvals:` in `agents.yml`. Without the option there is no
+a memory index, read only unless picking is on (below). It needs `approvals:` in `agents.yml`. Without the option there is no
 route and no menu entry. Only the approver group gets the page or its menu entry.
 
 - **Tabs**, by URL: *Worth a look* (entries with a mark, or in more than one place), *All notes*
-  (with a search and two filters that run in the browser) and *Taken out* (empty: not built).
+  (with a search and two filters that run in the browser) and *Taken out* (what
+  [take-out](../modules/memory-files/docs/take-out.md) removed or sent elsewhere, with its note; never a button).
 - **Where the text comes from:** when the page opens, the hub asks a reader on the socket, one line
-  of JSON each way: `{"want": "all"}`, answered by `{"ok": true, "asked_at": ..., "page": ...}` with
+  of JSON each way: `{"want": "all"}` (or `taken-out`, for that tab), answered by `{"ok": true, "asked_at": ..., "page": ...}` with
   `page` as [memory_page.schema.json](../schemas/status/memory_page.schema.json), or by `{"ok":
   false, "code": ..., "last": ...}` with the times and counts of the last good answer. The hub takes
   at most 5 MiB and waits at most 25 s. The reader is [the memory reader](#the-memory-reader).
@@ -2036,11 +2037,32 @@ route and no menu entry. Only the approver group gets the page or its menu entry
   The access log gets the view's name. Text is drawn escaped, with unseen characters marked.
 - A reader that cannot answer is a sentence on the page with the last counts, not an alarm.
 
+**Picking** (ADR-0070 decision 14) is off by default: `--memory-pick` with the option above (role:
+`status_hub_memory_pick`, with `status_hub_memory_reader` and
+`status_hub_memory_reader_proposes`). Off, the page is as described above and
+`POST /memory/pick` answers `405`.
+
+- Each entry of the first two tabs gets a tick box, except one that only a deploy writes (it says so).
+  A bar says how many are picked, with *Send to*, *Take out* and *Clear*. A source is offered under
+  *Send to* only when the answer's `targets` name it and every picked entry stands in its `from`;
+  front matter cannot be sent. The bar needs the script.
+- A press makes one proposal for all picked entries (1 to 50). It changes no note: a person approves
+  it on [Approvals](#the-approvals-page-broker-stage-2b) and then runs `take-out` or `send`.
+- `POST /memory/pick` passes [the door](#the-closed-list-of-writes-and-their-door) with the fields
+  `action`, `to`, `entries`, `seen`, `tab` and `token`; the token is bound to the person and to the time the
+  page's notes were read. The hub asks the reader, `{"want": "propose", "action": ..., "to": ...,
+  "entries": [...]}`, holds and forwards no text, and answers `303` back to the same tab with one
+  sentence, so a reload asks nothing again. After a press that made nothing the ticks are still there
+  (the browser keeps their ids for that one step). Where the reader gave no sure answer the page says to
+  look on Approvals before pressing again.
+- The access log gets the outcome, the action, the count and the note's name: no ids and no text.
+- With picking on, the page's policy allows posting a form to the hub itself (`form-action 'self'`).
+
 ### The closed list of writes and their door
 
 `homelabnext.status.door.WRITES` is every `POST` the hub may answer: `/approvals/decide`,
-`/settings/notify`, `/item/dismiss` and `/item/undo` (with the item store on), and `/item/dispatch`
-(with the sender configured). One that is not configured answers `405`, like every other `POST`; a test walks
+`/settings/notify`, `/item/dismiss` and `/item/undo` (with the item store on), `/item/dispatch`
+(with the sender configured) and `/memory/pick` (with [picking on the memory page](#the-memory-page)). One that is not configured answers `405`, like every other `POST`; a test walks
 the routes to hold that. A write passes one door, the same code for each: the host guard, the front
 door and an approver group, a canonical username, the same-origin check, a form body of a bounded
 length with exactly the route's fields, then its form token; one access-log line per attempt, a
@@ -2350,7 +2372,7 @@ until the role is applied again.
 ### The memory reader
 
 Off by default (`status_hub_memory_reader`). `hnx status memory-reader` asks one other machine for a
-page of the memory entries it keeps as markdown files
+page of the memory entries it keeps as markdown files, and, when allowed, files one proposal about picked entries
 ([ADR-0070](adr/0070-memory-kept-as-markdown-files-is-read-and-tidied-by-a-person.md)). It runs as a
 user of its own on a Unix socket that answers the hub's user alone (`SO_PEERCRED`); another peer gets
 nothing. [The memory page](#the-memory-page) asks it.
@@ -2367,7 +2389,44 @@ goes to the command on standard input and never onto the command line. The host 
 answer is checked against `schemas/status/memory_page.schema.json`, at most 4 MiB, within 20 seconds,
 one question at a time. A refusal is a code (`asleep`, `refused`, `bad_answer`, `busy`, `bad_request`)
 with the counts and times of the last good answer. Text is held in memory only: the service has no
-state directory, and its log lines are a code and a duration. Its unit may reach that one address.
+state directory, and its log lines are a code and a duration (for `propose` also a count of entries).
+Its unit may reach that one address.
+
+**Proposing picked entries** (ADR-0070 decision 14). Off by default
+(`status_hub_memory_reader_proposes`). One more request, from the hub's user:
+
+```json
+{"want": "propose", "action": "send", "to": "notes", "entries": ["0123456789abcdef"]}
+```
+
+`action` is `take-out` or `send` (`to` only for `send`), with 1 to 50 different ids. The reader sends
+the [`note` request](../modules/memory-files/docs/page.md#the-note-request) to the other machine and
+checks that the answer is for exactly that action, target and set of ids. It writes the note itself
+and files it with the broker action `proposal.file`. The answer is `{"ok": true, "name": ...}` (the
+file in the inbox) or `{"ok": false, "code": ...}`. Filing is not approving: a person decides on
+Approvals, and `take-out` or `send` is still run by hand. It can take the 20 seconds of the other
+machine and then 10 of the broker.
+
+| `code` | Meaning |
+|---|---|
+| `bad_request`, `busy`, `asleep`, `refused`, `bad_answer` | as above |
+| `changed`, `at_source`, `not_received`, `front_matter`, `already_there`, `other` | the other machine's refusal |
+| `off` | no broker is configured |
+| `too_many` | 6 notes in the last hour (counted in memory) |
+| `denied` | the broker said no |
+| `unconfirmed` | the broker did not say (also when it is away): look at Approvals before pressing again |
+
+With the setting on, the unit joins `status_hub_broker_clients_group` and the configuration names
+`status_hub_memory_reader_broker_socket`; off again removes both. The broker's manifest (the site's
+own) needs a caller for the reader's user whose profile has `proposal.file` and nothing else. The
+broker host must have the account first. For example:
+
+```yaml
+callers:
+  - {user: hnx-hub-memory, actor: "profile:memory-reader"}
+grants:
+  - {profiles: [memory-reader], actions: [proposal.file]}
+```
 
 ### Dismiss and Undo
 

@@ -637,6 +637,7 @@ change until its ADR is accepted):
 | `status/fleet_record` | 1.0 | `schemas/status/fleet_record.schema.json` | draft |
 | `status/lab_map` | 1.0 | `schemas/status/lab_map.schema.json` | draft |
 | `status/last_run` | 1.0 | `schemas/status/last_run.schema.json` | stable |
+| `status/memory_note` | 1.0 | `schemas/status/memory_note.schema.json` | draft |
 | `status/memory_page` | 1.0 | `schemas/status/memory_page.schema.json` | draft |
 | `status/observation` | 1.0 | `schemas/status/observation.schema.json` | stable |
 | `status/orchestration_export` | 1.5 | `schemas/status/orchestration_export.schema.json` | stable |

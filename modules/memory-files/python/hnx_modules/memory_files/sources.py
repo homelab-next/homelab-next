@@ -48,6 +48,9 @@ class SourceConfig:
     loaded: str | None = None
     managed_by: str | None = None
     exclude: tuple[str, ...] = DEFAULT_EXCLUDE
+    #: the one file entries may be sent to, and the sources they may come from
+    receives: str | None = None
+    receives_from: tuple[str, ...] = ()
 
     def roots(self) -> list[Path]:
         """What is scanned: a folder, a named file, or a pattern's part before its first

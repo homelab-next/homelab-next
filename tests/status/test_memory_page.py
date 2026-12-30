@@ -300,9 +300,9 @@ def test_the_three_tabs(hub, reader):
     assert PLANTED not in worth  # a plain note in one place
     _, every = get(base, "/memory?tab=all")
     assert every.count('class="mrow"') == 6 and PLANTED in every
-    asked = len(reader.asked)
+    reader.reply = line(good({**made_up(), "want": "taken-out", "entries": []}))
     _, out = get(base, "/memory?tab=taken-out")
-    assert "taking a note out is not built yet" in out and len(reader.asked) == asked
+    assert "Nothing is taken out." in out and b"taken-out" in reader.asked[-1]
     for body in (worth, every, out):
         assert not re.search(r"<(button|form|textarea)|type=\"(checkbox|submit|button)\"", body)
         for gone in ("0000000000000001", ">instruction<", ">person<", "belongs<"):
@@ -456,6 +456,27 @@ def test_every_colour_stands_in_the_style_block(hub, reader):
         assert " style=" not in body
         for name in set(re.findall(r"\bk-([a-z]+)", body)):
             assert f".k-{name}{{--c:var(--{name})}}" in memory_page.CSS
+
+
+def test_what_is_taken_out_is_listed_with_its_note(hub, reader):
+    gone = entry(7, None, f"- {PLANTED}", [place("office", "MEMORY.md", 3)])
+    gone["taken"] = {
+        "since": "2026-01-02T03:04:05+00:00",
+        "note": "2026-01-02-memory-take-out.md",
+        "finished": False,
+        "grew_back": True,
+    }
+    reader.reply = line(good({**made_up(), "want": "taken-out", "entries": [gone]}))
+    _, body = get(hub(reader.path), "/memory?tab=taken-out")
+    for said in (
+        "Taken out 1",
+        PLANTED,
+        "Taken out 2026-01-02 03:04 UTC by note 2026-01-02-memory-take-out.md",
+        "Stopped half way",
+        "It grew back",
+    ):
+        assert said in body, said
+    assert not re.search(r"<(button|form|textarea)", body)
 
 
 # ---------------------------------------------------------------- the command

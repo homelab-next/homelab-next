@@ -34,7 +34,21 @@
     },
     "changed": {"$ref": "#/$defs/count", "description": "Entries asked for that no file holds as scanned: left out."},
     "cut": {"$ref": "#/$defs/count", "description": "Entries left out from the end to stay under page_max_bytes."},
-    "entries": {"type": "array", "items": {"$ref": "#/$defs/entry"}, "description": "What to look at first, first."}
+    "entries": {"type": "array", "items": {"$ref": "#/$defs/entry"}, "description": "What to look at first, first."},
+    "targets": {
+      "type": "array",
+      "description": "Only for want all: the sources that entries can be sent to. Absent when there is none.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["source", "always_loaded", "from"],
+        "properties": {
+          "source": {"$ref": "#/$defs/source"},
+          "always_loaded": {"type": "boolean", "description": "Its receiving file is loaded at every start there."},
+          "from": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/source"}, "description": "The sources it receives from."}
+        }
+      }
+    }
   },
   "$defs": {
     "count": {"type": "integer", "minimum": 0},
@@ -50,7 +64,20 @@
         "chars": {"$ref": "#/$defs/count", "description": "Characters of text."},
         "always_loaded": {"type": "boolean"},
         "places": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/place"}},
-        "text": {"type": "string", "description": "As the first place holds it now."}
+        "text": {"type": "string", "description": "As the first place holds it now; of an entry that is taken out, as it was."},
+        "taken": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Only for want taken-out: the entry is out of its files, its places are where it was.",
+          "required": ["since", "note", "finished", "grew_back"],
+          "properties": {
+            "since": {"type": "string", "format": "date-time"},
+            "note": {"type": "string", "maxLength": 210, "description": "The name of the approved note."},
+            "finished": {"type": "boolean", "description": "false: a take-out or put-back stopped half way."},
+            "grew_back": {"type": "boolean", "description": "The same words stand in a source again."},
+            "sent_to": {"$ref": "#/$defs/source", "description": "Only for an entry that was sent: the source whose file got it."}
+          }
+        }
       }
     },
     "place": {
