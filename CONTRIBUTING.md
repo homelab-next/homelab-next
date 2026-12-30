@@ -321,15 +321,20 @@ and an entry that no longer excuses anything fails the lint.
   (`tools/docs_lane.py` holds the rule).
 - **Shards.** CI runs the suite as 48 jobs: `pytest --shard I/48
   --shard-report FILE` runs the I-th of the 48 parts and writes what it
-  collected, ran and timed (and what each test took). The parts are dealt out from the recorded seconds in
-  `tests/shard_timings.json` (longest test first, to the shard with the least work so far), so they take about
-  equally long; a test the file does not know weighs its `default`, and with no file the split is the node id
-  hash. Refresh the file from a green run's shard reports (the `shard-3.13-*` artifacts, downloaded into one
-  folder) with `python -m tests.shard_report --write-timings tests/shard_timings.json DIR`; `test-ok` warns when tests the file
-  does not know take more than a fifth of the time. Each shard holds the budgets on its own share of each suite; the `test-ok` job
-  (`python -m tests.shard_report --groups 3.13 DIR`) fails unless every shard passed, together
-  they ran each collected test exactly once, and each suite's time summed over the shards is
-  within twice its budget. A module- or session-scoped fixture runs, and is timed, once per shard that
+  collected, ran and timed (and what each test took). Whole test files are dealt out from the recorded seconds per
+  file in `tests/shard_timings.json` (heaviest first, to the shard with the least work so far), and a shard leaves the
+  other files out of the collection, so it imports only its own. A file over 60 s is split into parts whose tests the
+  shards that hold them divide between them; a file that names `shard_by_module` is never split. A file the timings do
+  not know weighs 5 s. The kept tests run heaviest file first, so pass `--no-loadscope-reorder` with
+  `--dist loadfile`. With no recorded files, or when one test is named (`::`), every shard collects everything and
+  keeps its share of the tests. Do not rely on another test file being collected (an import path or a stub it
+  sets up): your shard may not have it. Refresh the timings from a green run's shard reports (the `shard-3.13-*`
+  artifacts, downloaded into one folder) with `python -m tests.shard_report --write-timings tests/shard_timings.json DIR`;
+  `test-ok` warns when tests the file does not know take more than a fifth of the time. Each shard holds the budgets
+  on its own share of each suite; the `test-ok` job (`python -m tests.shard_report --groups 3.13 DIR`) fails unless
+  every shard passed, all dealt the same files, every part of every file ran in exactly one shard, the shards that
+  share a file collected the same tests in it and ran each exactly once, and each suite's time summed over the shards
+  is within twice its budget. A module- or session-scoped fixture runs, and is timed, once per shard that
   uses it, so the summed time can exceed a whole run's; a module marked
   `pytestmark = pytest.mark.shard_by_module` goes to one shard whole, so its module fixtures run
   once (the packaging builds do). Branch protection requires `test-ok`, the

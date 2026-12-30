@@ -60,7 +60,7 @@ test:
 # (SHARD=I/N passes --shard I/N; unset runs the whole suite).
 .PHONY: test-role-keyorder
 test-role-keyorder:
-	$(PY) -m pytest -q -p no:cacheprovider -n auto --dist loadfile -m "not live and not experimental and not static and not perf" --hnx-sort-role-inputs $(if $(SHARD),--shard $(SHARD)) tests/roles
+	$(PY) -m pytest -q -p no:cacheprovider -n auto --dist loadfile -m "not live and not experimental and not static and not perf" --hnx-sort-role-inputs $(if $(SHARD),--no-loadscope-reorder --shard $(SHARD)) tests/roles
 
 # The pytest rules that only read the repository (marker `static`, written on the test: the files
 # that carry it are the selection), in one run on every CPU: the precheck's share of the suite.

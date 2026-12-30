@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import ast
+import fnmatch
 import json
 import os
 import re
@@ -800,9 +801,16 @@ def test_timings_come_from_the_durations_the_shards_recorded(tmp_path):
     data = shard_report.timings_from(reports)
     key = shard_report.timing_key
     assert data["seconds"] == {key("a::t1"): 12.3, key("b::t3"): 3.0} and data["default"] == 0.3
+    assert data["files"] == {
+        key("a"): 12.5,
+        key("b"): 3.4,
+    }  # every test of the file, quick ones too
     path = tmp_path / "t.json"
-    path.write_text(__import__("json").dumps(data))
-    assert shard_report.load_timings(path) == ({key("a::t1"): 12.3, key("b::t3"): 3.0}, 0.3)
+    path.write_text(json.dumps(data))
+    seconds = {key("a::t1"): 12.3, key("b::t3"): 3.0}
+    assert shard_report.load_timings(path) == (seconds, 0.3, {key("a"): 12.5, key("b"): 3.4})
+    path.write_text(json.dumps({k: v for k, v in data.items() if k != "files"}))
+    assert shard_report.load_timings(path) == (seconds, 0.3, {})  # an older file: no deal
     assert shard_report.load_timings(tmp_path / "none.json") is None
 
 
@@ -1391,6 +1399,337 @@ def test_shards_of_a_selected_run_still_add_up(tmp_path):
 def test_the_recorded_timings_file_loads_and_covers_the_heavy_tests():
     loaded = shard_report.load_timings(shard_report.TIMINGS_FILE)
     assert loaded is not None, "tests/shard_timings.json is missing or not format 1"
-    seconds, default = loaded
+    seconds, default, files = loaded
     assert len(seconds) > 1000 and 0 < default < 1.0
     assert all(len(k) == 12 and v >= 1.0 for k, v in seconds.items())
+    assert len(files) > 1000 and all(len(k) == 12 and v >= 0 for k, v in files.items())
+
+
+# --- the deal: whole test files to shards, so a shard imports only its own -----------------------
+
+
+def _listing(config) -> list[str]:
+    return shard_report.list_test_files(
+        config.getini("testpaths"),
+        Path(ROOT),
+        Path(ROOT),
+        config.getini("python_files"),
+        config.getini("norecursedirs"),
+    )
+
+
+def _parts_of(shares) -> dict[str, list[int]]:
+    got: dict[str, list[int]] = {}
+    for share in shares:
+        for path, (parts, _) in share.items():
+            got.setdefault(path, []).extend(parts)
+    return {path: sorted(parts) for path, parts in got.items()}
+
+
+def test_the_deal_has_every_part_once_and_does_not_depend_on_the_order():
+    files = [f"tests/x/test_{k}.py" for k in range(40)]
+    key = shard_report.timing_key
+    seconds = {key(f): float(k % 9) for k, f in enumerate(files[2:], 2)}  # 0 and 1: no record
+    seconds |= {key(files[5]): 250.0, key(files[6]): 250.0, key(files[7]): 900.0}
+    shares = shard_report.deal(files, 6, seconds, whole={files[6]})
+    assert shares == shard_report.deal(files[::-1], 6, seconds, whole=[files[6]])
+    got = _parts_of(shares)
+    assert sorted(got) == sorted(files)
+    assert got.pop(files[5]) == [1, 2, 3, 4, 5]  # ceil(250 / 60) parts
+    assert got.pop(files[7]) == [1, 2, 3, 4, 5, 6]  # never more parts than shards
+    assert set(map(tuple, got.values())) == {(1,)}  # the marked heavy one is whole
+    # among equally loaded shards a part goes to one without a part of that file
+    alone = shard_report.deal([files[5]], 6, {key(files[5]): 250.0})
+    assert [files[5] in s for s in alone] == [True] * 5 + [False]
+    # nothing recorded and no time at all: still spread, not all on one shard
+    assert max(map(len, shard_report.deal(files, 4, {key(f): 0.0 for f in files}))) == 10
+
+
+@pytest.mark.static
+def test_the_deal_of_this_repository_is_even_over_48_shards(pytestconfig):
+    files = _listing(pytestconfig)
+    seconds = shard_report.load_timings(shard_report.TIMINGS_FILE)[2]
+    whole = {f for f in files if "shard_by_module" in Path(ROOT, f).read_text(encoding="utf-8")}
+    shares = shard_report.deal(files, 48, seconds, whole)
+    load = [
+        sum(
+            seconds.get(shard_report.timing_key(p), shard_report.NEW_FILE_SECONDS) * len(parts) / n
+            for p, (parts, n) in share.items()
+        )
+        for share in shares
+    ]
+    assert max(load) <= 1.1 * sum(load) / 48, sorted(load)
+    assert sorted(_parts_of(shares)) == files
+
+
+@pytest.mark.static
+def test_the_listing_the_deal_uses_has_every_test_file_of_the_repository(pytestconfig):
+    """A folder the listing passed over would be dealt to nobody, and nobody would notice."""
+    testpaths = pytestconfig.getini("testpaths")
+    proc = subprocess.run(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *testpaths],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        check=False,
+    )
+    if proc.returncode != 0:
+        pytest.skip("needs a git checkout")
+    in_git = sorted(
+        f
+        for f in set(proc.stdout.split("\0"))
+        if f
+        and any(fnmatch.fnmatch(Path(f).name, p) for p in pytestconfig.getini("python_files"))
+        and not any(
+            fnmatch.fnmatch(part, p)
+            for part in Path(f).parts[:-1]
+            for p in pytestconfig.getini("norecursedirs")
+        )
+    )
+    assert len(in_git) > 1000 and _listing(pytestconfig) == in_git
+
+
+def test_the_listing_follows_pytests_rules_for_folders_and_named_files(tmp_path):
+    for rel in (
+        "t/test_a.py", "t/b_test.py", "t/helper.py", "t/conftest.py", "t/sub/test_c.py",
+        "t/build/test_no.py", "t/.hidden/test_no.py", "t/__pycache__/test_no.py",
+        "t/env/test_no.py", "t/out/test_no.py", "t/test_skip.py", "t/globbed/test_no.py",
+        "t/odd.py",
+    ):  # fmt: skip
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("")
+    (tmp_path / "t" / "env" / "pyvenv.cfg").write_text("")
+    got = shard_report.list_test_files(
+        ["t", "t/odd.py"],
+        tmp_path,
+        tmp_path,
+        ["test_*.py", "*_test.py"],
+        [".*", "build"],
+        ignore=["t/out", "t/test_skip.py"],
+        ignore_glob=["*/globbed/*"],
+    )
+    assert got == ["t/b_test.py", "t/odd.py", "t/sub/test_c.py", "t/test_a.py"]
+
+
+def _marked(tests: int) -> str:
+    """A test file that leaves a marker beside it when it is imported."""
+    return (
+        "from pathlib import Path\n\nPath(__file__).with_suffix('.imported').touch()\n\n"
+        + "".join(f"def test_{k}():\n    pass\n\n" for k in range(tests))
+    )
+
+
+DEALT = {
+    "a__test_heavy": _marked(12),
+    "a__test_one": _marked(3),
+    "b__test_two": _marked(3),
+    "b__test_three": _marked(3),
+    "b__test_new": _marked(2),  # no record
+}
+DEALT_SECONDS = {
+    "a/test_heavy.py": 130.0,
+    "a/test_one.py": 40.0,
+    "b/test_two.py": 30.0,
+    "b/test_three.py": 20.0,
+}
+DEALT_TESTS = sorted(
+    f"{name.replace('__', '/')}.py::test_{k}"
+    for name, text in DEALT.items()
+    for k in range(text.count("def test_"))
+)
+
+
+def _file_timings(tmp_path, monkeypatch, files, tests=None):
+    key = shard_report.timing_key
+    path = tmp_path / "timings.json"
+    path.write_text(
+        json.dumps(
+            {
+                "format": 1,
+                "default": 0.1,
+                "seconds": {key(k): v for k, v in (tests or {}).items()},
+                "files": {key(k): v for k, v in files.items()},
+            }
+        )
+    )
+    monkeypatch.setenv("HNX_SHARD_TIMINGS", str(path))
+
+
+def _passed(proc) -> list[str]:
+    return re.findall(r"^PASSED (\S+)", proc.stdout, re.M)
+
+
+@pytest.mark.parametrize(
+    "workers", [(), ("-n", "2", "--dist", "loadfile", "--no-loadscope-reorder")]
+)
+def test_a_shard_imports_only_its_own_files_and_all_tests_run_once(tmp_path, monkeypatch, workers):
+    if workers:
+        _xdist()
+    _file_timings(tmp_path, monkeypatch, DEALT_SECONDS)
+    project, reports = tmp_path / "p", tmp_path / "reports"
+    project.mkdir()
+    reports.mkdir()
+    _project(project, **DEALT)
+    ran, imported = [], []
+    for i in (1, 2, 3):
+        proc = _pytest(project, f"--shard={i}/3", f"--shard-report={reports}/{i}.json", *workers)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        ran += _passed(proc)
+        markers = sorted(project.rglob("*.imported"))
+        imported.append({m.relative_to(project).with_suffix(".py").as_posix() for m in markers})
+        for m in markers:
+            m.unlink()
+        data = json.loads((reports / f"{i}.json").read_text())
+        assert imported[-1] == set(data["files"]), (i, data["files"])
+    assert sorted(ran) == DEALT_TESTS
+    assert [len(f) for f in imported] == [2, 2, 3], imported
+    assert all("a/test_heavy.py" in f for f in imported)  # three parts, one in each shard
+    rc, out = _merge(reports, "--groups", "{}.{}".format(*sys.version_info[:2]))
+    assert rc == 0, out
+
+
+@pytest.mark.parametrize(
+    "workers", [(), ("-n", "1", "--dist", "loadfile", "--no-loadscope-reorder")]
+)
+def test_a_shard_runs_its_heaviest_file_first(tmp_path, monkeypatch, workers):
+    if workers:
+        _xdist()
+    # per test: a 6 x 1 s, b 4 x 4 s, c 3 x 10 s, d 2 x 20 s; the heavier the file, the fewer tests
+    shape = {"a": (6, 1.0), "b": (4, 5.0), "c": (3, 10.0), "d": (2, 20.0)}
+    files = {f"x/test_{name}.py": n * secs for name, (n, secs) in shape.items()}
+    tests = {
+        f"x/test_{name}.py::test_{k}": secs for name, (n, secs) in shape.items() for k in range(n)
+    }
+    _file_timings(tmp_path, monkeypatch, files, tests)
+    project = {f"x__test_{name}": _marked(n) for name, (n, _) in shape.items()}
+    procs, reports = _shards(tmp_path, 2, *workers, **project)
+    assert all(p.returncode == 0 for p in procs), [p.stdout for p in procs]
+    for proc, names in zip(procs, (("d", "a"), ("c", "b")), strict=True):
+        want = [f"x/test_{name}.py::test_{k}" for name in names for k in range(shape[name][0])]
+        assert _passed(proc) == want
+    assert _merge(reports)[0] == 0
+
+
+def test_a_shard_with_no_file_or_an_ignored_one_still_adds_up(tmp_path, monkeypatch):
+    project = {"tests__roles__test_alpha": _marked(2), "tests__roles__test_beta": _marked(2)}
+    _file_timings(tmp_path, monkeypatch, {"tests/roles/test_alpha.py": 9.0})
+    monkeypatch.setitem(os.environ, sp.IGNORE_ENV, "")
+    env = {sp.IGNORE_ENV: '["tests/roles/test_beta.py"]'}
+    (tmp_path / "p").mkdir()
+    _project(tmp_path / "p", **project)
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    procs = [
+        _pytest(tmp_path / "p", f"--shard={i}/2", f"--shard-report={reports}/{i}.json", env=env)
+        for i in (1, 2)
+    ]
+    assert [p.returncode for p in procs] == [0, 0], [p.stdout + p.stderr for p in procs]
+    assert [len(_passed(p)) for p in procs] == [2, 0]
+    assert not list((tmp_path / "p").rglob("test_beta.imported"))
+    rc, out = _merge(reports)
+    assert rc == 0, out
+
+
+def test_a_named_test_and_timings_without_files_collect_everything(tmp_path, monkeypatch):
+    _file_timings(tmp_path, monkeypatch, DEALT_SECONDS)
+    (tmp_path / "p").mkdir()
+    _project(tmp_path / "p", **DEALT)
+    report = tmp_path / "r.json"
+    proc = _pytest(
+        tmp_path / "p", "--shard=1/1", f"--shard-report={report}", "a/test_one.py::test_1"
+    )
+    assert proc.returncode == 0 and "deal" not in json.loads(report.read_text()), proc.stdout
+    ran = []
+    for i in (1, 2):
+        proc = _pytest(
+            tmp_path / "p", f"--shard={i}/2", f"--shard-report={report}", "a/test_one.py::test_1"
+        )
+        assert proc.returncode in (0, 5), proc.stdout + proc.stderr
+        assert "deal" not in json.loads(report.read_text())
+        ran += _passed(proc)
+    assert ran.count("a/test_one.py::test_1") == 1
+    _file_timings(tmp_path, monkeypatch, {})
+    proc = _pytest(tmp_path / "p", "--shard=1/2", f"--shard-report={report}")
+    assert "deal" not in json.loads(report.read_text())
+    assert len(list((tmp_path / "p").rglob("*.imported"))) == len(DEALT)
+
+
+def test_a_shard_refuses_a_listing_with_no_test_file(tmp_path, monkeypatch):
+    _file_timings(tmp_path, monkeypatch, DEALT_SECONDS)
+    (tmp_path / "p").mkdir()
+    _project(tmp_path / "p", helper="X = 1\n")
+    proc = _pytest(tmp_path / "p", "--shard=1/2")
+    assert proc.returncode == pytest.ExitCode.USAGE_ERROR, proc.stdout + proc.stderr
+    assert "no test file found" in proc.stderr
+
+
+def test_the_merge_refuses_dealt_shards_that_do_not_add_up(tmp_path, monkeypatch):
+    _file_timings(tmp_path, monkeypatch, DEALT_SECONDS)
+    procs, reports = _shards(tmp_path, 3, **DEALT)
+    assert all(p.returncode == 0 for p in procs), [p.stdout for p in procs]
+    assert _merge(reports)[0] == 0
+    good = {i: (reports / f"{i}.json").read_text() for i in (1, 2, 3)}
+    heavy = "a/test_heavy.py"
+
+    def merged(change):
+        data = {i: json.loads(text) for i, text in good.items()}
+        change(data)
+        for i, d in data.items():
+            (reports / f"{i}.json").write_text(json.dumps(d))
+        return _merge(reports)
+
+    def drop_tests(report, path, keep=0):
+        mine = [n for n in report["selected"] if n.startswith(path + "::")]
+        for name in ("selected", "ran"):
+            report[name] = [n for n in report[name] if n not in mine[keep:]]
+
+    def part(shard, parts):
+        def change(d):
+            d[shard]["files"][heavy][0] = parts
+
+        return change
+
+    def lost_file(d):
+        del d[3]["files"]["b/test_new.py"]
+        drop_tests(d[3], "b/test_new.py")
+
+    def stray(d):
+        del d[3]["files"]["b/test_new.py"]
+
+    def old_way(d):
+        del d[3]["deal"], d[3]["files"]
+
+    cases = [
+        (part(2, []), f"{heavy}: of [3] parts, missing [2]"),
+        (part(1, [1, 2]), f"{heavy}: of [3] parts, missing [], in two shards [2]"),
+        (lambda d: d[2].update(deal="0" * 64), "000000000000 in shards [2]"),
+        (lambda d: d[2]["files"][heavy].__setitem__(2, 11), f"{heavy}: the shards collected diff"),
+        (lambda d: d[2]["files"][heavy].__setitem__(2, None), f"{heavy}: shard 2/3 was dealt it"),
+        (lambda d: drop_tests(d[2], heavy, keep=3), f"{heavy}: shards [1, 2, 3] kept 11 tests"),
+        (lost_file, "do not make up the deal"),
+        (stray, "b/test_new.py: shard 3/3 kept tests of it, but was not dealt it"),
+        (old_way, "shards [3] collected everything"),
+    ]
+    for change, problem in cases:
+        rc, out = merged(change)
+        assert rc == 1 and problem in out, (problem, out)
+
+
+def test_a_dealt_file_that_something_else_left_out_turns_the_merge_red(tmp_path, monkeypatch):
+    _file_timings(tmp_path, monkeypatch, DEALT_SECONDS)
+    conftest = 'collect_ignore = ["a/test_one.py"]\n'
+    procs, reports = _shards(tmp_path, 3, conftest=conftest, **DEALT)
+    assert [p.returncode for p in procs] == [0, 0, 0], [p.stdout for p in procs]
+    rc, out = _merge(reports)
+    assert rc == 1 and "a/test_one.py: shard" in out and "never collected it" in out, out
+
+
+@pytest.mark.static
+def test_every_sharded_xdist_run_keeps_the_order_of_the_files():
+    seen = 0
+    for rel in (".github/workflows/ci.yml", ".github/workflows/nightly.yml", "Makefile"):
+        text = " ".join(Path(ROOT, rel).read_text(encoding="utf-8").split())
+        for found in re.finditer(r"--dist loadfile(.{0,200}?)--shard ", text):
+            seen += 1
+            assert "--no-loadscope-reorder" in found[1], rel
+    assert seen == 3
