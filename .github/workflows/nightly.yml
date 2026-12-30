@@ -272,7 +272,7 @@ jobs:
           sh "$(id -u)" "$(id -g)"
           python -m pytest -q -m "not live and not experimental and not perf"
           --deselect tools/tests/test_coverage_floor.py::test_this_repo_meets_the_floor
-          -n auto --dist loadfile
+          -n auto --dist loadfile --no-loadscope-reorder
           --shard "$SHARD/8" --shard-report "$RUNNER_TEMP/shard.json"
 
   # The wall-clock performance tests (marker `perf`): linear-time parses and scans with a bound in

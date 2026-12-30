@@ -309,7 +309,8 @@ jobs:
           cat "$out" >> "$GITHUB_OUTPUT"
 
   # The suite in HNX_TEST_SHARDS shards (the repository variable; 48 unless set), on one Python (3.13): each job runs one Nth of the collected
-  # tests, dealt out by recorded seconds (tests/shard_report.py), and test-ok below proves from their
+  # tests: whole test files dealt out by recorded seconds (tests/shard_report.py), so a shard imports only its own
+  # files, and test-ok below proves from their
   # reports that together they ran every test exactly once and that each suite's summed time kept
   # under twice its budget (over the budget is a warning).  Run whole, the pytest took 34.5 min on a runner (2026-10-25); tests/roles
   # (ansible-playbook per case) is ~85% of the time.  Roles' first runs are prefetched per shard, so
@@ -320,12 +321,12 @@ jobs:
   # minute, not eight.  The hash split left a spread too (2026-12-21, run 50736865962: the 48 shards'
   # test seconds ran 400-1183, mean 737, and a shard's pytest step followed them, r = 0.97).  Of that
   # spread about a quarter is the split (the same shard's seconds in two runs correlate at 0.5) and the
-  # rest is the runner (the same equal-weight shards took 504-1023 s), so the tests are dealt out by
+  # rest is the runner (the same equal-weight shards took 504-1023 s), so the split is by
   # recorded seconds (tests/shard_timings.json, tests/shard_report.py), and the shards were 96 for a while
   # (2026-12-21), so that the runner's factor multiplied half the work.  The count is now the variable
   # HNX_TEST_SHARDS, 48 unless set, weighed against the hosted job cap (docs/ci-capacity.md).  A shard has a
-  # floor that more shards cannot cut: about a minute of setup, and the collection of the whole
-  # suite in each of its xdist workers.
+  # floor that more shards cannot cut: about a minute of setup.  Collecting the whole suite in each xdist
+  # worker was part of it until 2026-12-30 (run 52840572364: median 212 s before a shard's first test).
   # A selected run (the lane job's select step) has fewer tests, so fewer shards have work: shard n
   # runs when n <= needs.lane.outputs.shards and is one of that many (`--shard n/shards`); a
   # higher one skips every step and reports success, so the 48 check names are always there.
@@ -408,7 +409,8 @@ jobs:
       # -n auto: one pytest-xdist worker per CPU of the runner (4 hosted, 8+ on the pool's job VMs),
       # --dist loadfile: a test file runs whole in one worker, so a module-scoped fixture is built once
       # (tests/suite_policy.py adds the workers' timings up, so budgets and the shard report mean what
-      # they did serially)
+      # they did serially); --no-loadscope-reorder: files are handed out heaviest first, as the shard
+      # sorted them, not the ones with most tests first
       - if: matrix.shard <= fromJSON(needs.lane.outputs.shards)
         env:
           HNX_REQUIRE_GO: ${{ matrix.python.go && '1' || '' }}
@@ -435,7 +437,7 @@ jobs:
           sh "$(id -u)" "$(id -g)"
           python -m pytest -q -m "not live and not experimental and not static and not perf"
           --deselect tools/tests/test_coverage_floor.py::test_this_repo_meets_the_floor
-          -n auto --dist loadfile
+          -n auto --dist loadfile --no-loadscope-reorder
           --shard "$SHARD/$SHARDS" --shard-report "$RUNNER_TEMP/shard.json"
       # one lost upload (ECONNRESET) would cost the whole shard again: a second try, only for the upload
       - id: report

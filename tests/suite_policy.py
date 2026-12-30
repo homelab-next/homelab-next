@@ -52,11 +52,18 @@ in the past fails the test ("quarantine expired"), and a date more than ``quaran
 (default 90) ahead is refused, so a quarantine cannot be parked forever.  ``HNX_TODAY``
 (``YYYY-MM-DD``) overrides today's date for the plugin's own tests.
 
-**Shards.**  ``--shard I/N`` runs the I-th of N parts of the collected tests (by node id hash), and
+**Shards.**  ``--shard I/N`` runs the I-th of N parts of the suite.  With recorded seconds per test
+file, the test files under the arguments are listed without importing them and dealt out
+(``tests/shard_report.py``), and a shard leaves the files of the others out of the collection, so it
+imports only its own; a file split into parts is collected by each shard that holds one.  The kept
+tests run heaviest file first (CI passes ``--no-loadscope-reorder`` so xdist keeps that order).
+With no recorded files, or when a single test is named (``::``), every shard collects everything
+and keeps its tests by node id hash or recorded seconds.
 ``--shard-report FILE`` writes what the shard collected, ran and timed; CI runs the suite as N such
 jobs and ``python -m tests.shard_report`` proves from their reports that together they ran every
 test once and that each suite's summed time is within its budget (``tests/shard_report.py``).
-A module marked ``pytestmark = pytest.mark.shard_by_module`` goes to one shard whole (its tests
+A module marked ``pytestmark = pytest.mark.shard_by_module`` goes to one shard whole (a file
+whose text names the mark is never split, and in the collect-everything split its tests
 are keyed by the module's path, not their own node ids), so a heavy module-scoped fixture it
 shares (a wheel build, a venv) is built once in all, not once in each shard that draws one of
 its tests and summed into the budget that many times.  Mark only a module whose shared setup
@@ -67,7 +74,7 @@ out of the collection: CI sets it on a pull request to the role and module tests
 cannot affect (``tools/test_selection.py`` decides, and states the rules; ci.yml's lane job runs
 it).  Only a ``test_*.py`` directly under ``tests/roles`` or ``tests/modules`` may be named;
 anything else stops the session at start, so the variable cannot quietly drop another suite.
-Every shard of a run gets the same list, so they still collect the same tests and the merge's
+Every shard of a run gets the same list, so they deal the same files and the merge's
 proof (each collected test ran exactly once) holds for what was selected.
 """
 
@@ -130,7 +137,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption(
         "--suite-times", action="store_true", help="print the per-suite time against its budget"
     )
-    parser.addoption("--shard", metavar="I/N", help="run every N-th collected test from the I-th")
+    parser.addoption("--shard", metavar="I/N", help="run the I-th of N parts of the suite")
     parser.addoption("--shard-report", metavar="FILE", help="write this shard's report (JSON)")
 
 
@@ -204,16 +211,61 @@ def check_quarantine(kwargs: dict, today: date, max_days: int) -> str | None:
 
 
 def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool | None:
-    """Leaves out the files ``HNX_TEST_IGNORE`` names (a change-aware run); None for the rest,
-    so every other rule about what is collected stays as it is."""
-    ignore = _state(config)["ignore"]
-    if not ignore:
+    """Leaves out the files ``HNX_TEST_IGNORE`` names (a change-aware run) and, in a shard that was
+    dealt files, the test files of the other shards; None for the rest, so every other rule about
+    what is collected stays as it is."""
+    st = _state(config)
+    ignore, dealt = st["ignore"], st["deal"]
+    if not ignore and dealt is None:
         return None
     try:
         rel = Path(collection_path).resolve().relative_to(Path(config.rootpath).resolve())
     except ValueError:
         return None
-    return True if rel.as_posix() in ignore else None
+    path = rel.as_posix()
+    if path in ignore:
+        return True
+    if dealt is not None and path in dealt["listed"] and path not in dealt["mine"]:
+        return True
+    return None
+
+
+def _timings(count: int) -> tuple | None:
+    """The recorded seconds, for a run of more than one shard."""
+    path = Path(os.environ.get("HNX_SHARD_TIMINGS") or shard_report.TIMINGS_FILE)
+    return shard_report.load_timings(path) if count > 1 else None
+
+
+def _deal(
+    config: pytest.Config, index: int, count: int, timings: tuple | None, ignore: frozenset[str]
+) -> dict | None:
+    """This shard's share of the test files, or None when every shard has to collect everything:
+    one shard, no recorded files, or a single test named."""
+    if timings is None or not timings[2] or any("::" in str(a) for a in config.args):
+        return None
+    listed = shard_report.list_test_files(
+        config.args,
+        config.invocation_params.dir,
+        config.rootpath,
+        config.getini("python_files"),
+        config.getini("norecursedirs"),
+        config.getoption("ignore") or (),
+        config.getoption("ignore_glob") or (),
+    )
+    files = [f for f in listed if f not in ignore]
+    if not files:
+        raise pytest.UsageError(f"--shard: no test file found under {list(config.args)}")
+    whole = {
+        f
+        for f in files
+        if SHARD_BY_MODULE in (config.rootpath / f).read_text(encoding="utf-8", errors="replace")
+    }
+    shares = shard_report.deal(files, count, timings[2], whole)
+    return {
+        "digest": shard_report.deal_digest(dict(enumerate(shares, 1))),
+        "mine": shares[index - 1],
+        "listed": frozenset(files),
+    }
 
 
 def _reason(longrepr: object) -> str:
@@ -249,6 +301,8 @@ def pytest_configure(config: pytest.Config) -> None:
         ignore = ignored_files()
     except ValueError as exc:
         raise pytest.UsageError(str(exc)) from None
+    timings = _timings(count)
+    dealt = _deal(config, index, count, timings, ignore)
     default = float(config.getini("suite_budget_default"))
     scale = float(os.environ.get("HNX_SUITE_BUDGET_SCALE", "1") or "1")
     if getattr(config.option, "numprocesses", None) or is_xdist_worker(config):
@@ -271,6 +325,10 @@ def pytest_configure(config: pytest.Config) -> None:
         "over": [],
         "quarantined": [],
         "shard": (index, count),
+        "timings": timings,
+        "deal": dealt,
+        "files": {},
+        "seen": set(),
         "collected": None,
         "selected": [],
         "ran": [],
@@ -318,9 +376,11 @@ def merge_worker_state(st: dict, out: dict) -> None:
     if out["collected"] is not None:
         if st["collected"] is None:
             st["collected"], st["selected"] = list(out["collected"]), list(out["selected"])
+            st["files"] = out.get("files") or {}
         else:
             st["collected_disagree"] = st.get("collected_disagree", False) or (
                 sorted(st["collected"]) != sorted(out["collected"])
+                or st["files"] != (out.get("files") or {})
             )
             have = set(st["selected"])
             st["selected"].extend(n for n in out["selected"] if n not in have)
@@ -617,24 +677,71 @@ class _Shard:
     def __init__(self, config: pytest.Config):
         self.config = config
 
+    def pytest_collectstart(self, collector: pytest.Collector) -> None:
+        if isinstance(collector, pytest.Module):
+            _state(self.config)["seen"].add(shard_report.file_of(collector.nodeid))
+
     @pytest.hookimpl(trylast=True)  # after -m, -k and --deselect have dropped theirs
     def pytest_collection_modifyitems(self, items: list[pytest.Item]) -> None:
         st = _state(self.config)
         index, count = st["shard"]
         nodeids = [item.nodeid for item in items]
-        path = Path(os.environ.get("HNX_SHARD_TIMINGS") or shard_report.TIMINGS_FILE)
-        timings = shard_report.load_timings(path) if count > 1 else None
+        keys = [shard_key(item) for item in items]
         weights = None
-        if timings is not None:  # the recorded seconds: shards of near equal time, not of count
-            seconds, default = timings
-            weights = [seconds.get(shard_report.timing_key(i.nodeid), default) for i in items]
-        keep = shard_report.select([shard_key(item) for item in items], index, count, weights)
+        if (
+            st["timings"] is not None
+        ):  # the recorded seconds: shards of near equal time, not of count
+            seconds, default, _ = st["timings"]
+            weights = [seconds.get(shard_report.timing_key(n), default) for n in nodeids]
+        if st["deal"] is None:
+            keep = shard_report.select(keys, index, count, weights)
+        else:
+            keep = _keep_of_dealt(st, nodeids, keys, weights)
         st["collected"] = nodeids
         st["selected"] = [n for n, k in zip(nodeids, keep, strict=True) if k]
         dropped = [item for item, k in zip(items, keep, strict=True) if not k]
         if dropped:
             self.config.hook.pytest_deselected(items=dropped)
             items[:] = [item for item, k in zip(items, keep, strict=True) if k]
+        if st["deal"] is not None:
+            _heaviest_file_first(items, [w for w, k in zip(weights, keep, strict=True) if k])
+
+
+def _keep_of_dealt(
+    st: dict, nodeids: list[str], keys: list[str], weights: list[float]
+) -> list[bool]:
+    """Which of the collected tests a shard that was dealt files keeps, and what it reports for each
+    of its files.  A test of a file the listing does not have is kept, and the merge names the file."""
+    mine, listed = st["deal"]["mine"], st["deal"]["listed"]
+    in_file: dict[str, list[int]] = {}
+    for i, nodeid in enumerate(nodeids):
+        in_file.setdefault(shard_report.file_of(nodeid), []).append(i)
+    keep = [path not in listed for path in map(shard_report.file_of, nodeids)]
+    for path, (parts, n) in mine.items():
+        at = in_file.get(path, [])
+        for part in parts:
+            picked = shard_report.select([keys[i] for i in at], part, n, [weights[i] for i in at])
+            for i, k in zip(at, picked, strict=True):
+                keep[i] = keep[i] or k
+        seen = path in st["seen"]  # None: the file was never collected, and the merge says so
+        st["files"][path] = [
+            parts,
+            n,
+            len(at) if seen else None,
+            shard_report.digest(nodeids[i] for i in at) if seen else None,
+        ]
+    return keep
+
+
+def _heaviest_file_first(items: list[pytest.Item], weights: list[float]) -> None:
+    """Orders the kept tests by file, the file with the most recorded seconds here first (xdist
+    hands the files out in this order); within a file the order stays."""
+    paths = [shard_report.file_of(item.nodeid) for item in items]
+    load: dict[str, float] = {}
+    for path, weight in zip(paths, weights, strict=True):
+        load[path] = load.get(path, 0.0) + weight
+    order = sorted(range(len(items)), key=lambda i: (-load[paths[i]], paths[i]))
+    items[:] = [items[i] for i in order]
 
 
 class _Workers:
@@ -664,8 +771,18 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus) -> None:
             "quarantined": st["quarantined"],
             "collected": st["collected"],
             "selected": st["selected"],
+            "files": st["files"],
         }
         return
+    dealt = st["deal"]
+    if (
+        dealt is not None
+        and session.exitstatus == pytest.ExitCode.NO_TESTS_COLLECTED
+        and st["collected"] is not None
+        and len(st["files"]) == len(dealt["mine"])
+        and all(entry[2] is not None for entry in st["files"].values())
+    ):  # its files hold no test for this run: the merge checks that file by file
+        session.exitstatus = pytest.ExitCode.OK
     spent = [(suite, _work(st, suite), _budget(st, suite)) for suite in sorted(st["times"])] + [
         (f"{suite} (shared fixture setup)", secs, _shared_budget(st, suite))
         for suite, secs in sorted(st["shared"].items())
@@ -693,6 +810,8 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus) -> None:
             default_budget=st["default"] * st["scale"],
             exitstatus=int(session.exitstatus),
             durations=st["durations"],
+            deal=None if dealt is None else dealt["digest"],
+            files=st["files"],
         )
         Path(out).write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
 
