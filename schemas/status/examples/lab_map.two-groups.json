@@ -1,0 +1,14 @@
+{
+  "schema": "homelabnext.status.lab-map/1",
+  "title": "Live lab map",
+  "measured_by": ["metrics-targets"],
+  "groups": [
+    {"title": "Front door and core", "short": "Core", "network": "net-a", "machines": [
+      {"name": "node-a", "about": "Control plane", "programs": ["Broker", "Status hub"]},
+      {"name": "node-b", "short": "b"}
+    ]},
+    {"title": "Research", "machines": [{"name": "node-c", "planned": true}]}
+  ],
+  "places": {"scheduled-jobs": ["node-a"], "account-usage": []},
+  "notes": [{"machine": "node-b", "without": "job-runs", "text": "Reports no scheduled jobs yet"}]
+}

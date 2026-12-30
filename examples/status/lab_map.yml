@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Lab map page's layout for the example registry (schemas/status/lab_map,
+# `hnx status serve --lab-map`): the machines, in the order they stand around the circle.
+schema: homelabnext.status.lab-map/1
+title: Live lab map
+groups:
+  - title: Front door
+    network: DMZ
+    machines:
+      - {name: edge-core, short: edge, programs: [Proxy, Sign-in proxy]}
+      - {name: dns-core, short: dns, programs: [DNS]}
+  - title: Core
+    machines:
+      - {name: idp-core, short: idp, programs: [Identity]}
+      - {name: secrets-core, short: secrets, programs: [Secret store]}
+      - {name: mon-core, short: mon, about: Watching, programs: [Status hub, Metrics, Notify]}
+      - {name: runtime-core, short: runtime, programs: [Orchestrator, Automation]}
+  - title: Data
+    machines:
+      - {name: lake-core, short: lake, programs: [Objects, Catalog, Query, Records]}
+      - {name: bus-core, short: bus, programs: [Events]}
+      - {name: infer-core, short: models, programs: [Inference, Gateway]}
+      - {name: spare-01, planned: true}
