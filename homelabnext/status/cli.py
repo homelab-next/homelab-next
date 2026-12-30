@@ -28,6 +28,7 @@
     hnx status sender --socket PATH --hub-user NAME --broker-socket PATH --ledger FILE
                       [--state FILE] [--views FILE] [--registry FILE] [--max-per-hour N]
                       [--hold-s S] [--action NAME]
+    hnx status memory-reader --config FILE --socket PATH --hub-user NAME
     hnx status probe-tls --address ADDR [--port N] --host-header NAME --server-cert FILE
                          --server-name NAME [--client-cert FILE --client-key FILE]
     hnx status ingest --agents FILE [--registry FILE] [--bind HOST] [--port N] [--publish-to URL]
@@ -178,7 +179,7 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
     sub = ap.add_subparsers(
         dest="cmd",
         required=True,
-        metavar="{sources,catalog,views,collect,render,serve,ingest,sender,probe-tls,rfi-feed}",
+        metavar="{sources,catalog,views,collect,render,serve,ingest,sender,memory-reader,probe-tls,rfi-feed}",
     )
 
     def agents_opt(p, *, required=False):
@@ -414,6 +415,11 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
     )
     p.add_argument("--sender-ledger", help="the sender's ledger, read to say what was sent")
     p.add_argument(
+        "--memory-reader-socket",
+        help="the socket of the memory reader: serve the read-only page /memory to the approver "
+        "group (needs approvals: in --agents)",
+    )
+    p.add_argument(
         "--sender-max-per-hour",
         type=int,
         default=6,
@@ -633,6 +639,14 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         help="sender: tell the agent that the item's page shows what it writes down (set it with "
         "serve's --agent-answers)",
     )
+    p = sub.add_parser(
+        "memory-reader",
+        help="ask one other machine for a page of memory entries for the hub (a Unix socket only "
+        "the hub's user is answered on; docs/status.md, 'The memory reader')",
+    )
+    p.add_argument("--config", required=True, help="the other machine and the key: a JSON file")
+    p.add_argument("--socket", required=True, help="the socket to listen on")
+    p.add_argument("--hub-user", required=True, help="the one user answered (a name or a uid)")
     argv = sys.argv[1:] if argv is None else list(argv)
     if (
         argv and argv[0] == "rfi-feed"
@@ -649,6 +663,8 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         return 2 if exc.code else 0
     if args.cmd == "probe-tls":
         return _probe_tls(args)
+    if args.cmd == "memory-reader":
+        return _memory_reader(args)
     try:
         reg = load(args.registry)
     except RegistryError as exc:
@@ -886,6 +902,7 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
             approvals=approvals,
             settings=settings,
             sender=sender,
+            memory=_memory_site(args, approvals),
             maps=maps,
             hud=hud,
             lab_map=_lab_map_site(args, hud, reg),
@@ -1225,6 +1242,22 @@ def _send_site(args, specs, views, approvals, orchestration, agents, dismissals=
     )
 
 
+def _memory_site(args, approvals):
+    """The memory page, with ``--memory-reader-socket``; without the Approvals page's door there is
+    none, and that is said."""
+    if not args.memory_reader_socket:
+        return None
+    if approvals is None:
+        print(
+            "hnx status serve: --memory-reader-socket: no /memory without approvals: in --agents",
+            file=sys.stderr,
+        )
+        return None
+    from .memory_page import MemorySite
+
+    return MemorySite(approvals, args.memory_reader_socket)
+
+
 def _names(reg, guests, registers):
     """The plain names of the signed-in pages: hosts from the registry, guests from ``--guests``,
     criteria from the ``--registers`` page (read per page: the register changes under us)."""
@@ -1377,6 +1410,36 @@ def _sender(args, specs, clock: Callable[[], float]) -> int:
         pass
     except (OSError, StateError) as exc:
         print(f"hnx status sender: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
+def _memory_reader(args) -> int:
+    import logging
+    import pwd
+
+    from homelabnext.broker.server import supported
+
+    from .memory_reader import MemoryReader, load_config, serve
+
+    if not supported():
+        print("hnx status memory-reader: needs SO_PEERCRED (Linux)", file=sys.stderr)
+        return 2
+    try:
+        user = args.hub_user
+        hub_uid = int(user) if user.isdigit() else pwd.getpwnam(user).pw_uid
+    except KeyError:
+        print(f"hnx status memory-reader: no such user {args.hub_user!r}", file=sys.stderr)
+        return 2
+    logging.basicConfig(level=logging.INFO, format="hnx status memory-reader: %(message)s")
+    try:
+        reader = MemoryReader(load_config(args.config))
+        with sigterm_ends_at_once():
+            serve(reader, args.socket, hub_uid)
+    except KeyboardInterrupt:
+        pass
+    except (OSError, ValueError) as exc:
+        print(f"hnx status memory-reader: {exc}", file=sys.stderr)
         return 2
     return 0
 

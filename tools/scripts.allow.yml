@@ -146,6 +146,7 @@ uncalled:
   memory-files-index: *memory-files
   memory-files-cli: *memory-files
   memory-files-screen: *memory-files
+  memory-files-page: *memory-files
 
 # checks that no invariants criterion runs
 not_in_runner:

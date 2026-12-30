@@ -300,7 +300,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
     ),
     "status": (
         "the status hub: sources (the menu)|catalog|views|collect|render|serve|ingest|probe-tls|rfi-feed|"
-        "sender (sends an agent to an item)",
+        "sender (sends an agent to an item)|memory-reader (asks a machine for memory entries)",
         lambda a: importlib.import_module("homelabnext.status.cli").main(a),
     ),
     "publishing": (

@@ -5,7 +5,7 @@
 #   kind: tool
 #   purpose: Fold the per-PR fragments in changelog.d/ into the [Unreleased] section of CHANGELOG.md and delete them.
 #   owner: maintainers
-#   trigger: [make:changelog-compile]
+#   trigger: [make:changelog-compile, script:check-changelog]
 #   inputs: the fragment files of the changelog.d directory, and CHANGELOG.md
 #   outputs: the updated CHANGELOG.md; the folded fragments are removed; one line per fragment on stdout
 #   exit:

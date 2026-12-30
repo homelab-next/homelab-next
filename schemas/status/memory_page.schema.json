@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/status/memory_page/1.0",
+  "x-draft": "the answer of the memory-files command page, for a hub page that ADR-0070 (proposed) describes; not frozen until that page has run for real",
+  "title": "A page of memory entries",
+  "description": "What `python -m hnx_modules.memory_files page` prints for one request (modules/memory-files/docs/page.md). It holds text of memory: a reader keeps it in memory only, draws every string as untrusted text, and writes none of it to a file or a log.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "want", "indexed_at", "note", "counts", "unreadable_sources", "changed", "cut", "entries"],
+  "properties": {
+    "schema": {"const": "homelabnext.memory_page/1"},
+    "want": {"enum": ["marked", "all", "taken-out"], "description": "The word of the request."},
+    "indexed_at": {"type": "string", "format": "date-time", "description": "When the scan made the index."},
+    "note": {"type": "string", "maxLength": 200, "description": "The module's line about the marks: not calibrated."},
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Of the whole index, whatever was asked for.",
+      "required": ["entries", "marked", "always_loaded", "in_several_places", "other_version", "files_left_out"],
+      "properties": {
+        "entries": {"$ref": "#/$defs/count", "description": "Distinct entries, headings and entries under 20 characters not counted."},
+        "marked": {"$ref": "#/$defs/count", "description": "Entries with a mark other than belongs."},
+        "always_loaded": {"$ref": "#/$defs/count"},
+        "in_several_places": {"$ref": "#/$defs/count", "description": "Entries that stand in two or more files."},
+        "other_version": {"$ref": "#/$defs/count", "description": "Entries whose mark is of an older question only; their label is null."},
+        "files_left_out": {"$ref": "#/$defs/count", "description": "Files the scan did not take (too large, binary and so on)."}
+      }
+    },
+    "unreadable_sources": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/source"},
+      "description": "Sources that were not read whole, by the scan or now: the answer may miss entries."
+    },
+    "changed": {"$ref": "#/$defs/count", "description": "Entries asked for that no file holds as scanned: left out."},
+    "cut": {"$ref": "#/$defs/count", "description": "Entries left out from the end to stay under page_max_bytes."},
+    "entries": {"type": "array", "items": {"$ref": "#/$defs/entry"}, "description": "What to look at first, first."}
+  },
+  "$defs": {
+    "count": {"type": "integer", "minimum": 0},
+    "source": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$(?!\\n)"},
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "kind", "chars", "always_loaded", "places", "text"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[0-9a-f]{16}$(?!\\n)", "description": "The keyed hash of the entry: the same words give the same id."},
+        "label": {"type": ["string", "null"], "maxLength": 64, "description": "What the screen said; person means no confident answer; null means not asked."},
+        "kind": {"enum": ["frontmatter", "item", "row", "code", "paragraph"]},
+        "chars": {"$ref": "#/$defs/count", "description": "Characters of text."},
+        "always_loaded": {"type": "boolean"},
+        "places": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/place"}},
+        "text": {"type": "string", "description": "As the first place holds it now."}
+      }
+    },
+    "place": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "file", "start", "end"],
+      "properties": {
+        "source": {"$ref": "#/$defs/source"},
+        "file": {"type": "string", "minLength": 1, "description": "Relative to the source's folder; a file the configuration names by itself has its name only."},
+        "start": {"type": "integer", "minimum": 1},
+        "end": {"type": "integer", "minimum": 1},
+        "managed_by": {"type": "string", "description": "A deploy writes this file: where its source is kept."}
+      }
+    }
+  }
+}

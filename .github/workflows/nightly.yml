@@ -291,6 +291,23 @@ jobs:
       - name: the perf tests, serially
         run: python -m pytest -q -rs -m "perf and not live and not experimental"
 
+  # ADR-0046 step 9: fail when CHANGELOG.md's newest release section is more than 28 days old.
+  # Nightly only: it goes red here, it pages nobody and blocks no pull request. It has no
+  # entry-count trigger: about 25 entries a day would cross any small count every few days.
+  changelog-cadence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/python-deps
+        with:
+          python-version: "3.13"
+          extras: core
+      - name: the newest release section of CHANGELOG.md is at most 28 days old
+        run: make changelog-cadence PY=python
+
   in-house-revisit:
     runs-on: ubuntu-latest
     permissions:

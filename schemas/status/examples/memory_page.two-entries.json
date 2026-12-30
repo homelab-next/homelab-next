@@ -1,0 +1,40 @@
+{
+  "schema": "homelabnext.memory_page/1",
+  "want": "marked",
+  "indexed_at": "2026-01-02T03:04:05+00:00",
+  "note": "not calibrated: a mark is a hint, nothing acts on it",
+  "counts": {
+    "entries": 12,
+    "marked": 2,
+    "always_loaded": 3,
+    "in_several_places": 1,
+    "other_version": 0,
+    "files_left_out": 0
+  },
+  "unreadable_sources": [],
+  "changed": 0,
+  "cut": 0,
+  "entries": [
+    {
+      "id": "3f9a1c0b7d2e4a58",
+      "label": "person",
+      "kind": "item",
+      "chars": 49,
+      "always_loaded": true,
+      "places": [{"source": "session", "file": "MEMORY.md", "start": 3, "end": 3}],
+      "text": "- the printer on the second floor needs a restart"
+    },
+    {
+      "id": "b81d55e09c64f2a7",
+      "label": "copied",
+      "kind": "paragraph",
+      "chars": 40,
+      "always_loaded": false,
+      "places": [
+        {"source": "agents", "file": "dns-watcher/backups.md", "start": 8, "end": 8},
+        {"source": "deployed", "file": "CLAUDE.md", "start": 3, "end": 3, "managed_by": "the repository that deploys it"}
+      ],
+      "text": "Always run the linter before committing."
+    }
+  ]
+}

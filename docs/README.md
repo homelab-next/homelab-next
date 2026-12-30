@@ -67,7 +67,7 @@ generated and checked the same way.
 
 ## Decisions, status and scripts
 
-- [Status hub](status.md) ([[status]]): <!-- hnx:gen:summary:status.md -->The status hub, read-only but for a few writes: sources, views, collector, mTLS edge, Approvals, messages, registers, phone app, sending an agent and Dismiss.<!-- /hnx:gen -->
+- [Status hub](status.md) ([[status]]): <!-- hnx:gen:summary:status.md -->The status hub, read-only but for a few writes: sources, collector, mTLS edge, Approvals, messages, registers, phone app, send an agent, memory page.<!-- /hnx:gen -->
 - [Status source catalog](status/sources.md) ([[status/sources|status sources]]): <!-- hnx:gen:summary:status/sources.md -->The status hub menu: every status source a service offers, with its module, kind, interval, stale-after window and what it reports.<!-- /hnx:gen -->
 - [Architecture decision log](adr/README.md) ([[adr/README|ADRs]]): <!-- hnx:gen:summary:adr/README.md -->Index of the architecture decision log: how ADRs are numbered and checked, with a one-line entry per decision.<!-- /hnx:gen -->
 - [Code we maintain ourselves](in-house.md) ([[in-house]]): <!-- hnx:gen:summary:in-house.md -->The security-relevant code this repository maintains itself, one row each: owner, why, the alternative, its tests and when to decide again.<!-- /hnx:gen -->

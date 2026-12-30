@@ -26,3 +26,5 @@ egress: none
 contributes:
   docs:
     - file: README.md
+    - file: docs/page.md
+    - file: docs/screen.md

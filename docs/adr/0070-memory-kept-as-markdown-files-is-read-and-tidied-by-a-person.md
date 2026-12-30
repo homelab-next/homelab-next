@@ -1,9 +1,9 @@
 ---
 summary: A feature module copied in part from AMNESIA reads memory kept as markdown files; it only marks, and a person approves every take-out.
-summary_of: outline:sha256:cb0620cbc3cc9b8a
+summary_of: outline:sha256:070a326b7b19b71f
 build: partly
-build_done: 2
-build_total: 8
+build_done: 5
+build_total: 10
 ---
 # ADR-0070: Memory kept as markdown files is read and tidied by a person
 
@@ -90,12 +90,27 @@ a folder.
     - No automatic removal at write time. No enforce mode exists in the copied code.
     - No write over a file that changed since it was read.
 
+### The page on the hub (proposed, not decided by the operator)
+
+These points come from the design of the page. They extend decisions 3, 5, 8 and 10.
+
+11. **How the hub gets the text (recommended).** The hub asks the folder's machine when the page
+    opens, over one SSH forced command of the folder's user: the command `page`, which writes
+    nothing. A small helper on the hub, with a user of its own, holds the key. So the module gets
+    one key and the hub one service. The hub holds the text in memory only, writes it to no file
+    or log, and shows it to the approver group only. That is a new right.
+12. **Keep (recommended)** is the deny of that entry's proposal note, so it is remembered and needs
+    no new kind of record. The scan files no second note for the same keyed hash.
+13. **Later steps (recommended), each on its own:** ticking single entries; and "send to": another
+    agent on the same machine, a draft for a runbook or a lesson, or only some models. The last
+    changes decision 3, which is changed first.
+
 The screen's evaluation samples would hold judged text in clear. For this question that folder is
 local, mode 0700, and never shipped.
 
 ### Status of the build (2026-12-29)
 
-One pull request per step. Each is useful alone. Steps 1 to 5 are the small release; steps 6 to 8
+One pull request per step; step 4 has three. Each is useful alone. Steps 1 to 5 are the small release; steps 6 to 8
 are growth. "Operator" marks what a step needs from the operator first.
 
 | Step | State | What shows it works | Operator |
@@ -103,7 +118,9 @@ are growth. "Operator" marks what a step needs from the operator first.
 | 1. This record | Not built: proposed | the record's checks pass | accepts it |
 | 2. Blocks and index, read-only; a command prints counts and copies by id | Built: [module memory-files](../../modules/memory-files/README.md); no real folder read yet | tests on the made-up tree; no output line holds its text | the right to read one folder |
 | 3. The screen as one `decide` question, in draft | Built: question `memory-entry-fit`, commands `screen` and `marks`; not run on a real folder yet | its eval on 65 invented entries (2026-12-29, `main-reasoner`): 63 right, all 13 `instruction` found, 2 false marks; shown as not calibrated | |
-| 4. The review screen on the hub, read-only | Not built | page tests; text only behind sign-in | the drawing, then the switch |
+| 4a. The command `page`: a request in, entries and their text out | Built: [page](../../modules/memory-files/docs/page.md); not run on a real folder yet | tests on the made-up tree; the text is on standard output only; nothing is written | |
+| 4b. The helper on the hub that asks over SSH, off by default | Built: [the memory reader](../status.md#the-memory-reader); tests with a stand-in for `ssh`; not run against a real machine | only the hub's user is answered; no file or log holds text | the key and its right |
+| 4c. The page on the hub, read-only | Built: [the memory page](../status.md#the-memory-page), off unless its socket is named; not switched on anywhere | tests with invented notes; text only for the approver group | the drawing, then the switch |
 | 5. Take out and put back | Not built | refused without an approved note; put back restores byte for byte | the first approval, and who runs it |
 | 6. The broker's memory lane as a second source | Not built | refuses to run as an agent's user | the right to read it |
 | 7. Tracing a block to where it came from | Not built | tracing tests on made-up logs | may session logs be read, and kept how long |
