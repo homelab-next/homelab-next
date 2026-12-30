@@ -80,6 +80,12 @@
     },
     {
       "rule": "py/overly-permissive-file",
+      "path": "homelabnext/status/memory_reader.py",
+      "fingerprint": "4d8e5259cb4e976a:1",
+      "reason": "A listening Unix socket: its group must be able to write to connect. Others get nothing, and the peer's user id is checked for every connection."
+    },
+    {
+      "rule": "py/overly-permissive-file",
       "path": "homelabnext/status/sender.py",
       "fingerprint": "275562da85f65145:1",
       "reason": "A listening Unix socket: its group must be able to write to connect. Others get nothing, and the peer's user id is checked for every connection."

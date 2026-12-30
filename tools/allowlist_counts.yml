@@ -23,7 +23,7 @@ counts:
   tls-verify-allow: 0
   workstation-refs-allow: 2
   yaml-loader-allow: 51
-  codeql-baseline: 47
+  codeql-baseline: 48
   in-house-waivers: 51
   in-house-ledger: 1
   scrub-allow-markers: 102
@@ -46,6 +46,6 @@ digests:
   tls-verify-allow: sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
   workstation-refs-allow: sha256:388154541b15647ec1ee61f7577d16de8239ee71335d36f7e1e4a1b79a1473fb
   yaml-loader-allow: sha256:d138c81cae38ab78b22bcf12b40bf13e1b80bbb0ec8f51e5571b6acfcd158894
-  codeql-baseline: sha256:86414585595bb98fbd12973bd3ab5553bffed4ae5b55aa2d9864a63557c7780d
+  codeql-baseline: sha256:fd739e98b3fe06aae6f29bfddbea4d17fd0145479a8cad931f01270a4b8686cb
   in-house-waivers: sha256:bbd7e138e6d64fb02a9be00c98f3dfe613cb8858845b9b319b30f26dec80b4e4
   in-house-ledger: sha256:f3d80cf9b90dcb05d96b0cfc29833fc21a2e4cdee4ca4aaf86c25ccf5aa5865b
