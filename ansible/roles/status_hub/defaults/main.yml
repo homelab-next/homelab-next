@@ -85,6 +85,8 @@ status_hub_sender_action: agent.job.submit
 # command (modules/memory-files/docs/page.md) and hands the text on without storing it. Whoever holds the key can read
 # every entry of the sources that command is configured with.
 status_hub_memory_reader: false
+# Tick boxes on the memory page: a press asks the reader for one proposal (needs status_hub_memory_reader).
+status_hub_memory_pick: false
 status_hub_memory_reader_user: hnx-hub-memory
 status_hub_memory_reader_config_dir: /etc/hnx-hub-memory
 status_hub_memory_reader_host: ""  # a registry host; its registry address must be an IP address

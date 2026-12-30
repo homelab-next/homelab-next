@@ -300,6 +300,10 @@ argument_specs:
         type: bool
         description: "The memory reader (docs/status.md): run `hnx status memory-reader` as a user of its own, which asks one machine for a page of memory entries over one SSH forced command and stores none of it."
         default: false
+      status_hub_memory_pick:
+        type: bool
+        description: "Tick boxes on the memory page: a press asks the memory reader for one proposal (needs status_hub_memory_reader)."
+        default: false
       status_hub_memory_reader_user:
         type: str
         description: "The memory reader's own account and group; the hub joins the group to open the socket."

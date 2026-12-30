@@ -92,13 +92,14 @@ def post(base, form, headers=APPROVER, *, origin="same", ctype=FORM, path=door.N
 
 
 # ---------------------------------------------------------------- the closed list
-def test_the_list_of_writes_is_these_five():
+def test_the_list_of_writes_is_these_six():
     assert door.WRITES == (
         "/approvals/decide",
         "/item/dismiss",
         "/item/undo",
         "/item/dispatch",
         "/settings/notify",
+        "/memory/pick",
     )
 
 

@@ -90,6 +90,17 @@ def test_switched_off_the_key_and_the_unit_go():
     ]  # fmt: skip
 
 
+def test_picking_is_off_until_it_is_switched_on(tmp_path):
+    defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+    assert defaults["status_hub_memory_pick"] is False
+    assert "--memory-pick" not in _render(tmp_path, "status_hub", ON)["hnx-hub.service"]
+    on = _render(tmp_path / "on", "status_hub", {**ON, "status_hub_memory_pick": True})
+    assert "--memory-pick" in _directives(on["hnx-hub.service"])["ExecStart"][0].split()
+    _refusals(tmp_path, "status_hub", ON, [
+        {"status_hub_memory_pick": True, "status_hub_memory_reader": False},
+    ])  # fmt: skip
+
+
 @pytest.mark.parametrize("bad", [
     {"status_hub_memory_reader_user": "hnx-hub"},
     {"status_hub_memory_reader_user": "hnx-hub-sender"},

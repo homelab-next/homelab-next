@@ -28,7 +28,8 @@ same-origin, a form token): ``/approvals/decide`` with the Approvals page
 (:mod:`homelabnext.status.approvals`, which also binds the digest the person saw),
 ``/settings/notify`` with the message settings (:mod:`homelabnext.status.settings_page`),
 ``/item/dispatch`` with "Send an agent" (:mod:`homelabnext.status.send_site`) and
-``/item/dismiss`` and ``/item/undo`` with the item store (:mod:`homelabnext.status.dismiss`).  Every
+``/item/dismiss`` and ``/item/undo`` with the item store (:mod:`homelabnext.status.dismiss`),
+``/memory/pick`` with picking on the memory page (:mod:`homelabnext.status.memory_page`).  Every
 other ``POST`` is ``405``.
 Each request builds the document from the state file only -- it never calls a source -- so a hung
 or blackholed source cannot stall the console (O-07); collection runs elsewhere
@@ -548,7 +549,8 @@ def make_server(
     served only while the sender's socket is there, and lets the HUD draw its button.
 
     ``memory``: a :class:`homelabnext.status.memory_page.MemorySite` adds ``/memory`` (approver
-    group only, ``GET`` only) and, for an approver, its menu entry on every page.
+    group only) and, for an approver, its menu entry on every page; with its ``pick``, also
+    ``POST /memory/pick``.
 
     ``app``: a :class:`homelabnext.status.app.AppSite`: what those pages say as JSON, under
     ``/app`` (a withheld route), and with it the phone app's page and files
@@ -634,6 +636,8 @@ def make_server(
             return sender.write(client, headers, read, cards)
 
         writers[door.DISPATCH] = (sender.refuse, dispatch_item)
+    if memory is not None and memory.pick:
+        writers[door.PICK] = (memory.refuse, memory.write)
     if not set(writers) <= set(door.WRITES):
         raise ValueError("a write outside the closed list (door.WRITES)")
 

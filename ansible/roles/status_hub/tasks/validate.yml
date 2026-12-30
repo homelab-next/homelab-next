@@ -66,6 +66,13 @@
       ("<type> <base64>") and a key of its own as a secret: reference not also in status_hub_secret_refs
   when: status_hub_memory_reader | bool
 
+- name: Validate picking on the memory page
+  ansible.builtin.assert:
+    that:
+      - status_hub_memory_reader | bool
+    fail_msg: "status_hub: status_hub_memory_pick needs the memory reader (status_hub_memory_reader)"
+  when: status_hub_memory_pick | bool
+
 - name: Validate the guest directory and the site model
   ansible.builtin.assert:
     that:

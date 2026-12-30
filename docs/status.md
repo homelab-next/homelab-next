@@ -1945,12 +1945,12 @@ requests and notes apart. The phone app's number counts requests only; a line on
 ### The memory page
 
 ADR-0070 step 4c (proposed). `hnx status serve --memory-reader-socket PATH` adds `/memory`: the entries of
-a memory index, read only. It needs `approvals:` in `agents.yml`. Without the option there is no
+a memory index, read only unless picking is on (below). It needs `approvals:` in `agents.yml`. Without the option there is no
 route and no menu entry. Only the approver group gets the page or its menu entry.
 
 - **Tabs**, by URL: *Worth a look* (entries with a mark, or in more than one place), *All notes*
   (with a search and two filters that run in the browser) and *Taken out* (what
-  [take-out](../modules/memory-files/docs/take-out.md) removed or sent elsewhere, with its note; no button).
+  [take-out](../modules/memory-files/docs/take-out.md) removed or sent elsewhere, with its note; never a button).
 - **Where the text comes from:** when the page opens, the hub asks a reader on the socket, one line
   of JSON each way: `{"want": "all"}` (or `taken-out`, for that tab), answered by `{"ok": true, "asked_at": ..., "page": ...}` with
   `page` as [memory_page.schema.json](../schemas/status/memory_page.schema.json), or by `{"ok":
@@ -1960,11 +1960,31 @@ route and no menu entry. Only the approver group gets the page or its menu entry
   The access log gets the view's name. Text is drawn escaped, with unseen characters marked.
 - A reader that cannot answer is a sentence on the page with the last counts, not an alarm.
 
+**Picking** (ADR-0070 decision 14) is off by default: `--memory-pick` with the option above (role:
+`status_hub_memory_pick`, with `status_hub_memory_reader`). Off, the page is as described above and
+`POST /memory/pick` answers `405`.
+
+- Each entry of the first two tabs gets a tick box, except one that only a deploy writes (it says so).
+  A bar says how many are picked, with *Send to*, *Take out* and *Clear*. A source is offered under
+  *Send to* only when the answer's `targets` name it and every picked entry stands in its `from`;
+  front matter cannot be sent. The bar needs the script.
+- A press makes one proposal for all picked entries (1 to 50). It changes no note: a person approves
+  it on [Approvals](#the-approvals-page-broker-stage-2b) and then runs `take-out` or `send`.
+- `POST /memory/pick` passes [the door](#the-closed-list-of-writes-and-their-door) with the fields
+  `action`, `to`, `entries`, `seen`, `tab` and `token`; the token is bound to the person and to the time the
+  page's notes were read. The hub asks the reader, `{"want": "propose", "action": ..., "to": ...,
+  "entries": [...]}`, holds and forwards no text, and answers `303` back to the same tab with one
+  sentence, so a reload asks nothing again. After a press that made nothing the ticks are still there
+  (the browser keeps their ids for that one step). Where the reader gave no sure answer the page says to
+  look on Approvals before pressing again.
+- The access log gets the outcome, the action, the count and the note's name: no ids and no text.
+- With picking on, the page's policy allows posting a form to the hub itself (`form-action 'self'`).
+
 ### The closed list of writes and their door
 
 `homelabnext.status.door.WRITES` is every `POST` the hub may answer: `/approvals/decide`,
-`/settings/notify`, `/item/dismiss` and `/item/undo` (with the item store on), and `/item/dispatch`
-(with the sender configured). One that is not configured answers `405`, like every other `POST`; a test walks
+`/settings/notify`, `/item/dismiss` and `/item/undo` (with the item store on), `/item/dispatch`
+(with the sender configured) and `/memory/pick` (with [picking on the memory page](#the-memory-page)). One that is not configured answers `405`, like every other `POST`; a test walks
 the routes to hold that. A write passes one door, the same code for each: the host guard, the front
 door and an approver group, a canonical username, the same-origin check, a form body of a bounded
 length with exactly the route's fields, then its form token; one access-log line per attempt, a

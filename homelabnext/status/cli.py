@@ -419,6 +419,12 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         "group (needs approvals: in --agents)",
     )
     p.add_argument(
+        "--memory-pick",
+        action="store_true",
+        help="tick boxes and buttons on /memory and POST /memory/pick: a press asks the memory "
+        "reader for one proposal (needs --memory-reader-socket)",
+    )
+    p.add_argument(
         "--sender-max-per-hour",
         type=int,
         default=6,
@@ -1239,6 +1245,11 @@ def _memory_site(args, approvals):
     """The memory page, with ``--memory-reader-socket``; without the Approvals page's door there is
     none, and that is said."""
     if not args.memory_reader_socket:
+        if getattr(args, "memory_pick", False):
+            print(
+                "hnx status serve: --memory-pick: no picking without --memory-reader-socket",
+                file=sys.stderr,
+            )
         return None
     if approvals is None:
         print(
@@ -1248,7 +1259,9 @@ def _memory_site(args, approvals):
         return None
     from .memory_page import MemorySite
 
-    return MemorySite(approvals, args.memory_reader_socket)
+    return MemorySite(
+        approvals, args.memory_reader_socket, pick=getattr(args, "memory_pick", False)
+    )
 
 
 def _names(reg, guests, registers):
