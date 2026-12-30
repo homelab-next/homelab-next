@@ -1,6 +1,6 @@
 ---
-summary: "The lake MCP server over HTTP: per-caller table allowlists, what each tool allows, how query is checked, explain, cut-off answers, and the log line per call."
-summary_of: outline:sha256:eab78d6c2d9b6a67
+summary: "The lake MCP server over HTTP: per-caller allowlists, how query is checked, explain, cut-off answers, checked lookups, and the log line per call."
+summary_of: outline:sha256:5f90d4edd5ee3c7a
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # The lake MCP server: per-caller table allowlists
@@ -117,6 +117,82 @@ stopped after a few files), and `total_rows` is null, as it is when the count fa
 `GROUP BY` there is no count either (it would run the aggregate again); the note only says that
 there may be more groups.
 
+## Checked lookups
+
+A lookup is a fixed, tested query that a caller runs by name. The server binds the value, sets the
+time window, and then checks and runs it as it does any `query`. Both forms of the server have it.
+It is off unless the settings say so:
+
+```yaml
+lookups:
+  folder: /srv/example/lookups      # absolute
+  max_days: 31                      # the longest window (default 31, at most 366)
+  windows:
+    signins_of_account: {default: 1, max: 3}
+callers:
+  - user: example-hunter-user
+    schemas: [soc]
+    lookups: true                   # default false
+```
+
+The module `lake-mcp` has no variable for it yet: a site writes the setting itself.
+
+Without `lookups` the server is as before. With `callers`, only a caller with `lookups: true` has
+the two tools; for any other they are unknown tools. Without `callers` everyone has them. `windows`
+names lookups of the folder, with 1 <= `default` <= `max` <= `max_days`; a lookup without an entry
+has default 1 and max `max_days`.
+
+* `list_lookups()` answers `{"lookups": [{id, title, answers, value: {type, title} | null,
+  days: {default, max}}]}`, only those whose every table the caller may read.
+* `run_lookup(id, value, days)`: `value` must match the pattern of the lookup's type as a whole (at
+  most 512 characters, no control characters); a profile lookup takes none. `days` 0 is the
+  default, else 1 to the lookup's max. The window ends now, by the server's clock. The answer is
+  `query`'s, plus `lookup`, `since` and `until`, under the same row, time and byte limits. A lookup
+  the caller may not see is refused in the same words as one that does not exist.
+
+### The folder
+
+It has the form of the PATH tool. The server reads `types.yaml`, `pivots.yaml` and
+`sources/*.yaml`, once, at start:
+
+```yaml
+# types.yaml
+kind: types
+types:
+  - {id: account, title: Account name, pattern: '[a-z][a-z0-9_.-]{0,31}'}
+# sources/lake.yaml
+kind: source
+id: lake
+connector: trino
+# pivots.yaml
+kind: pivots
+pivots:
+  - id: signins_of_account
+    title: Sign-ins of one account
+    answers: where did this account sign in from
+    from: account
+    source: lake
+    needs_window: true
+    query: >-
+      SELECT host, count(*) AS n FROM soc.events WHERE user_name = {value}
+      AND time >= {window.from} AND time < {window.to} GROUP BY 1
+```
+
+Every lookup must meet all of this, or the server does not start and names the file, the lookup
+and the reason:
+
+* its `source` names a file of `sources/`, and `needs_window` is `true`;
+* the query holds `{window.from}` and `{window.to}`, and `{value}` exactly when the lookup is not
+  `profile: true`; none of them inside a string, a quoted name or a comment;
+* it has no `:name` parameter of its own and no other placeholder (braces inside a string, as in a
+  regular expression, stay);
+* it is one read `query` would accept, on tables of the settings' catalog and `schemas`;
+* `from` of a lookup with a value names a type; a pattern is read as a Python regular expression
+  over ASCII.
+
+A file is at most 256 KiB and a folder holds at most 200 lookups. PATH's other fields (`to`,
+`yields`, `inventory`, `empty_means`, `columns` and so on) may be there; the server ignores them.
+
 ## The server's log
 
 The network form writes one line to stderr (the journal) for every tool call, beside the
@@ -129,24 +205,26 @@ listener's own request line. It is one JSON object with fixed keys:
 | Key | Value |
 |---|---|
 | `caller` | the OS user the request was tied to; `null` without `callers` |
-| `tool` | `list_tables`, `describe_table`, `query` or `explain`; `null` for a tool that does not exist |
+| `tool` | `list_tables`, `describe_table`, `query`, `explain`, `list_lookups` or `run_lookup`; `null` for a tool the caller does not have |
 | `outcome` | `ok`, `refused` (the server's own checks said no), `lake_error` (the lake did not answer the read) or `failed` (an unexpected exception) |
 | `reason` | `null` for `ok`, else one of the words below |
 | `ms` | how long the caller waited, `wait_ms` included |
-| `rows` | rows returned, for a `query` that is `ok`; else `null` |
+| `rows` | rows returned, for a `query` or `run_lookup` that is `ok`; else `null` |
 | `wait_ms` | how long the call waited for its place among the `concurrent_reads` that run at once |
+| `lookup` | only on a `run_lookup` that names a lookup of the folder: its id |
 
 * `refused`: `arguments` (not this tool's arguments), `unknown_tool`, `empty`, `too_long`,
   `bad_text` (a NUL character, or text that cannot be encoded), `unterminated`, `multiple_statements`, `not_select`, `write_word`,
   `unparsed` (the table check cannot read the statement), `unqualified_table` (not
   `schema.table`), `table_not_allowed` (also a table that does not exist), `bad_table_name`,
-  `ambiguous_table`, `params`, `limit` (`max_rows`), `other`.
+  `ambiguous_table`, `unknown_lookup`, `params`, `limit` (`max_rows`), `other`.
 * `lake_error`: the engine's own error name (`SYNTAX_ERROR`, `COLUMN_NOT_FOUND`,
   `EXCEEDED_TIME_LIMIT`, ...), written only when it has that shape; else `timeout` (the server's
   own deadline), `connection` or `other`.
 * `failed`: the exception's class name.
 
-The line never holds the statement, a parameter, a value, a table or column name or a message:
+The line never holds the statement, a parameter, a value, a table or column name, a message or
+an id the folder does not have:
 a query holds addresses, accounts and search terms. A log that cannot be written costs the line,
 never the call. A request refused before it is read (a caller that is not listed, a body that is
 too large or not JSON) is not a tool call and has no such line. The stdio form writes none.

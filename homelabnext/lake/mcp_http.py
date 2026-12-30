@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """``hnx lake mcp --config FILE --http``: the read-only lake MCP server over streamable HTTP.
 
-The same four tools as the stdio form (:mod:`.mcp_tools`: ``list_tables``, ``describe_table``,
-``query``, ``explain``), reached over the network the way ``hnx metrics mcp`` is, for an agent runner that is
+The same tools as the stdio form (:mod:`.mcp_tools`: ``list_tables``, ``describe_table``,
+``query``, ``explain``; with the ``lookups`` setting ``list_lookups`` and ``run_lookup``), reached over the network the way ``hnx metrics mcp`` is, for an agent runner that is
 granted network MCP servers only (ADR-0051 decision 7). Nothing about what the tools can do
 changes; only the transport does. Every no-write layer of the stdio server is still in front of
 every call, because the tools are the same :class:`~.mcp_tools.LakeReader` methods:
@@ -45,9 +45,24 @@ from homelabnext.metrics_mcp import ToolError, handle_rpc, make_http_server
 
 from . import calllog
 from .errors import LakeError
-from .mcp_tools import INSTRUCTIONS, SERVER_NAME, TOOLS, Allow, LakeReader, Settings
+from .mcp_tools import (
+    INSTRUCTIONS,
+    LOOKUP_TOOLS,
+    SERVER_NAME,
+    TOOLS,
+    Allow,
+    LakeReader,
+    Settings,
+)
 
-__all__ = ["HTTP_TOOLS", "ReaderPool", "handle_message", "make_server", "serve"]
+__all__ = [
+    "HTTP_TOOLS",
+    "LOOKUP_HTTP_TOOLS",
+    "ReaderPool",
+    "handle_message",
+    "make_server",
+    "serve",
+]
 
 #: the tools as an MCP client lists them: the stdio server's descriptions, with the argument
 #: schemas (a tool call may carry no other argument; none picks the account, endpoint or catalog)
@@ -110,11 +125,39 @@ HTTP_TOOLS: dict[str, dict[str, Any]] = {
 }
 
 
+#: the two more a caller with lookups sees
+LOOKUP_HTTP_TOOLS: dict[str, dict[str, Any]] = {
+    "list_lookups": {
+        "description": LOOKUP_TOOLS["list_lookups"],
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    "run_lookup": {
+        "description": LOOKUP_TOOLS["run_lookup"],
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "a lookup's id, from list_lookups"},
+                "value": {"type": "string", "description": "of the lookup's type; none: omit"},
+                "days": {"type": "integer", "description": "the last N days; 0: its default"},
+            },
+            "required": ["id"],
+            "additionalProperties": False,
+        },
+    },
+}
+
+
 def _run(reader: LakeReader, name: str, args: Mapping[str, Any], allow: Allow | None = None) -> Any:
     """One tool call, exactly as the stdio tools make it (``allow``: this caller's tables)."""
     from .readonly import QueryRefused
 
     try:
+        if name == "list_lookups":
+            return reader.list_lookups(allow)
+        if name == "run_lookup":
+            return reader.run_lookup(
+                args.get("id"), args.get("value", ""), args.get("days", 0), allow
+            )
         if name == "list_tables":
             return reader.list_tables(args.get("schema") or None, allow)
         if name == "describe_table":
@@ -142,6 +185,8 @@ class ReaderPool:
         if not readers:
             raise ValueError("a reader pool needs at least one reader")
         self._free = list(readers)
+        #: the lookups of the readers' settings (one server, one settings), None without
+        self.lookups = self._free[0].settings.lookups
         self._per_caller = max(1, len(self._free) - 1)
         self._running: Counter[str | None] = Counter()
         self._changed = threading.Condition()
@@ -184,25 +229,34 @@ def handle_message(
     began = clock()
     ran = False
     waited = 0
+    named: str | None = None  # a configured lookup's id, never another text of the client's
+    tools = HTTP_TOOLS
+    if pool.lookups is not None and (allow is None or allow.lookups):
+        tools = {**HTTP_TOOLS, **LOOKUP_HTTP_TOOLS}
 
     def log(tool: str | None, outcome: str, reason: str | None, rows: int | None = None) -> None:
         ms = int((clock() - began) * 1000)
-        calllog.emit(caller, tool, outcome, reason, ms, rows, waited)
+        calllog.emit(caller, tool, outcome, reason, ms, rows, waited, named)
 
     def call(name: str, args: dict[str, Any]) -> Any:
-        nonlocal ran, waited
+        nonlocal ran, waited, named
         ran = True
+        if name == "run_lookup" and pool.lookups is not None:
+            asked = args.get("id")
+            if isinstance(asked, str) and asked in pool.lookups.items:
+                named = asked
         try:
             with pool.borrow(caller if caller is not None else peer) as (reader, waited):
                 result = _run(reader, name, args, allow)
         except ToolError as exc:
             log(name, *calllog.classify(exc.__context__ or exc))
             raise
-        log(name, "ok", None, result["row_count"] if name == "query" else None)
+        counted = name in ("query", "run_lookup")
+        log(name, "ok", None, result["row_count"] if counted else None)
         return result
 
     response = handle_rpc(
-        msg, server_name=SERVER_NAME, instructions=INSTRUCTIONS, tools=HTTP_TOOLS, call=call
+        msg, server_name=SERVER_NAME, instructions=INSTRUCTIONS, tools=tools, call=call
     )
     # a tool call that was answered without reaching a tool: still a call that failed
     if not ran and isinstance(msg, dict) and msg.get("method") == "tools/call" and response:
