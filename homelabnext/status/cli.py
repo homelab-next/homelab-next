@@ -20,6 +20,7 @@
                      [--strategy DIR] [--projects DIR]
                      [--orchestration-source FILE]
                      [--registers DIR] [--briefs DIR] [--applies DIR] [--lab-map FILE]
+                     [--agent-runs FILE]
                      [--approved DIR]
                      [--fleet-record DIR] [--file-results DIR]
                      [--guests DIR --guests-site SITE [--guests-registry FILE]]
@@ -164,6 +165,7 @@ def _document(args, reg, specs, views, clock, site=None, *, approvals=False, map
         approved=bool(getattr(args, "approved", None)),
         delivered=_delivered_panels(args),
         lab_map=bool(getattr(args, "lab_map", None)),
+        agent_runs=bool(getattr(args, "agent_runs", None)),
     )
 
 
@@ -519,6 +521,11 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         "--fleet-record",
         help="the folder fleet-record.json is delivered into: serve the page of who works on what "
         "(docs/status.md, section 'Who works on what page')",
+    )
+    p.add_argument(
+        "--agent-runs",
+        help="the run file the agent-ops collector writes: serve the signed-in Agent runs pages "
+        "(docs/status.md, section 'Agent runs page')",
     )
     p.add_argument(
         "--lab-map",
@@ -918,6 +925,7 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
             maps=maps,
             hud=hud,
             lab_map=_lab_map_site(args, hud, reg, site),
+            agent_runs=_agent_runs_site(args, clock),
             app=_app_site(hud, approvals, brief, views, registers),
             app_names=AppNames.of(views),
             tls=tls,
@@ -1339,6 +1347,16 @@ def _hud_site(
         waiting=waiting,
         apart=apart,
     )
+
+
+def _agent_runs_site(args, clock: Callable[[], float]):
+    """The Agent runs pages for ``--agent-runs FILE``, or None.  The file is another service's: one
+    that is not there or not a run file is said on the page and never keeps the hub from starting."""
+    if not getattr(args, "agent_runs", None):
+        return None
+    from .agent_runs import AgentRunsSite
+
+    return AgentRunsSite(args.agent_runs, clock=clock)
 
 
 def _lab_map_site(args, hud, reg, agents=None):

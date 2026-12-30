@@ -1,6 +1,6 @@
 ---
 summary: 'The status hub, read-only but for a few writes: sources, collector, mTLS edge, Approvals, messages, registers, phone app, send an agent, memory page.'
-summary_of: outline:sha256:5e3adbeb1ed4e362
+summary_of: outline:sha256:c1a6d10f7757c48b
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Status hub: one read-only place for activity and status
@@ -1249,6 +1249,24 @@ the file into a folder the hub's group can read (an entry of `status_hub_pulls` 
 the role variable, and add the menu entry to `views.yml`:
 `{id: work, title: Who works on what, panel: work, group: private, tlp: red}` or
 `{id: file-results, title: Files handed in, panel: file-results, group: private, tlp: red}`.
+
+### Agent runs page
+
+`hnx status serve --agent-runs FILE` adds two signed-in pages, menu entry `panel: agent-runs`
+(views 1.31). `/agent-runs` lists the newest 100 runs, with filters for one agent and for runs
+with a problem. `/agent-runs/run?id=ID` shows one run: its outcome, time, tokens and cloud
+fallback, then every step in order with a bar for its time.
+
+`FILE` is one JSON file, `homelabnext.agent_ops.runs/1`, that the agent-ops collector writes
+(example `examples/status/agent-runs.json`). It holds names and numbers only, never what an agent
+asked, read or wrote. A number it lacks reads "not known". The hub reads it again when it changes
+and says so when it is more than an hour old. For a missing or wrong file the page answers 500 with
+the kind of error; the hub starts and runs without it. Role variable: `status_hub_agent_runs_file`;
+the hub's user must be able to read the file (`agent_ops_runs_file_group`).
+
+Both pages are withheld: any viewer of the trusted front door sees them, each view is
+access-logged, and nothing of them is in the public page or `status.json`
+([ADR-0047](adr/0047-agent-runs-are-traced-budgeted-and-evaluated.md)).
 
 ### Lab map page
 

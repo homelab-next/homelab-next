@@ -109,6 +109,9 @@ status_hub_memory_reader_broker_socket: /run/hnx-broker/broker.sock
 # schemas/status/agent_answers, written by `hnx orchestration agent-answers`; a status_hub_pulls entry can
 # fetch it): the page of an item shows the answer of the run it was sent on; empty: no word of it
 status_hub_agent_answers_dir: ""
+# the run file the agent-ops collector writes (homelabnext.agent_ops.runs/1; that role's agent_ops_runs_file, with
+# agent_ops_runs_file_group a group of the hub's user): the signed-in Agent runs pages; empty: no page
+status_hub_agent_runs_file: ""
 # agents.yml: the private tier is on whenever the registry row has a front door.
 status_hub_retention_days: 30
 status_hub_detail: false

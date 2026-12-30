@@ -113,6 +113,8 @@ PAGE_PANELS = {
     "file-results": "/file-results",
     # every machine around a circle with one light (homelabnext.status.lab_map), ``--lab-map FILE``
     "lab-map": "/lab-map",
+    # the agent runs and one run step by step (homelabnext.status.agent_runs), ``--agent-runs FILE``
+    "agent-runs": "/agent-runs",
     # the agent board (homelabnext.status.agents.board), with an activity store
     "board": "/board",
 }
@@ -128,6 +130,7 @@ APPROVED_PANELS = frozenset({"approved"})
 DELIVERED_PANELS = frozenset({"work", "file-results"})
 BOARD_PANELS = frozenset({"board"})
 LAB_MAP_PANELS = frozenset({"lab-map"})
+AGENT_RUNS_PANELS = frozenset({"agent-runs"})
 PRIVATE_PANELS = frozenset({"agent-detail", "agent-access-log", "approvals"})
 PRIVATE_GROUP = "private"
 #: the TLP ceiling of each tier (ADR-0033 decision 8): anonymous readers of the public view and
@@ -155,6 +158,7 @@ WITHHELD_PANELS = (
     | DELIVERED_PANELS
     | BOARD_PANELS
     | LAB_MAP_PANELS
+    | AGENT_RUNS_PANELS
 )
 #: the eight sections of the HUD's top row, in display order (``hud.sections`` keys)
 HUD_SECTIONS = (
@@ -690,7 +694,10 @@ def _page_available(
     approved: bool = False,
     delivered: frozenset[str] = frozenset(),
     lab_map: bool = False,
+    agent_runs: bool = False,
 ) -> bool:
+    if panel in AGENT_RUNS_PANELS:
+        return agent_runs
     if panel in LAB_MAP_PANELS:
         return lab_map
     if panel in DELIVERED_PANELS:
@@ -738,6 +745,7 @@ def build_status(
     approved: bool = False,
     delivered: Iterable[str] = (),
     lab_map: bool = False,
+    agent_runs: bool = False,
 ) -> dict[str, Any]:
     """The ``status.json`` document (see the module docstring).  ``agents``: the summary tier's
     sessions (``{"sessions", "counts"}``) when an activity store is configured, else None.
@@ -750,7 +758,8 @@ def build_status(
     ``registers``: the register pages (Kanban, Lessons, Runbooks, Invariants) are served (a
     register directory is configured);
     ``delivered``: the pages of :data:`DELIVERED_PANELS` whose file's folder is configured;
-    ``lab_map``: the Lab map page is served (a layout file is configured)."""
+    ``lab_map``: the Lab map page is served (a layout file is configured);
+    ``agent_runs``: the Agent runs pages are served (a run file is configured)."""
     if capability_pages is None:
         from homelabnext.conform.registry import CAPABILITIES
 
@@ -784,6 +793,7 @@ def build_status(
                     approved=approved,
                     delivered=with_file,
                     lab_map=lab_map,
+                    agent_runs=agent_runs,
                 ),
             }
             if v.get("group"):
