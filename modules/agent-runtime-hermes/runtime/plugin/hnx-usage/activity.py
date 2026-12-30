@@ -47,6 +47,7 @@ import contextlib
 import json
 import os
 import re
+import ssl
 import threading
 import time
 import urllib.error
@@ -119,6 +120,15 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def tls_context(ca_file: str = "") -> ssl.SSLContext:
+    """How the hub is verified: its certificate chain and its name, always, TLS 1.2 or later.
+    ``ca_file`` (a site's own CA) is then the only trust anchor; without it, the machine's store.
+    Raises when the file cannot be loaded."""
+    ctx = ssl.create_default_context(cafile=ca_file or None)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    return ctx
+
+
 def url_ok(url: str, allow_plain_http: bool) -> bool:
     """``https://host[:port]/path`` always; ``http://`` only when the caller opted in."""
     m = re.fullmatch(r"(https?)://[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9/._-]*", url or "")
@@ -142,6 +152,7 @@ class Sender:
         identity: dict[str, str],
         *,
         allow_plain_http: bool = False,
+        ca_file: str = "",
         post=None,
         clock=time.time,
         flush_interval_s: float = FLUSH_INTERVAL_S,
@@ -154,6 +165,12 @@ class Sender:
             and _ID.match(identity.get("session_id", "")) is not None
         )
         self.url, self.token, self.run_dir = url, token, run_dir
+        self._tls = None
+        if self.enabled and url.startswith("https://"):
+            try:
+                self._tls = tls_context(ca_file)
+            except (OSError, ValueError):  # no trust anchor, nothing is sent
+                self.enabled = False
         self.timeout_s, self.backoff_s = timeout_s, backoff_s
         self.identity = {
             "session_id": identity.get("session_id", ""),
@@ -273,8 +290,7 @@ class Sender:
         except Exception:
             return False
 
-    @staticmethod
-    def _default_post(url: str, token: str, body: dict[str, Any], timeout_s: float) -> bool:
+    def _default_post(self, url: str, token: str, body: dict[str, Any], timeout_s: float) -> bool:
         req = urllib.request.Request(
             url,
             data=json.dumps(body, separators=(",", ":")).encode(),
@@ -285,7 +301,10 @@ class Sender:
                 "User-Agent": "hnx-agent-activity",
             },
         )
-        opener = urllib.request.build_opener(NoRedirect)
+        handlers: list[Any] = [NoRedirect]
+        if self._tls is not None:
+            handlers.append(urllib.request.HTTPSHandler(context=self._tls))
+        opener = urllib.request.build_opener(*handlers)
         try:
             with opener.open(req, timeout=timeout_s) as resp:
                 resp.read(4096)

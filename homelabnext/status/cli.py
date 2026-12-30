@@ -589,6 +589,12 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         "source addresses)",
     )
     p.add_argument(
+        "--server-tls-only",
+        action="store_true",
+        help="serve TLS with --tls-cert and --tls-key and ask for no client certificate (every "
+        "sender has its own bearer token); not with --client-ca, --client-name or --plain-http",
+    )
+    p.add_argument(
         "--publish-to",
         metavar="URL",
         help="events forwarder URL: also publish each stored summary as homelabnext.agent.activity",
@@ -1465,10 +1471,21 @@ def _ingest(args, cfg, store, clock: Callable[[], float]) -> int:
     if cfg.ingest is None or not cfg.ingest.senders:
         print("hnx status ingest: no sender with a resolvable token in --agents", file=sys.stderr)
         return 2
-    from .tls import TLSConfigError, TLSSettings
+    from .tls import ServerTLSSettings, TLSConfigError, TLSSettings
 
     try:
-        tls = TLSSettings.from_args(args.tls_cert, args.tls_key, args.client_ca, args.client_name)
+        if args.server_tls_only:
+            if args.client_ca or args.client_name or args.plain_http:
+                raise TLSConfigError(
+                    "--server-tls-only takes no --client-ca, --client-name or --plain-http"
+                )
+            if not (args.tls_cert and args.tls_key):
+                raise TLSConfigError("--server-tls-only needs --tls-cert and --tls-key")
+            tls = ServerTLSSettings(Path(args.tls_cert), Path(args.tls_key))
+        else:
+            tls = TLSSettings.from_args(
+                args.tls_cert, args.tls_key, args.client_ca, args.client_name
+            )
     except TLSConfigError as exc:
         print(f"hnx status ingest: {exc}", file=sys.stderr)
         return 2

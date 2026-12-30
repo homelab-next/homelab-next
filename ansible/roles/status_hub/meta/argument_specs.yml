@@ -251,6 +251,11 @@ argument_specs:
         type: bool
         description: "Serve the ingest over plain HTTP off loopback, whether or not the hub has certificates (the explicit opt-in: the senders' bearer tokens then cross the network in clear). Wins over the hub's own certificates for this listener."
         default: false
+      status_hub_ingest_tls: &ingtls
+        type: str
+        choices: ["", "server"]
+        description: "server: the ingest serves TLS with the hub's certificate and asks no client certificate (senders prove themselves with their bearer token). Needs the hub's TLS references; exclusive with status_hub_ingest_plain_http. Empty: as before."
+        default: ""
       status_hub_ingest_rate_per_min: &ingrate
         type: int
         description: "Events per minute each sender may push (shared by all of a sender's runs)."

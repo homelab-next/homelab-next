@@ -647,7 +647,7 @@ Each source reports the sessions it fed: an errored session is a `fail` item, a 
 counts. `hnx status collect --agents examples/status/agents.yml` runs them.
 
 **Push ingest** (`hnx status ingest --agents FILE [--bind ... --allow-remote --allowed-host
-NAME] [--tls-cert F --tls-key F --client-ca F [--client-name N ...] | --plain-http]`, default port 8098, loopback by default; off loopback it refuses to serve unless it serves TLS with client certificates (as `serve` does) or `--plain-http` names the plaintext choice): `POST /ingest/agent-activity` with
+NAME] [--tls-cert F --tls-key F (--client-ca F [--client-name N ...] | --server-tls-only) | --plain-http]`, default port 8098, loopback by default; off loopback it refuses to serve unless it serves TLS (with client certificates, as `serve` does, or with the server's certificate alone: `--server-tls-only`) or `--plain-http` names the plaintext choice): `POST /ingest/agent-activity` with
 `Authorization: Bearer <token>` and a JSON body `{"summary": [...], "detail": [...]}`. Answers:
 403 foreign Host/Origin, 404 other path, 405 other method, 401 no or unknown token, 429 over the
 sender's `rate_per_min`, 411 no length, 413 over `max_body_bytes` or `max_events`, 415 not JSON,
@@ -705,9 +705,19 @@ wrote into the spool cannot add a field. The unit's firewall (`IPAddressDeny=any
 `orchestration_agent_resolver_addresses`; the egress is the optional
 `grants.egress.orchestration.server: [svc:status-hub]`. The hub side is the status hub role's
 `status_hub_ingest_senders` (one sender, `detail: false`, `runtimes: [hermes]`) and its `hnx-hub-ingest`
-unit; off loopback the ingest serves TLS with client certificates, or plain HTTP only by the explicit
-opt-in `status_hub_ingest_plain_http` (and then `--activity-allow-plain-http` on the body: the token
-crosses the network in clear).
+unit.
+
+**Encrypting the reports.** The runner has no client certificate, and needs none: each sender already
+proves itself with its own bearer token. `status_hub_ingest_tls: server` makes the ingest serve TLS 1.2 or
+later with the hub's certificate (`status_hub_tls_cert_ref`, `status_hub_tls_key_ref`) and ask for no
+client certificate. The body then uses an `https://` URL; it always checks the certificate chain and the
+name, against the machine's trust store or, with `--activity-ca-file FILE`, against that CA alone. The file
+must be readable by the run units' users. There is no switch that skips the check; a CA file that cannot be
+loaded turns reporting off (the run goes on). One port serves TLS or plain HTTP, never both, so switch the
+hub and the body's URL together: a report sent in between is dropped and counted. Without the setting,
+off loopback the ingest serves TLS with client certificates when the hub has them, or plain HTTP by the
+explicit opt-in `status_hub_ingest_plain_http` (and then `--activity-allow-plain-http` on the body: the
+token crosses the network in clear).
 
 ### The Claude Code hook
 

@@ -716,6 +716,18 @@ INGEST = {
 }
 
 
+SERVER_TLS_INGEST = {
+    **HUB_TLS,
+    **{
+        k: v
+        for k, v in INGEST.items()
+        if k.startswith("status_hub_ingest") or k == "status_hub_secret_refs"
+    },
+    "status_hub_ingest_plain_http": False,
+    "status_hub_ingest_tls": "server",
+}
+
+
 def test_status_hub_push_ingest_is_its_own_unit_with_summary_only_senders(tmp_path):
     """The live view of agent runs: a second listener, `hnx status ingest`, whose sender names a
     secret reference (never a token), reports the summary tier only and may only report the
@@ -758,6 +770,13 @@ def test_status_hub_push_ingest_is_its_own_unit_with_summary_only_senders(tmp_pa
     assert "--plain-http" in bargv and "--tls-cert" not in bargv
     none = yaml.safe_load(_render(tmp_path / "none", "status_hub", HUB)["agents.yml"])
     assert "ingest" not in none
+    # "server": the hub's certificate, no client certificate asked, the client CA not named
+    server = _render(tmp_path / "server", "status_hub", SERVER_TLS_INGEST)
+    sunit = _directives(server["hnx-hub-ingest.service"])
+    sargv = sunit["ExecStart"][0].split()
+    assert "--server-tls-only" in sargv and "--tls-cert" in sargv and "--tls-key" in sargv
+    assert not {"--client-ca", "--client-name", "--plain-http"} & set(sargv)
+    assert sunit["InaccessiblePaths"] == ["-/etc/hnx-hub/issued"]
 
 
 def test_status_hub_gives_each_unit_the_secrets_it_reads_and_no_others(tmp_path):
@@ -827,6 +846,14 @@ def test_status_hub_push_ingest_refuses_bad_inputs(tmp_path):
         {"status_hub_ingest_plain_http": False},  # off loopback: TLS or the explicit opt-in
         {"status_hub_ingest_allowed_hosts": []},  # off loopback: the names senders use
     ])  # fmt: skip
+    # "server" never beside the plain-HTTP opt-in, never without the hub's certificate
+    for bad in (
+        {**SERVER_TLS_INGEST, "status_hub_ingest_plain_http": True},
+        {**INGEST, "status_hub_ingest_plain_http": False, "status_hub_ingest_tls": "server"},
+        {**SERVER_TLS_INGEST, "status_hub_ingest_tls": "yes"},
+    ):
+        r = run_role(tmp_path, "status_hub", "validate", bad)
+        assert r.returncode != 0, bad["status_hub_ingest_tls"] + r.stdout
 
 
 #: a client that publishes nothing (subscribe_only): refused (round 6) -- in an account of its

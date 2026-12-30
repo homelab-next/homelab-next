@@ -78,7 +78,9 @@ is the sender, which runs in a thread of this process and holds the token, never
 then ``session_end`` when the turn completed or an ``error`` event when it did not. The run id is
 the session id and the profile's agent key the agent, so a hub session is the controller's job.
 A push that fails is dropped and counted (one line on stderr at the end); it never fails, delays
-or changes the run. ``--activity-allow-plain-http`` opts in to an ``http://`` URL.
+or changes the run. ``--activity-allow-plain-http`` opts in to an ``http://`` URL. Over ``https://``
+the hub's certificate and name are always checked, against the machine's trust store or, with
+``--activity-ca-file FILE``, against that CA alone.
 
 ``--no-usage-plugin`` runs the runtime as upstream ships it. Its only usage report is one total
 per run, written by a one-shot mode that takes the prompt in argv, which the contract forbids; so
@@ -223,8 +225,13 @@ def start_activity(argv: list[str], plugin_dir: str, spec: dict[str, Any], run_d
                 "runtime": "hermes",
             },
             allow_plain_http="--activity-allow-plain-http" in argv,
+            ca_file=argv[argv.index("--activity-ca-file") + 1]
+            if "--activity-ca-file" in argv
+            else "",
         )
         if not sender.enabled:
+            print("activity: off (no token or run id, or the URL or CA file is unusable)",
+                  file=sys.stderr)  # fmt: skip
             return None
         sender.emit("session_start")
         sender.start()
