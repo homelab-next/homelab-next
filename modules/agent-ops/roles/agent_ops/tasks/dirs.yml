@@ -14,3 +14,27 @@
     group: "{{ agent_ops_group }}"
     mode: "0750"
   loop: ["{{ agent_ops_config_dir }}", "{{ agent_ops_profiles_dir }}", "{{ agent_ops_schema_dir }}"]
+
+# the runs file's folder is the collector's: the file takes the folder's group (setgid). A folder above it that
+# is missing can be passed through; one that exists is left as it is.
+- block:
+    - name: Look for the folder above the runs file's
+      ansible.builtin.stat:
+        path: "{{ agent_ops_runs_file | dirname | dirname }}"
+      register: agent_ops_runs_above
+
+    - name: Make it
+      ansible.builtin.file:
+        path: "{{ agent_ops_runs_file | dirname | dirname }}"
+        state: directory
+        mode: "0755"
+      when: not agent_ops_runs_above.stat.exists
+
+    - name: The runs file's folder
+      ansible.builtin.file:
+        path: "{{ agent_ops_runs_file | dirname }}"
+        state: directory
+        owner: "{{ agent_ops_user }}"
+        group: "{{ agent_ops_runs_file_group }}"
+        mode: "2750"
+  when: agent_ops_runs_file | length > 0

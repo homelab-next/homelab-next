@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """``hnx agent-ops``: agent-run spans in the lake, and the two criteria over them.
 
-``collect --config FILE``  one pass of the collector
+``collect --config FILE``  one pass of the collector, then the runs file where ``runs_file`` is set
 ``check --config FILE [--criterion NAME]``  judge; with ``--control FILE``, judge a recorded input
 ``validate --config FILE``  load the settings
 ``ensure-tables --config FILE``  create the namespace and the table (never alters one)
@@ -106,6 +106,13 @@ def _collect(cfg: Settings, now: datetime) -> int:
     except Exception as exc:
         print(f"hnx agent-ops collect: {_said(exc)}", file=sys.stderr)
         return 100
+    if cfg.runs_file:
+        from . import runs_file
+
+        try:  # after the writes: a failure here takes nothing back and keeps the old file
+            runs_file.refresh(sources, lake, **cfg.runs_file, now=now, notes=notes)
+        except Exception as exc:
+            unread["the runs file"] = exc
     keys = ("runs", "calls", "tools", "held", "refused", "quarantined", "retried", "untraced")
     print("agent-ops collect: " + ", ".join(f"{counts[k]} {k}" for k in keys))
     for note in notes:

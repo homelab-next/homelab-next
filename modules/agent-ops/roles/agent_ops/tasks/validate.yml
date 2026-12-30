@@ -64,4 +64,21 @@
         fail_msg: >-
           agent-ops: a registry-style id, the broker's user (never root), the day the module began, a TLP label
           that is not clear, a calendar ending in UTC and absolute canonical paths are required
+    # the role takes the file's folder over, so it is one of the file's own
+    - name: The runs file is in a folder of its own that the unit can write
+      ansible.builtin.assert:
+        that:
+          - agent_ops_runs_file is match(agent_ops_path_pattern)
+          - agent_ops_runs_file.startswith(agent_ops_runs_file_under ~ '/')
+          - agent_ops_runs_file | dirname != agent_ops_runs_file_under
+          - not (agent_ops_last_run_dir ~ '/').startswith((agent_ops_runs_file | dirname) ~ '/')
+          - >-
+            (agent_ops_runs_file ~ '/') is not match(
+            '(' ~ ([agent_ops_broker_state_root] + agent_ops_hidden_paths) | map('regex_escape') | join('|') ~ ')/')
+          - agent_ops_runs_file_group is match(agent_ops_name_pattern)
+          - agent_ops_runs_file_days | int(0) in range(1, 15)
+        fail_msg: >-
+          agent-ops: agent_ops_runs_file is a file in a folder of its own under {{ agent_ops_runs_file_under }},
+          outside the broker's state root and hidden paths; with it a group name and 1 to 14 days
+      when: agent_ops_runs_file | length > 0
   tags: [health, backup, restore, export, upgrade, readiness]

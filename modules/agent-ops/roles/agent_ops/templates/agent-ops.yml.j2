@@ -58,3 +58,8 @@ gateway_tag_prefix: {{ agent_ops_gateway_tag_prefix | to_json }}
 settle_s: {{ agent_ops_settle_s | int }}
 window_s: {{ agent_ops_window_s | int }}
 tlp: {{ agent_ops_tlp | to_json }}
+{% if agent_ops_runs_file %}
+runs_file:
+  path: {{ agent_ops_runs_file | to_json }}
+  days: {{ agent_ops_runs_file_days | int }}
+{% endif %}

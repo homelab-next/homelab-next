@@ -126,9 +126,9 @@ def _finished(snap: Snapshot, limits: Limits):
             yield run, at
 
 
-def _stale(snap: Snapshot, run: Mapping[str, Any]) -> bool:
+def stale(profiles: Mapping[str, Mapping[str, Any]], run: Mapping[str, Any]) -> bool:
     """Today's profile file is not, or is not known to be, the one the run ran with."""
-    revision = (snap.profiles.get(run.get("profile")) or {}).get("revision")
+    revision = (profiles.get(run.get("profile")) or {}).get("revision")
     return not revision or run.get("profile_file_revision") != revision
 
 
@@ -181,7 +181,7 @@ def _runs_whole(snap: Snapshot, limits: Limits, tally: _Tally) -> None:
             tally.red.append(f"run {rid}: no run span")
         elif called[trace] >= calls:
             tally.judged += 1
-        elif _stale(snap, run):
+        elif stale(snap.profiles, run):
             tally.leave(OTHER_REVISION)
         elif _unverified(snap, run):
             tally.leave("no gateway key alias, records unverified")
@@ -242,7 +242,7 @@ def within_budget(snap: Snapshot, limits: Limits, tally: _Tally) -> None:
             tally.judged += 1  # nothing is within every budget, whichever it ran with
         elif profile is None:
             tally.blind.append(f"run {rid}: no profile file for {_who(run.get('profile'))}")
-        elif _stale(snap, run):
+        elif stale(snap.profiles, run):
             tally.leave(OTHER_REVISION)
         elif not profile.get("budgets"):
             tally.leave("the profile sets no budget")

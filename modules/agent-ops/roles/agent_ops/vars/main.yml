@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # the owner of what only root may write (a role test runs unprivileged and sets its own)
 agent_ops_root_owner: root
+# where the runs file may be (a role test sets its own)
+agent_ops_runs_file_under: /var/lib
 agent_ops_unit: hnx-agent-ops
 agent_ops_config_dir: /etc/hnx-modules/agent-ops
 agent_ops_config_file: "{{ agent_ops_config_dir }}/agent-ops.yml"
