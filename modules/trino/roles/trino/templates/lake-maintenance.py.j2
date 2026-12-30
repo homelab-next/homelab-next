@@ -54,9 +54,10 @@ many small data files. For each opted-in table, AFTER its expire_snapshots succe
 removal, one ``optimize`` statement per UTC day, each bounded to that whole day by a range on the
 partition (time) column, so the engine rewrites only partitions fully inside the range:
 
-  * settled days only: a day is eligible only when it is older than today minus ``settle_days`` (at least
-    1), i.e. with the default 1 neither today's nor yesterday's partition is ever named. The check is made
-    again where the statement is built, so a configuration or clock fault cannot name an unsettled day.
+  * settled days only: a day is eligible only when it is older than today minus ``settle_days``: with the
+    default 1 neither today's nor yesterday's partition is named, with 0 yesterday's is and today's is not.
+    TODAY's partition is never named, whatever is configured. The check is made again where the statement
+    is built, so a configuration or clock fault cannot name an unsettled day.
   * bounded: at most ``max_partitions`` statements per table per run, newest settled day first, within
     ``lookback_days``; a day compacted successfully is not repeated for ``recompact_days`` (state file);
     and the whole run's compaction stops starting statements once ``budget`` seconds are spent (a statement
@@ -312,7 +313,7 @@ def compaction_for(schema, table):
     out = {k: comp[k] for k in ("file_size_threshold", "settle_days", "lookback_days", "max_partitions",
                                 "recompact_days", "timeout", "time_column", "time_tz")}
     out.update(comp.get("overrides", {}).get(name, {}))
-    out["settle_days"] = max(1, int(out["settle_days"]))  # today's partition is never eligible
+    out["settle_days"] = max(0, int(out["settle_days"]))  # 0 = yesterday too; today's is never eligible
     for key in ("lookback_days", "max_partitions", "recompact_days", "timeout"):
         out[key] = int(out[key])
     if not (NAME.match(str(out["time_column"])) and re.fullmatch(r"[1-9][0-9]{0,5}(KB|MB|GB)",

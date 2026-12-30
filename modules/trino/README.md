@@ -195,10 +195,14 @@ WHERE "time" >= TIMESTAMP '<day> 00:00:00 UTC' AND "time" < TIMESTAMP '<day+1> 0
 ```
 
 - **Only settled days.** A day is eligible only when it is older than today minus
-  `trino_compaction_settle_days` (minimum 1): with the default 1, **neither today's nor yesterday's
-  partition is ever named**. The range is a whole UTC day, aligned to the `day(time)` partition.
-  The check is repeated where the statement is built, so a clock or configuration fault cannot name an
-  unsettled day.
+  `trino_compaction_settle_days`: with the default 1, **neither today's nor yesterday's partition is
+  named**; with 0, yesterday's is. **Today's never is.** The range is a whole UTC day, aligned to the
+  `day(time)` partition. The check is repeated where the statement is built, so a clock or configuration
+  fault cannot name an unsettled day.
+- **When to set 0.** Every query over the last two days opens each small file of both. If the writer's last
+  rows for a day are in before the run starts (a run some hours after midnight UTC), 0 halves those files.
+  Rows that come later still land in the day as small files; the day is merged again after
+  `trino_compaction_recompact_days`. Look first when a finished day's files were written (`"$file_modified_time"`).
 - **Bounded.** At most `trino_compaction_max_partitions` days per table per run (default 7), within
   `trino_compaction_lookback_days` (14); a day compacted successfully is left alone for
   `trino_compaction_recompact_days` (7, kept in the state file), so a run moves down the window rather
