@@ -72,6 +72,12 @@
          and not orchestration_migrated | default(false) | bool
          and orchestration_owed.results[1].stat.exists }}
 
+# a restart ends the running jobs. Asked before the timer below stops: a failure here leaves all as it was,
+# and the restart owed
+- name: Wait for the running jobs before a restart
+  ansible.builtin.include_tasks: jobs_wait.yml
+  when: orchestration_job_wait_units | length > 0 and orchestration_do_restart | bool
+
 # the controller's client is stopped first, and started again once the new controller answers (below)
 - name: Stop the memory passes' timer before the controller is replaced
   ansible.builtin.include_tasks: memory_timer_stop.yml

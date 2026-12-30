@@ -924,7 +924,8 @@ def stand():
 
 def fake_systemctl(tmp: Path) -> str:
     """Logs each call; is-active is active once started (until a stop), is-enabled once enabled; start
-    and restart fail while ``start.fails`` exists."""
+    and restart fail while ``start.fails`` exists. list-units names the unit in ``job.running`` while
+    that file exists (``job.asks``: only that many times), and fails while ``list-units.fails`` does."""
     state = tmp / "systemctl.state"
     return fake(
         tmp / "systemctl",
@@ -933,6 +934,16 @@ def fake_systemctl(tmp: Path) -> str:
         "open(log, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
         "have = open(st).read().split() if os.path.exists(st) else []\n"
         "c = sys.argv[1]\n"
+        f"job, asks = {str(tmp / 'job.running')!r}, {str(tmp / 'job.asks')!r}\n"
+        f"if c == 'list-units' and os.path.exists({str(tmp / 'list-units.fails')!r}):\n"
+        "    sys.stderr.write('no connection to the service manager\\n'); sys.exit(1)\n"
+        "if c == 'list-units' and os.path.exists(job):\n"
+        "    print(open(job).read().strip() + ' loaded activating start A job')\n"
+        "    if os.path.exists(asks):\n"
+        "        left = int(open(asks).read()) - 1\n"
+        "        open(asks, 'w').write(str(left))\n"
+        "        if left < 1:\n"
+        "            os.unlink(job)\n"
         "if c == 'is-active':\n"
         "    print('active' if 'start' in have else 'inactive'); sys.exit(0 if 'start' in have else 3)\n"
         "if c == 'is-enabled':\n"
@@ -2870,3 +2881,125 @@ def test_the_registry_row_names_the_same_stop_directory(
     r = run_role(tmp_path, ROLE, "validate", v, env=SECRETS)
     assert (r.returncode != 0) is refused, r.stdout + r.stderr
     assert ("do not name the same stop directory" in " ".join(r.stdout.split())) is refused
+
+
+# ----------------------------------------------------------------------------- running jobs are waited for
+JOB = "example-job-one.service"
+ASK = "list-units --no-legend --plain --state=running,activating example-job*.service other.service"
+# the pause between two questions is the role's own 10 s; a test does not sit through it
+WAIT = {
+    "orchestration_job_wait_units": ["example-job*.service", "other.service"],
+    "orchestration_job_wait_pause_s": 0,
+}
+
+
+def asked(tmp_path) -> list[str]:
+    """What was asked about the jobs and what was done to a unit, in order."""
+    return [
+        c for c in calls(tmp_path) if c.split()[0] in ("list-units", "stop", "start", "restart")
+    ]
+
+
+def test_a_restart_asks_first_and_a_first_start_or_a_reload_does_not(tmp_path, binary, stand):
+    (tmp_path / "job.running").write_text(JOB)
+    run = started(tmp_path, binary, stand, **WAIT)  # a first start beside a running job
+    assert not any(c.startswith("list-units") for c in calls(tmp_path))
+    token = dict(SECRETS, HNX_SECRET_ORCHESTRATION_STATUS_TOKEN="Z" * 40)
+    r, moved = run(secrets=token)  # a reload ends no job
+    assert r.returncode == 0 and moved == ["reload"], r.stdout + r.stderr
+    assert not any(c.startswith("list-units") for c in calls(tmp_path))
+    (tmp_path / "job.running").unlink()
+    r, _ = run(secrets=token, orchestration_concurrency=3)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert asked(tmp_path) == [ASK, "restart hnx-orchestrator.service"]
+
+
+def test_no_unit_named_means_nobody_is_asked(tmp_path, binary, stand):
+    run = started(tmp_path, binary, stand)
+    (tmp_path / "job.running").write_text(JOB)
+    r, moved = run(orchestration_concurrency=3)
+    assert r.returncode == 0 and moved == ["restart"], r.stdout + r.stderr
+    assert not any(c.startswith("list-units") for c in calls(tmp_path))
+
+
+def test_a_job_that_ends_during_the_wait_is_followed_by_the_restart(tmp_path, binary, stand):
+    run = started(tmp_path, binary, stand, **WAIT)
+    (tmp_path / "job.running").write_text(JOB)
+    (tmp_path / "job.asks").write_text("2")
+    r, _ = run(orchestration_concurrency=3)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert asked(tmp_path) == [ASK, ASK, ASK, "restart hnx-orchestrator.service"]
+
+
+@pytest.mark.parametrize("wait,asks", [(0, 1), (20, 3)])
+def test_a_job_that_stays_fails_the_run_and_the_restart_stays_owed(
+    tmp_path, binary, stand, wait, asks
+):
+    run = started(tmp_path, binary, stand, orchestration_job_wait_s=wait, **WAIT)
+    (tmp_path / "job.running").write_text(JOB)
+    r, _ = run(orchestration_concurrency=3)
+    out = " ".join(r.stdout.split())
+    assert r.returncode != 0 and f"still running after waiting {wait} s: {JOB}." in out, out
+    assert "Nothing was stopped; the next run does what is owed." in out, out
+    assert asked(tmp_path) == [ASK] * asks
+    assert owed(tmp_path) == ["restart-pending"]
+    (tmp_path / "job.running").unlink()
+    r, moved = run(orchestration_concurrency=3)
+    assert r.returncode == 0 and moved == ["restart"], r.stdout + r.stderr
+    assert owed(tmp_path) == []
+
+
+def test_a_systemctl_error_is_not_read_as_no_job(tmp_path, binary, stand):
+    run = started(tmp_path, binary, stand, **WAIT)
+    (tmp_path / "list-units.fails").touch()
+    r, moved = run(orchestration_concurrency=3)
+    out = " ".join(r.stdout.split())
+    assert r.returncode != 0 and moved == [], out
+    assert "could not say whether a job runs (no connection to the service manager)" in out, out
+    assert "Nothing was stopped" in out and asked(tmp_path) == [ASK]
+    assert owed(tmp_path) == ["restart-pending"]
+
+
+def test_a_dry_run_asks_once_and_a_running_job_does_not_fail_it(tmp_path, binary, stand):
+    v = vars_for(
+        tmp_path, binary, orchestration_start=True,
+        orchestration_systemctl_cli=fake_systemctl(tmp_path), ansible_host=LOOP,
+        orchestration_bind=LOOP, orchestration_port=stand.server_port, **WAIT,
+    )  # fmt: skip
+    r = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
+    assert r.returncode == 0, r.stdout + r.stderr
+    (tmp_path / "opt" / "hnx-orchestration" / "restart-pending").touch()
+    (tmp_path / "job.running").write_text(JOB)
+    (tmp_path / "calls.log").unlink()
+    r = run_role(tmp_path, ROLE, "main", v, env=SECRETS, check=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert asked(tmp_path) == [ASK]
+
+
+def test_a_job_that_stays_stops_a_migration_before_anything_is_stopped(tmp_path, stand):
+    g = running_gate(tmp_path, stand, orchestration_job_wait_s=0, **WAIT)
+    before = g.state()
+    (tmp_path / "status.rc").write_text("3")
+    (tmp_path / "job.running").write_text(JOB)
+    r = g.run(g.b, orchestration_migrate=True, orchestration_concurrency=3)
+    out = " ".join(r.stdout.split())
+    assert r.returncode != 0 and JOB in out and "Nothing was stopped" in out, out
+    assert "No migration was run" in out and "The controller is up" in out, out
+    assert "stop" not in g.moves() and g.controller_calls("serve") == []
+    assert g.state() == before
+    (tmp_path / "job.running").unlink()
+    (tmp_path / "calls.log").unlink()
+    r = g.run(g.b, orchestration_migrate=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    seen = [c.split()[0] for c in asked(tmp_path)]
+    assert seen[:2] == ["list-units", "stop"] and g.release() == sha(g.b)[:16], seen
+
+
+def test_a_unit_pattern_systemctl_could_read_otherwise_is_refused(tmp_path, binary):
+    good = [["example-job@*.service"], ["*.job", "a_b-c.timer", "name"]]
+    bad = [["--all"], ["-x.service"], ["a b"], ["a;b"], ["job."], ["job@"], [""], ["a\nb"],
+           "example.service", [7]]  # fmt: skip
+    cases = [{"orchestration_job_wait_units": u} for u in good + bad]
+    cases.append({"orchestration_job_wait_s": -1})
+    got = run_cases(tmp_path, ROLE, "validate", vars_for(tmp_path, binary), cases)
+    assert [failed for failed, _ in got] == [False] * len(good) + [True] * (len(bad) + 1), got

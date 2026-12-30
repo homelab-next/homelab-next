@@ -61,7 +61,14 @@ A changed binary, unit, configuration, home, catalog or events token **restarts*
 reload`, no restart); a changed profile set is `POST /admin/reload-profiles`. A converged host
 restarts nothing (second run `changed=0`). A restart, a SIGHUP or a profile reload stays owed (a
 `*-pending` mark in the install directory) until it has succeeded, so a run that stops in between is
-finished by the next: a withdrawn token does not stay valid. Before any of it, the role runs the controller's own
+finished by the next: a withdrawn token does not stay valid.
+
+A restart, and the stop before a migration, end the running jobs. Name their systemd units in
+`orchestration_job_wait_units` (patterns; default none) and the role asks systemd right before either, waiting
+up to `orchestration_job_wait_s` seconds (900; 0 asks once). If one still runs, or `systemctl` cannot say, the
+run fails with nothing stopped and the next run does what is owed (a reload owed with it waits too).
+
+Before any of it, the role runs the controller's own
 `controller check` as the service user, on `controller.check.yaml`; `controller.yaml` is written only
 once the check accepts it, so a refused configuration never replaces the one the running controller
 restarts on. The check copy names no events credential: `/run/credentials/<unit>/` exists only inside

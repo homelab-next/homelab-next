@@ -28,6 +28,10 @@
         | map('regex_replace', '$', '/')
         | select('in', orchestration_fleet_stop_dir ~ '/') | list | length == 0)
       - orchestration_keep_releases | int >= 0
+      - orchestration_job_wait_units is sequence and orchestration_job_wait_units is not string
+      - orchestration_job_wait_units | reject('string') | list | length == 0
+      - orchestration_job_wait_units | reject('match', orchestration_unit_pattern) | list | length == 0
+      - orchestration_job_wait_s | int >= 0
       - orchestration_concurrency | int >= 1 and orchestration_concurrency | int <= 512
       - orchestration_interlock_wait_timeout_seconds | int >= 0
       - orchestration_orphan_grace_seconds | int >= -1
@@ -140,7 +144,8 @@
       directories of three components or more that differ from each other, a concurrency of 1 or
       more, an absolute runner command, a runner timeout of 1 second or more, an environment
       allowlist that does not cover the events token, a memory bound like 2G, a scope that names
-      all four keys, lessons off or a readable lessons path (with runbooks, a profile systems file and the unfixed statuses only then), key-ring, acceptance and tree directories that are readable when set, a findings check of record or enforce, and well-formed references
+      all four keys, lessons off or a readable lessons path (with runbooks, a profile systems file and the unfixed statuses only then), key-ring, acceptance and tree directories that are readable when set, a findings check of record or enforce, job unit patterns (letters, digits, @ . _ - *; no leading dash) with a wait of
+      0 seconds or more, and well-formed references
   tags: [readiness, health, backup, restore, export, upgrade]
 
 # the UPS plan creates the stop file where the registry row says, or at the default when the row says nothing (ADR-0047,

@@ -1,6 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Fixed, not settings: role vars outrank inventory, so a deployment cannot loosen them.
 orchestration_unit: "hnx-{{ orchestration_logical_id }}.service"
+# a systemd unit name or glob: nothing that systemctl could read as an option, or that ends in a separator
+orchestration_unit_pattern: '^[A-Za-z0-9_*]([A-Za-z0-9@._*-]{0,254}[A-Za-z0-9_*])?\Z'
+# the pause between two questions about the job units, and how many follow the first (jobs_wait.yml)
+orchestration_job_wait_pause_s: 10
+orchestration_job_wait_tries: "{{ (orchestration_job_wait_s | int + 9) // 10 }}"
 orchestration_scopes_allowed: [jobs, read, status, metrics, stop, consolidate, admin]
 # the files the pack command names: the value after each --profile, and after --policy, --lock, --state, --deny
 orchestration_memory_profile_paths: >-

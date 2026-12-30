@@ -5,6 +5,10 @@
 # has just accepted: --migrate-only needs no events credential, so the unit-only token is no reason for a
 # second configuration), ask the same binary whether the database is current now, and only then switch the
 # release. A failed migration changes nothing in the database (one transaction).
+- name: Wait for the running jobs before anything is stopped
+  ansible.builtin.include_tasks: jobs_wait.yml
+  when: orchestration_job_wait_units | length > 0 and orchestration_start | bool
+
 - name: Stop the memory passes' timer first
   ansible.builtin.include_tasks: memory_timer_stop.yml
 

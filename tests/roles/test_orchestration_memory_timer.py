@@ -367,7 +367,11 @@ def test_the_timer_is_installed_followed_through_a_restart_and_taken_away_again(
     assert [c for c in moves(tmp_path) if not c.startswith("GET")] == []
 
     # a restart of the controller: the timer is stopped first and started after the answer
-    ran(tmp_path, role, {**v, "orchestration_concurrency": 4})
+    waits = {"orchestration_job_wait_units": ["example-job@*.service"]}
+    ran(tmp_path, role, {**v, "orchestration_concurrency": 4, **waits})
+    # the running jobs are asked about while the timer is still there
+    words = [c.split()[0] for c in calls(tmp_path)]
+    assert words.index("list-units") < words.index("stop"), calls(tmp_path)
     done = moves(tmp_path)
     stopped = done.index(f"stop {UNIT}.timer {UNIT}.service")
     restarted = done.index(f"restart {CONTROLLER}")
@@ -420,8 +424,9 @@ def test_a_restore_stops_the_timer_first_and_starts_it_again(tmp_path, stand):
 
 def test_a_migration_stops_the_timer_before_the_controller():
     tasks = yaml.safe_load((Path(ROLE) / "tasks" / "migrate.yml").read_text())
-    assert tasks[0]["ansible.builtin.include_tasks"] == "memory_timer_stop.yml"
-    assert tasks[1]["name"].startswith("Stop the controller")
+    assert tasks[0]["ansible.builtin.include_tasks"] == "jobs_wait.yml"  # before any stop
+    assert tasks[1]["ansible.builtin.include_tasks"] == "memory_timer_stop.yml"
+    assert tasks[2]["name"].startswith("Stop the controller")
 
 
 def test_removing_the_module_takes_the_timer_away_before_the_controller():
