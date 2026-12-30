@@ -475,20 +475,19 @@ PIECES = [
 ]
 
 
-def test_every_effect_pattern_stays_quick_on_a_megabyte():
+def test_every_effect_pattern_stays_quick_on_the_longest_text_it_reads():
     patterns = [*(p for _, p in effect._EFFECTS), effect._NESTED_YAML, effect._XML_RULE]
     patterns += [*effect._RULE_KEYS, effect._ASKS, effect._TITLE_ASKS, effect._HEADING]
     patterns += [effect._THE_ASKS, effect._CONDITION, effect._SENTENCE_END]
     patterns += [effect._MARKED, effect._SENSOR_START, effect._SENSOR_SID, effect._SENSOR_GEN]
-    # the small size first: a pattern that turns quadratic fails there, not after minutes
-    for size in (200_000, 1_000_000):
-        for piece in PIECES:
-            text = piece * (size // len(piece))
-            for head in ("", "  active_response:\n"):
-                for pattern in patterns:
-                    start = time.monotonic()
-                    pattern.search(head + text)
-                    assert time.monotonic() - start < 3, (pattern.pattern, piece, size)
+    # a longer text is held unread (the test below), so this is the worst case there is
+    for piece in PIECES:
+        text = piece * (effect.MAX_CHECKED // len(piece))
+        for head in ("", "  active_response:\n"):
+            for pattern in patterns:
+                start = time.monotonic()
+                pattern.search(head + text)
+                assert time.monotonic() - start < 3, (pattern.pattern, piece)
 
 
 def test_a_text_too_large_to_check_is_held():
