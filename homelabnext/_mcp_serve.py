@@ -108,9 +108,10 @@ def serve_until_stopped(
     """Answer on ``server`` until interrupted; ``label`` names the command in the one log line.
     ``last`` as in :func:`sigterm_ends_at_once`; it also runs after an interrupt."""
     host, port = server.server_address[:2]
-    print(f"{label}: serving {path} on {host}:{port}", file=sys.stderr)
     try:
         with sigterm_ends_at_once(last):
+            # said only now: whoever reads it may stop the server at once
+            print(f"{label}: serving {path} on {host}:{port}", file=sys.stderr)
             server.serve_forever()
     except KeyboardInterrupt:
         pass

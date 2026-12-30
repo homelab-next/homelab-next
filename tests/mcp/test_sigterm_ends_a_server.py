@@ -8,6 +8,7 @@ import signal
 import socket
 import subprocess
 import sys
+import types
 
 import pytest
 
@@ -51,6 +52,34 @@ def test_sigterm_ends_it_with_success(serve: str) -> None:
                 assert p.wait(timeout=20) == 0
         finally:
             p.kill()
+
+
+@pytest.mark.parametrize("which", ["shared", "vault"])
+def test_the_line_comes_after_the_handler(which: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Whoever reads "serving" may stop the server at once: a stop before the handler was set
+    ended it with a signal (seen on a slow runner, 2026-12-30)."""
+    from homelabnext import _mcp_serve, notevault_mcp
+
+    default, seen = signal.getsignal(signal.SIGTERM), []
+
+    class Said:
+        def write(self, text: str) -> int:
+            if "serving" in text:
+                seen.append(signal.getsignal(signal.SIGTERM))
+            return len(text)
+
+        def flush(self) -> None: ...
+
+    server = types.SimpleNamespace(
+        server_address=(LOOPBACK, 1), serve_forever=lambda: None, server_close=lambda: None
+    )
+    monkeypatch.setattr(sys, "stderr", Said())
+    if which == "shared":
+        _mcp_serve.serve_until_stopped(server, "t", "/mcp")
+    else:
+        settings = types.SimpleNamespace(paths={"/mcp": ""}, listen_host=LOOPBACK, listen_port=1)
+        notevault_mcp.serve_until_stopped(server, settings, "t")
+    assert len(seen) == 1 and seen[0] is not default
 
 
 def test_the_handler_is_gone_afterwards() -> None:
