@@ -1,0 +1,40 @@
+{"schema": "homelabnext.agent_ops.runs/1", "written_at": "2026-12-30T10:00:00Z", "days": 3, "left_out": 0,
+ "runs": [
+  {"run_id": "run-0005", "agent": "example-triage-agent", "started_at": "2026-12-30T09:58:00.000Z", "duration_ms": null, "status": "ok", "code": null, "input_tokens": null, "output_tokens": null, "token_budget": null, "cloud_fallback": null, "steps_left_out": 0, "steps": [
+   {"kind": "model-call", "component": "svc:gateway", "name": "reasoner", "started_at": "2026-12-30T09:58:00.000Z", "duration_ms": null, "status": "ok", "code": null, "input_tokens": null, "output_tokens": null},
+   {"kind": "tool-call", "component": "svc:tickets", "name": "search", "started_at": "2026-12-30T09:58:05.000Z", "duration_ms": 800, "status": "ok", "code": null, "input_tokens": null, "output_tokens": null}
+  ]},
+  {"run_id": "run-0004", "agent": "example-hunt-agent", "started_at": "2026-12-30T09:50:00.000Z", "duration_ms": 343500, "status": "ok", "code": null, "input_tokens": 31000, "output_tokens": 4600, "token_budget": 400000, "cloud_fallback": false, "steps_left_out": 0, "steps": [
+   {"kind": "model-call", "component": "svc:gateway", "name": "reasoner", "started_at": "2026-12-30T09:50:00.000Z", "duration_ms": 9000, "status": "ok", "code": null, "input_tokens": 1600, "output_tokens": 300},
+   {"kind": "tool-call", "component": "svc:vault", "name": "list_vault_files", "started_at": "2026-12-30T09:50:09.100Z", "duration_ms": 400, "status": "ok", "code": null, "input_tokens": null, "output_tokens": null},
+   {"kind": "tool-call", "component": "svc:vault", "name": "read_vault_file", "started_at": "2026-12-30T09:50:09.700Z", "duration_ms": 300, "status": "ok", "code": null, "input_tokens": null, "output_tokens": null},
+   {"kind": "model-call", "component": "svc:gateway", "name": "reasoner", "started_at": "2026-12-30T09:50:10.300Z", "duration_ms": 14000, "status": "ok", "code": null, "input_tokens": 2100, "output_tokens": 300},
+   {"kind": "tool-call", "component": "svc:repo-read", "name": "read_repo_file", "started_at": "2026-12-30T09:50:24.600Z", "duration_ms": 600, "status": "ok", "code": null, "input_tokens": null, "output_tokens": null},
+   {"kind": "tool-call", "component": "svc:repo-read", "name": "md_section", "started_at": "2026-12-30T09:50:25.400Z", "duration_ms": 500, "status": "ok", "code": null, "input_tokens": null, "output_tokens": null},
+   {"kind": "model-call", "component": "svc:gateway", "name": "reasoner", "started_at": "2026-12-30T09:50:26.100Z", "duration_ms": 31000, "status": "ok", "code": null, "input_tokens": 4500, "output_tokens": 600},
+   {"kind": "tool-call", "component": "svc:library-hunt", "name": "hunt_get", "started_at": "2026-12-30T09:50:57.400Z", "duration_ms": 3100, "status": "ok", "code": null, "input_tokens": null, "output_tokens": null},
+   {"kind": "model-call", "component": "svc:gateway", "name": "reasoner", "started_at": "2026-12-30T09:51:00.800Z", "duration_ms": 38000, "status": "ok", "code": null, "input_tokens": 5500, "output_tokens": 800},
+   {"kind": "tool-call", "component": "svc:lake-read", "name": "query", "started_at": "2026-12-30T09:51:39.100Z", "duration_ms": 41000, "status": "ok", "code": null, "input_tokens": null, "output_tokens": null},
+   {"kind": "model-call", "component": "svc:gateway", "name": "reasoner", "started_at": "2026-12-30T09:52:20.400Z", "duration_ms": 22000, "status": "ok", "code": null, "input_tokens": 3500, "output_tokens": 500},
+   {"kind": "tool-call", "component": "svc:lake-read", "name": "query", "started_at": "2026-12-30T09:52:42.700Z", "duration_ms": 60000, "status": "cancelled", "code": "timeout", "input_tokens": null, "output_tokens": null},
+   {"kind": "model-call", "component": "svc:gateway", "name": "reasoner", "started_at": "2026-12-30T09:53:43.000Z", "duration_ms": 26000, "status": "ok", "code": null, "input_tokens": 4100, "output_tokens": 600},
+   {"kind": "tool-call", "component": "svc:lake-read", "name": "query", "started_at": "2026-12-30T09:54:09.300Z", "duration_ms": 17000, "status": "ok", "code": null, "input_tokens": null, "output_tokens": null},
+   {"kind": "model-call", "component": "svc:gateway", "name": "reasoner", "started_at": "2026-12-30T09:54:26.600Z", "duration_ms": 44000, "status": "ok", "code": null, "input_tokens": 6300, "output_tokens": 900},
+   {"kind": "broker-request", "component": "svc:broker", "name": "checks.run", "started_at": "2026-12-30T09:55:10.900Z", "duration_ms": 200, "status": "refused", "code": "not-granted", "input_tokens": null, "output_tokens": null},
+   {"kind": "model-call", "component": "svc:gateway", "name": "reasoner", "started_at": "2026-12-30T09:55:11.300Z", "duration_ms": 19000, "status": "ok", "code": null, "input_tokens": 2700, "output_tokens": 400},
+   {"kind": "tool-call", "component": "svc:vault", "name": "write_finding", "started_at": "2026-12-30T09:55:30.600Z", "duration_ms": 500, "status": "ok", "code": null, "input_tokens": null, "output_tokens": null},
+   {"kind": "model-call", "component": "svc:gateway", "name": "reasoner", "started_at": "2026-12-30T09:55:31.500Z", "duration_ms": 12000, "status": "ok", "code": null, "input_tokens": 700, "output_tokens": 200}
+  ]},
+  {"run_id": "run-0003", "agent": "example-report-agent", "started_at": "2026-12-30T08:30:00.000Z", "duration_ms": 12400, "status": "ok", "code": null, "input_tokens": 2400, "output_tokens": 350, "token_budget": 50000, "cloud_fallback": true, "steps_left_out": 0, "steps": [
+   {"kind": "model-call", "component": "svc:gateway", "name": "reasoner", "started_at": "2026-12-30T08:30:00.000Z", "duration_ms": 4000, "status": "ok", "code": null, "input_tokens": 900, "output_tokens": 100},
+   {"kind": "tool-call", "component": "svc:notes", "name": "write_note", "started_at": "2026-12-30T08:30:04.200Z", "duration_ms": 300, "status": "ok", "code": null, "input_tokens": null, "output_tokens": null},
+   {"kind": "model-call", "component": "svc:gateway", "name": "reasoner", "started_at": "2026-12-30T08:30:04.600Z", "duration_ms": 7600, "status": "ok", "code": null, "input_tokens": 1500, "output_tokens": 250}
+  ]},
+  {"run_id": "run-0002", "agent": "example-triage-agent", "started_at": "2026-12-30T07:15:00.000Z", "duration_ms": 2100, "status": "refused", "code": "budget", "input_tokens": 0, "output_tokens": 0, "token_budget": 1000, "cloud_fallback": false, "steps_left_out": 0, "steps": [
+   {"kind": "model-call", "component": "svc:gateway", "name": "reasoner", "started_at": "2026-12-30T07:15:00.000Z", "duration_ms": 1900, "status": "refused", "code": "run_budget_exhausted", "input_tokens": null, "output_tokens": null}
+  ]},
+  {"run_id": "run-0001", "agent": "example-report-agent", "started_at": "2026-12-30T06:00:00.000Z", "duration_ms": 65000, "status": "error", "code": "tool-error", "input_tokens": 5200, "output_tokens": 90, "token_budget": null, "cloud_fallback": false, "steps_left_out": 3, "steps": [
+   {"kind": "tool-call", "component": "svc:notes", "name": null, "started_at": "2026-12-30T06:00:00.000Z", "duration_ms": 900, "status": "ok", "code": null, "input_tokens": null, "output_tokens": null},
+   {"kind": "tool-call", "component": "svc:notes", "name": "read_note", "started_at": "2026-12-30T06:00:01.000Z", "duration_ms": 64000, "status": "error", "code": null, "input_tokens": null, "output_tokens": null}
+  ]}
+ ]}

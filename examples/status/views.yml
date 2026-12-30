@@ -197,6 +197,12 @@ menu:
     panel: kanban
     group: private
     tlp: red
+  # the agent runs, step by step (docs/status.md, "Agent runs page"; unavailable without --agent-runs)
+  - id: agent-runs
+    title: Agent runs
+    panel: agent-runs
+    group: private
+    tlp: red
   - id: lessons
     title: Lessons
     panel: lessons

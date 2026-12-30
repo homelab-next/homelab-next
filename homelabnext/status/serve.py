@@ -13,7 +13,7 @@ Read-only by construction: the handler answers ``GET`` and ``HEAD`` (every other
   (:mod:`homelabnext.status.hud_panels`) instead; no other request does, and ``/status.json``
   never does;
 - **withheld** (:data:`~homelabnext.status.views.WITHHELD_ROUTES`, ``red``): the strategy,
-  projects, orchestration, baselines, map and directory pages, the HUD's lists (``/hud``) and the
+  projects, orchestration, agent runs, baselines, map and directory pages, the HUD's lists (``/hud``) and the
   maps' script, the agent board's data (:mod:`homelabnext.status.agents.board`), the web app's
   manifest and icons (:mod:`homelabnext.status.webapp`) and the
   phone app (``/app``: its page and files, :mod:`homelabnext.status.appshell`, and its data,
@@ -502,6 +502,7 @@ def make_server(
     maps: Any = None,
     hud: Any = None,
     lab_map: Any = None,
+    agent_runs: Any = None,
     app: Any = None,
     app_names: webapp.AppNames | None = None,
     settings: Any = None,
@@ -538,6 +539,9 @@ def make_server(
 
     ``lab_map``: a :class:`homelabnext.status.lab_map.LabMapSite` adds the lab map (a withheld
     route).
+
+    ``agent_runs``: a :class:`homelabnext.status.agent_runs.AgentRunsSite` adds the agent runs and
+    the page of one run (withheld routes).
 
     ``hud``: a :class:`homelabnext.status.hud.HudSite`: the signed-in home page at ``/`` and its
     lists under ``/hud`` (a withheld route).  ``/`` answers by the viewer's grant: a request that
@@ -835,7 +839,7 @@ def make_server(
             once, and only when some site is configured.
 
             A withheld route (:func:`homelabnext.status.views.withheld_route`: strategy,
-            projects, orchestration, the registers, the daily brief, what changed, what is approved and waits, who works on what, the files handed in, baselines, the maps and the directory pages,
+            projects, orchestration, the registers, the daily brief, what changed, what is approved and waits, who works on what, the files handed in, the agent runs, baselines, the maps and the directory pages,
             which have no release transform, ADR-0033 decision 8) is judged **first**: a request that does not
             pass the trusted front door gets ``403`` before any site does any work, and the same
             ``403`` whether or not that site is configured (always, without an activity store's
@@ -903,6 +907,7 @@ def make_server(
                         approved,
                         work,
                         file_results,
+                        agent_runs,
                         baselines,
                         maps,
                     )

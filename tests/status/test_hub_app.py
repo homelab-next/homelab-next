@@ -29,6 +29,8 @@ from homelabnext.status import (
     sources_from_registry,
     webapp,
 )
+from homelabnext.status.agent_runs import CSP as AGENT_RUNS
+from homelabnext.status.agent_runs import AgentRunsSite
 from homelabnext.status.agents import ActivityStore, boardpage
 from homelabnext.status.agents.pages import AgentSite
 from homelabnext.status.approvals import ApprovalsSite
@@ -135,6 +137,9 @@ def served(tmp_path, clock):
                 "approved": ApprovedSite(empty, clock=clock),
                 "work": WorkSite(empty, clock=clock),
                 "file_results": FileResultsSite(empty, clock=clock),
+                "agent_runs": AgentRunsSite(
+                    ROOT / "examples" / "status" / "agent-runs.json", clock=clock
+                ),
                 "lab_map": LabMapSite(
                     ROOT / "examples" / "status" / "lab_map.yml",
                     HudSite(views, specs, clock=clock),
@@ -276,6 +281,7 @@ PAGES = (
 OWN_POLICY = {
     "/approvals": APPROVALS,
     "/board": boardpage.CSP,
+    "/agent-runs": _shape(AGENT_RUNS),
     "/topology": MAP,
     "/dataflow": MAP,
     **dict.fromkeys(("/kanban", "/lessons", "/runbooks", "/invariants"), REGISTERS),
