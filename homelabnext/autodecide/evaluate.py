@@ -23,7 +23,9 @@ Order of judgement (first to speak wins):
 
 With the policy's ``text_check: {detection_rule: effect}``, ``text="require"`` judges a proposal of
 the detection class by that same check of its effect, and the result may be enforceable.  The class
-is strict: one front matter block, its type and agent, and the agent in the file name.
+is strict: one front matter block, its type and agent, and the agent in the file name.  Only a new
+rule for the SIEM is approved; a change to a rule that exists, or its removal, goes to a person
+whatever the answers say.
 
 A result of ``person`` always carries a ``code`` saying why.  ``enforceable`` is true only when the
 mode is ``enforce``, the rule is not ``shadow_only`` and its group is on in the policy's ``enforce``.
@@ -46,7 +48,7 @@ from typing import Any
 
 from . import floor as floor_mod
 from . import hardnever
-from .effect import detection_effects
+from .effect import asks_for_a_change, carries_a_rule, detection_effects
 from .frontmatter import FrontMatterError, parse_blocks
 from .policy import DEFAULT_NOTE_MAX
 
@@ -268,7 +270,7 @@ def evaluate(
         )
     d = _with_floor(replace(base, stamp=state), fa)
     if detection:
-        d = _by_effect(d, proposal_text)
+        d = _by_effect(d, proposal_text, str(front.get("title") or ""))
     return _record_only(d) if record else d
 
 
@@ -298,31 +300,31 @@ def _with_question(
     )
 
 
-def _by_effect(d: Decision, ptext: str) -> Decision:
-    """A detection rule that does more than raise an alert, or one too long to have been read in
-    full, goes to a person."""
-    found = detection_effects(ptext)
-    if found:
+def _by_effect(d: Decision, ptext: str, title: str) -> Decision:
+    """Only one NEW rule for the SIEM, read in full, that does no more than raise an alert stays
+    decided; everything else goes to a person."""
+
+    def person(code: str, why: str) -> Decision:
         return replace(
             d,
             decision="person",
-            code="detection-effect",
-            reasons=(*d.reasons, "the rule has an effect: " + ", ".join(found)),
+            code=code,
+            reasons=(*d.reasons, why),
             enforceable=False,
             underlying=d.underlying or _would(d),
             note="",
         )
-    if len(ptext) > STATE_MAX_CHARS and d.decision != "person":
-        why = f"the text is longer than {STATE_MAX_CHARS} characters"
-        return replace(
-            d,
-            decision="person",
-            code="text-cut",
-            reasons=(*d.reasons, why),
-            enforceable=False,
-            underlying=_would(d),
-            note="",
-        )
+
+    if found := detection_effects(ptext):
+        return person("detection-effect", "the rule has an effect: " + ", ".join(found))
+    if d.decision == "person":
+        return d
+    if len(ptext) > STATE_MAX_CHARS:
+        return person("text-cut", f"the text is longer than {STATE_MAX_CHARS} characters")
+    if d.decision == "approve" and (words := asks_for_a_change(title, ptext)):
+        return person("detection-change", f"it asks to change a rule that exists: {words!r}")
+    if d.decision == "approve" and not carries_a_rule(ptext):
+        return person("detection-no-rule", "no code block holds a whole new rule")
     return d
 
 

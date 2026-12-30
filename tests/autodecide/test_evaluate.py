@@ -77,13 +77,24 @@ def run(prop, ver, pol=None, name="2026-12-20-example-agent-a-routine-note.md", 
     return evaluate(pol or policy(), prop, ver, proposal_name=name, **kw)
 
 
+#: a whole new rule, as a filer writes one
+RULE = """
+```xml
+<rule id="900020" level="8">
+  <if_group>process_creation</if_group>
+  <field name="parent">mshta</field>
+</rule>
+```
+"""
+
+
 def detection(**extra):
     return proposal(
         type="detection-rule",
         agent="detection-engineering",
         severity="medium",
         title="Rule: flag a spawn of calc by mshta",
-        body="A SIEM rule that flags mshta spawning calc.\n",
+        body="A SIEM rule that flags mshta spawning calc.\n" + RULE,
         **extra,
     )
 

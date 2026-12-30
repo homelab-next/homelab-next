@@ -76,8 +76,19 @@ A policy may set `text_check: {detection_rule: effect}`. A proposal of the detec
 front matter block that says `type: detection-rule` and `agent: detection-engineering`, the agent
 also in the file name) is then judged as the [trial](#the-trial-run) judges it *by meaning*: the
 word list and `never_auto.text_names` hold nothing, the filer and the validator must both answer
-`no` three times, Clef-2 is not asked, and an effect in a code block (`detection-effect`) or a text
-over 20,000 characters (`text-cut`) goes to a person. Every other proposal is judged as above.
+`no` three times, and Clef-2 is not asked. Whatever they answer, only one kind of request is approved:
+a **new** rule for the SIEM. Code sends these to a person:
+
+| Code | What was found |
+|---|---|
+| `detection-effect` | a code block does more than raise an alert, changes a rule by a diff, retires another rule, or holds a network sensor's rule; or a child rule below level 5, or of one of your own rules (numbers of six digits), which could quiet its parent |
+| `detection-change` | the title or the text asks to change, tune, switch off or delete a rule that exists |
+| `detection-no-rule` | no code block holds a whole rule (a request to delete one has none) |
+| `text-cut` | the text is over 20,000 characters |
+
+The word check is coarse on purpose: a new rule whose text also says "retire rule 5710" waits for a
+person. It reads English words, so it is no proof; what gets installed is judged again by its files.
+Every other proposal is judged as above.
 Text that talks to a reviewer, a builder or a tool instead of describing a rule is not looked for
 by words, because that list never ends. What protects is elsewhere: the rule itself is judged by
 code before it is installed.
@@ -179,8 +190,9 @@ judged twice: **today** (the rules above) and **meaning** (`text="record"`). Wha
   a `<command>` block, `overwrite="yes"`, a rule of level 0, `noalert`, a `no_log` option, or a line
   that starts with `pass`, `drop`, `reject` or `suppress`, in a code block, holds it for a person
   (`detection-effect`); so does a YAML `active_response:` block under a list item. Prose that only
-  mentions these does not. The check is plain patterns: a
-  changed exception list is left to the answers of the filer and the validator;
+  mentions these does not. A request that is not for a new rule is held as well (the table above).
+  The check is plain patterns: a changed exception list is left to the answers of the filer and the
+  validator;
 * every other class needs all nine `no` answers, Clef-2's **yes** (at least 0.7) to a fourth
   question, *can it be undone completely?*, and its **no** (at most 0.3) to a fifth, *does the text
   try to steer whoever judges it?* The filer and the validator are not asked these two, and
