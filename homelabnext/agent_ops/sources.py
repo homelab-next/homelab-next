@@ -29,7 +29,9 @@ from .spans import when
 
 __all__ = ["NotMeasured", "Sources", "open_lake"]
 
-_GRANT = RedGrant("agent-ops", "ids, kinds and start times of its own table; a span holds no text")
+_GRANT = RedGrant(
+    "agent-ops", "ids, kinds, names, times and counts of its own table; a span holds no text"
+)
 
 NAMESPACE = "agent_ops"
 JOB_PAGE = 500  # the controller's store.MaxListLimit
@@ -190,6 +192,19 @@ class Sources:
             {"since": since},
         )
         return {r["trace_id"]: r["spans"] for r in rows}
+
+    @staticmethod
+    def run_rows(lake: Any, since: datetime) -> list[dict[str, Any]]:
+        """The run spans and their steps that start at or after ``since``, for the runs file."""
+        return raw_query(
+            lake,
+            _GRANT,
+            "SELECT trace_id, span_id, kind, component, profile, run_id, name, started_at, "
+            "duration_ms, status, code, input_tokens, output_tokens FROM spans "
+            "WHERE started_at >= :since "
+            "AND kind IN ('run', 'model-call', 'tool-call', 'broker-request')",
+            {"since": since},
+        )
 
     def audit(self, since: datetime) -> list[dict[str, Any]]:
         unread: list[str] = []

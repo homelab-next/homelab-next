@@ -23,6 +23,18 @@ call, which is the verified one (they differ: a built-in tool is no MCP call). A
 500 runs' tool calls and reads at most 1000, the oldest first; after 50 failed reads in a row, or 500
 that give no row, it goes on from the newest. The rest wait for the next.
 
+## The runs file
+
+With `agent_ops_runs_file` set (a path under `/var/lib`, in a folder of its own), each pass ends by
+writing one JSON file there (`homelabnext.agent_ops.runs/1`), for a status page: the runs that
+started in the last `agent_ops_runs_file_days` days (3; 1 to 14) and finished, newest first, each
+with its steps. Names and numbers only. At most 3000 runs and 400 steps a run; the rest are counted.
+`token_budget` is the profile's input and output limits together, null when the run ran with another
+profile revision; it and `cloud_fallback` are null when unknown. The members of
+`agent_ops_runs_file_group` (default: the module's group) can read it. If the file cannot be read
+from the table or written, the pass fails and the old file stays. Unsetting the path stops the
+writing and leaves the file; removing the module deletes it.
+
 | Check | Red when |
 |---|---|
 | `agent-ops/trace-complete` | a finished run has no run span, or made model calls and has no model-call span, or reported tool calls and has no tool-call span; an agent's call names a trace no run has; from `agent_ops_run_binding_required_from` on, one names none |
