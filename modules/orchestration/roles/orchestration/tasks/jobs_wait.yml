@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+# Before the controller is stopped (migrate.yml) or restarted (units.yml): wait for the job units the site
+# named, and fail while one still runs or systemd cannot say. Nothing has been stopped at that point. A dry
+# run stops nothing, so it asks once and fails only when systemd cannot say.
+- name: Wait for the running job units
+  ansible.builtin.command:
+    argv: >-
+      {{ [orchestration_systemctl_cli, 'list-units', '--no-legend', '--plain', '--state=running,activating']
+         + orchestration_job_wait_units }}
+  register: orchestration_jobs
+  # the last try ends the wait too: an exhausted `until` would fail here, without the message below
+  until: >-
+    orchestration_jobs.rc != 0 or orchestration_jobs.stdout | trim == ''
+    or orchestration_jobs.attempts | default(1) > orchestration_job_wait_tries | int
+  retries: "{{ 0 if ansible_check_mode else orchestration_job_wait_tries }}"
+  delay: "{{ orchestration_job_wait_pause_s }}"
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Fail while a job runs, or when systemd cannot say
+  ansible.builtin.fail:
+    msg: >-
+      orchestration: {% if orchestration_jobs.rc != 0 %}systemctl could not say whether a job runs
+      ({{ orchestration_jobs.stderr | default('') | trim or orchestration_jobs.msg | default('') | trim }})
+      {%- else %}job units still running after waiting {{ orchestration_job_wait_s }} s:
+      {{ orchestration_jobs.stdout_lines | map('split') | map('first') | join(', ') }}{% endif %}.
+      Nothing was stopped; the next run does what is owed.
+  when: orchestration_jobs.rc != 0 or (orchestration_jobs.stdout | trim != '' and not ansible_check_mode)

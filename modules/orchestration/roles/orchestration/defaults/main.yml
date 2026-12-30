@@ -39,6 +39,12 @@ orchestration_fleet_stop_dir: /etc/hnx-fleet-stop
 orchestration_systemd_dir: /etc/systemd/system
 orchestration_systemctl_cli: systemctl
 orchestration_start: true
+# A restart or a stop of the controller ends the jobs it runs. Name systemd unit patterns of those jobs
+# (e.g. ["example-job@*.service"]) and the role asks before it does either: it waits up to
+# orchestration_job_wait_s seconds (0: asks once) for them to end, and otherwise fails with nothing
+# stopped. [] (default): nobody is asked. A pattern must not match the controller's own unit.
+orchestration_job_wait_units: []
+orchestration_job_wait_s: 900
 # When the incoming controller binary needs a migration of the existing database, a normal run fails
 # before it switches the release (the old controller keeps running). true: stop the unit, migrate behind a
 # new backup in the export directory, start on the new release (README, "Upgrade").

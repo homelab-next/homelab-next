@@ -88,6 +88,17 @@ argument_specs:
         type: bool
         description: Start, restart or reload the unit; false only writes the files.
         default: true
+      orchestration_job_wait_units:
+        type: list
+        elements: str
+        description: >-
+          Systemd unit patterns of the jobs a restart or stop of the controller would end; the role waits for them before
+          either, and fails with nothing stopped if they stay. Empty: nobody is asked. Must not match the controller's unit.
+        default: []
+      orchestration_job_wait_s:
+        type: int
+        description: Seconds to wait for those units, asked every 10 seconds; 0 asks once.
+        default: 900
       orchestration_migrate:
         type: bool
         description: >-
