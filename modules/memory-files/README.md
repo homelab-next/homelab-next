@@ -46,6 +46,7 @@ It needs `role_table` (the site's model roles) and `gateway_url` (the gateway th
 `allow_plaintext: true` if it listens without TLS) in the configuration, starts only when both roles
 stay inside the site, and follows no redirect. The key is read from `HNX_DECIDE_KEY` or `--key-file`.
 `screen` sends at most `calls_per_minute` requests (20) in 60 seconds and waits out an HTTP 429.
+A retry the wait wins is not counted as an unanswered ask; only the final try, which gives up, is.
 
 **Where the text goes.** For such a role the gateway runs no prompt check, holds nothing and writes
 no text to its usage log (`orchestrator/internal/gateway/call.go`), but when a backend answers with

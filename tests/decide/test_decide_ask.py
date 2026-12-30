@@ -217,6 +217,21 @@ def test_counts_that_cannot_be_written_are_said(tmp_path):
     assert out.result == "answered" and out.counted is False
 
 
+def test_the_default_skip_count_counts_every_ask(tmp_path):
+    for _ in range(3):
+        out = run(LIVE, Gateway(), tmp_path)
+        assert out.counted is True
+    assert samples(tmp_path)[asks("fast")] == 3
+
+
+def test_skip_count_true_leaves_the_counters_alone(tmp_path):
+    before = run(LIVE, Gateway(), tmp_path).counted
+    baseline = samples(tmp_path)
+    out = run(LIVE, Gateway(), tmp_path, skip_count=lambda: True)
+    assert before is True and out.result == "answered" and out.counted is True
+    assert samples(tmp_path) == baseline, "no counter changed"
+
+
 @pytest.mark.parametrize(
     ("state", "kw"),
     [("a string", {}), ({}, {}), (STATE, {"usable": ["nope"]}), (STATE, {"usable": []})],
