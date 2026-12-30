@@ -3283,6 +3283,160 @@
     },
     {
       "exit": {
+        "0": "done",
+        "2": "misconfigured, or something cannot be read"
+      },
+      "id": "memory-files",
+      "inputs": "a configuration file naming the folders, and the folders (read only)",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "counts, ids and line ranges on stdout; an index and a key in the state folder",
+      "owner": "platform",
+      "path": "modules/memory-files/python/hnx_modules/memory_files/__main__.py",
+      "purpose": "Index folders of markdown memory read-only and report counts and copies by id.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "imported"
+      },
+      "id": "memory-files-blocks",
+      "inputs": "a file's text",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "the blocks with their line ranges and hashes",
+      "owner": "platform",
+      "path": "modules/memory-files/python/hnx_modules/memory_files/blocks.py",
+      "purpose": "Split a markdown memory file into blocks and hash each.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "imported"
+      },
+      "id": "memory-files-cli",
+      "inputs": "the command line",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "counts, ids, line ranges and labels",
+      "owner": "platform",
+      "path": "modules/memory-files/python/hnx_modules/memory_files/cli.py",
+      "purpose": "Run the scan, report, copies, screen and marks commands.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "imported"
+      },
+      "id": "memory-files-config",
+      "inputs": "the configuration file",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "the checked configuration, or a refusal",
+      "owner": "platform",
+      "path": "modules/memory-files/python/hnx_modules/memory_files/config.py",
+      "purpose": "Read and check the memory-files configuration.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "imported"
+      },
+      "id": "memory-files-index",
+      "inputs": "the sources and the time of the scan",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "a SQLite index in the state folder",
+      "owner": "platform",
+      "path": "modules/memory-files/python/hnx_modules/memory_files/index.py",
+      "purpose": "Build and read the memory index, which holds no text of a memory.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "imported"
+      },
+      "id": "memory-files-package",
+      "inputs": "nothing (imported, never run)",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "nothing",
+      "owner": "platform",
+      "path": "modules/memory-files/python/hnx_modules/memory_files/__init__.py",
+      "purpose": "Mark the memory-files module's package.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "imported"
+      },
+      "id": "memory-files-screen",
+      "inputs": "the index, the files it names, the role table, the gateway and the time",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "a label per entry in the index, and counts",
+      "owner": "platform",
+      "path": "modules/memory-files/python/hnx_modules/memory_files/screen.py",
+      "purpose": "Ask a local model which memory entries a person should look at.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "imported"
+      },
+      "id": "memory-files-sources",
+      "inputs": "the configured sources",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "the files, and what could not be taken",
+      "owner": "platform",
+      "path": "modules/memory-files/python/hnx_modules/memory_files/sources.py",
+      "purpose": "List the files of each configured memory source without following links.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "imported"
+      },
+      "id": "memory-files-state",
+      "inputs": "the state folder and key file paths",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "a 0700 folder and a 0600 key",
+      "owner": "platform",
+      "path": "modules/memory-files/python/hnx_modules/memory_files/state.py",
+      "purpose": "Keep the memory-files state folder private and make the site's key.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
         "0": "the run finished (rows may remain: the next run continues) or this was the first run, which only seeds the state",
         "1": "the database could not be read or its answer was malformed, or the audit table was found reset (state restarted from the table's first row; the next run exports)",
         "2": "usage error, unsafe path or an unreadable state file"

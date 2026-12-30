@@ -23,6 +23,7 @@ registry is [docs/modules/slots.md](../docs/modules/slots.md).
 | [nifi](nifi/README.md) | dataflow engine |
 | [agent-facts](agent-facts/README.md) | read-only facts about the agent fleet for the agents that manage it (off by default) |
 | [context](context/README.md) | hybrid search index over the site's git sources, for agents |
+| [memory-files](memory-files/README.md) | read-only counts of memory kept as markdown files, and which entries stand in several files (off until a site selects it) |
 | [core-recovery](core-recovery/README.md) | the recovery criteria (restores proven, targets met, exports exercised, dumps current) and the role that runs them on the backup host |
 | [records-checks](records-checks/README.md) | checks of the broker's records tree: decisions by a person, a finding per run, room left (off until a site selects it) |
 | [ups](ups/README.md) | ordered shutdown on UPS power: each host runs its own part of the plan, a dry run unless the site says to act |

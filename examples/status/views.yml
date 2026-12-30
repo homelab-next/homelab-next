@@ -248,6 +248,12 @@ menu:
     panel: board
     group: private
     tlp: red
+  # every machine around a circle with one light (listed as unavailable without --lab-map)
+  - id: lab-map
+    title: Lab map
+    panel: lab-map
+    group: private
+    tlp: red
   # guest baselines (docs/compute-model.md; listed as unavailable without --guests)
   - id: baselines
     title: Baselines

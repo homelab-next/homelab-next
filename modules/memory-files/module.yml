@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+# File memory as a module (README.md beside this file): code a person runs, and nothing else. It has
+# no guest, no service, no unit, no secret and no host role. It reads the folders its configuration
+# names and changes nothing in them. It writes only its own index, key and counts: a scan rebuilds the
+# index, and `screen` asks a model that stays in the site about its entries again, so the module holds
+# no state that must be kept.
+manifest_version: "1.0"
+id: memory-files
+kind: feature
+title: Memory files
+description: An index of memory kept as markdown files that counts entries, lists by id those in
+  several files and marks, by a model in the site, those to look at. It changes no memory file.
+owner: platform-team
+author: agent:claude
+status: draft
+state: none
+version: 0.1.0
+origin: {kind: in-tree}
+requires:
+  model_roles:
+    - role: mdl:fast-classifier
+      purpose: the fast role of the question memory-entry-fit, asked only once the question is live
+    - role: mdl:main-reasoner
+      purpose: the role that answers the question memory-entry-fit while it is a draft
+egress: none
+contributes:
+  docs:
+    - file: README.md

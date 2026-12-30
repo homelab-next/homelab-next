@@ -1,8 +1,8 @@
 ---
 summary: A feature module copied in part from AMNESIA reads memory kept as markdown files; it only marks, and a person approves every take-out.
 summary_of: outline:sha256:cb0620cbc3cc9b8a
-build: none
-build_done: 0
+build: partly
+build_done: 2
 build_total: 8
 ---
 # ADR-0070: Memory kept as markdown files is read and tidied by a person
@@ -101,8 +101,8 @@ are growth. "Operator" marks what a step needs from the operator first.
 | Step | State | What shows it works | Operator |
 |---|---|---|---|
 | 1. This record | Not built: proposed | the record's checks pass | accepts it |
-| 2. Blocks and index, read-only; a command prints counts and copies by id | Not built | tests on the made-up tree; no output line holds its text | the right to read one folder |
-| 3. The screen as one `decide` question, in draft | Not built | its eval report on the made-up tree, shown as not calibrated | |
+| 2. Blocks and index, read-only; a command prints counts and copies by id | Built: [module memory-files](../../modules/memory-files/README.md); no real folder read yet | tests on the made-up tree; no output line holds its text | the right to read one folder |
+| 3. The screen as one `decide` question, in draft | Built: question `memory-entry-fit`, commands `screen` and `marks`; not run on a real folder yet | its eval on 65 invented entries (2026-12-29, `main-reasoner`): 63 right, all 13 `instruction` found, 2 false marks; shown as not calibrated | |
 | 4. The review screen on the hub, read-only | Not built | page tests; text only behind sign-in | the drawing, then the switch |
 | 5. Take out and put back | Not built | refused without an approved note; put back restores byte for byte | the first approval, and who runs it |
 | 6. The broker's memory lane as a second source | Not built | refuses to run as an agent's user | the right to read it |

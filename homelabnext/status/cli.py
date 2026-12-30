@@ -19,7 +19,7 @@
                       | --plain-http]
                      [--strategy DIR] [--projects DIR]
                      [--orchestration-source FILE]
-                     [--registers DIR] [--briefs DIR] [--applies DIR]
+                     [--registers DIR] [--briefs DIR] [--applies DIR] [--lab-map FILE]
                      [--approved DIR]
                      [--fleet-record DIR] [--file-results DIR]
                      [--guests DIR --guests-site SITE [--guests-registry FILE]]
@@ -162,6 +162,7 @@ def _document(args, reg, specs, views, clock, site=None, *, approvals=False, map
         changes=bool(getattr(args, "applies", None)),
         approved=bool(getattr(args, "approved", None)),
         delivered=_delivered_panels(args),
+        lab_map=bool(getattr(args, "lab_map", None)),
     )
 
 
@@ -506,6 +507,11 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         "--fleet-record",
         help="the folder fleet-record.json is delivered into: serve the page of who works on what "
         "(docs/status.md, section 'Who works on what page')",
+    )
+    p.add_argument(
+        "--lab-map",
+        help="the site's layout of its machines (schemas/status/lab_map): serve the signed-in Lab "
+        "map page (docs/status.md, section 'Lab map page')",
     )
     p.add_argument(
         "--file-results",
@@ -882,6 +888,7 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
             sender=sender,
             maps=maps,
             hud=hud,
+            lab_map=_lab_map_site(args, hud, reg),
             app=_app_site(hud, approvals, brief, views, registers),
             app_names=AppNames.of(views),
             tls=tls,
@@ -1280,6 +1287,25 @@ def _hud_site(
         waiting=waiting,
         apart=apart,
     )
+
+
+def _lab_map_site(args, hud, reg):
+    """The lab map page for ``--lab-map FILE``, or None.  It reads what the signed-in home page
+    reads, so there is none without that page; a layout that cannot be used is said on the page
+    and never stops the hub."""
+    if not getattr(args, "lab_map", None):
+        return None
+    if hud is None:
+        print(
+            "hnx status serve: --lab-map: no lab map without approvals in --agents' front door "
+            "and hud: in --views",
+            file=sys.stderr,
+        )
+        return None
+    from .lab_map import LabMapSite
+    from .names import guest_names
+
+    return LabMapSite(args.lab_map, hud, reg, guests=guest_names(getattr(args, "guests", None)))
 
 
 def _app_site(hud, approvals, brief, views, registers=None):
