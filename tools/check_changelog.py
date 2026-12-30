@@ -86,8 +86,10 @@ def changed_fragments(base: str, root: Path = ROOT) -> list[Path]:
         raise Unreadable(
             f"no merge base with {base!r}: {(exc.stderr or '').strip() or 'none'}"
         ) from None
+    # --no-renames: a fragment that was renamed and changed is a new one
     out = _git(
-        "diff", "--diff-filter=AM", "--name-only", mb, "--", "changelog.d/", root=root
+        *("diff", "--no-renames", "--diff-filter=AM", "--name-only", mb, "--", "changelog.d/"),
+        root=root,
     ).stdout
     return sorted({root / Path(name) for name in out.splitlines() if name.endswith(".md")})
 

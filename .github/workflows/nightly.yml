@@ -292,7 +292,7 @@ jobs:
         run: python -m pytest -q -rs -m "perf and not live and not experimental"
 
   # ADR-0046 step 9: fail when CHANGELOG.md's newest release section is more than 28 days old.
-  # Nightly only, no page; speeds nothing else (no pull-request trigger). The check has no
+  # Nightly only: it goes red here, it pages nobody and blocks no pull request. It has no
   # entry-count trigger: about 25 entries a day would cross any small count every few days.
   changelog-cadence:
     runs-on: ubuntu-latest

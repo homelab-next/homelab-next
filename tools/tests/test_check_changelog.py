@@ -123,6 +123,17 @@ def test_an_unchanged_long_entry_passes(tmp_path, capsys):
     assert cc.main(["--base", "base"], root=root) == 0
 
 
+def test_a_renamed_fragment_is_judged(tmp_path, capsys):
+    root = _repo(tmp_path, "a " * 200)
+    old = root / "changelog.d" / "old.md"
+    text = old.read_text()
+    old.unlink()
+    _add(root, "renamed.md", text)
+    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+    assert cc.main(["--base", "base"], root=root) == 1
+    assert "renamed.md: bullet 1 is" in capsys.readouterr().err
+
+
 def test_a_bullet_without_a_pointer_fails(tmp_path, capsys):
     root = _repo(tmp_path, "short")
     _add(root, "new.md", "---\ngroup: Added\n---\n- a tidy note with no link anywhere.\n")
