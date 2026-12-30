@@ -7,8 +7,8 @@ build: partly
 
 - **Status:** accepted (by the operator, 2026-12-22; the App, review bots, organisation rule sets and
   tiers file are dropped; the leak watch and the hourly comparison of GitHub's rules run from the
-  lab's private configuration; open: the changelog rules (step 9), a tag ruleset file, and the drift
-  check's secret and pin-variable checks)
+  lab's private configuration; open: a tag ruleset file, and the drift check's secret and
+  pin-variable checks)
 - **Date:** 2026-11-07
 - **Related:** ADR-0011 decision 3 (the three leak layers), ADR-0021 decisions 5 and 7 (the deploy
   and the pin), ADR-0026 decision 1 (CODEOWNERS owns `/orchestrator/`), ADR-0027 (the module review
@@ -468,11 +468,19 @@ operator's to merge.
    each produce a hit; a known hit is not re-paged; a lost cache scans the full history;
    `private_leak_check.py private` fails when a second sealed file or `.sops.yaml` rule lists the
    `leak-watch` recipient.
-9. **The changelog.** `check_changelog.py --base` and `--cadence`, then the rewrite of the long
-   entries in its own pull request, then the release pull request for the next version. *Tests
-   prove:* an added two-line or over-length entry fails, an unchanged long entry passes, an entry
-   without a link fails, `--cadence` passes at 28 days and fails at 29 (with no page) and has no
-   entry-count trigger; after the rewrite the file is under 200 KB.
+9. **The changelog.** *Built:* `tools/check_changelog.py --base REF` judges every
+   `changelog.d/*.md` added or changed between the merge base with REF and the working tree —
+   every bullet joined to one line is at most 300 characters and names a pointer (a markdown link,
+   an `ADR-NNNN` reference, a `#NNN` number or a `docs/` path); unchanged fragments are never
+   judged. `tools/check_changelog.py --cadence` fails (no page) when the newest `## [X.Y.Z] - DATE`
+   section of `CHANGELOG.md` is more than 28 days old. `make precheck` and every pull-request
+   precheck job pass `--base` (the merge-queue run passes the queue's base commit, as every other
+   ratchet in ci.yml does); `.github/workflows/nightly.yml` runs `--cadence`. The rewrite of the
+   long entries and the release pull request for the next version are the follow-ups. *Tests prove:*
+   an over-length bullet fails, two bullets in one fragment are judged one by one, an unchanged long
+   entry passes, a bullet without a pointer fails, a base that cannot be resolved is exit 2,
+   `--cadence` passes at 28 days and fails at 29 (clock is a function argument), and no release
+   section is exit 2.
 10. **The operator decides decision 10's ADRs**; each accepted one is a status-line pull request
     that decision 3 routes to the operator's approval.
 
