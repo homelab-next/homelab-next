@@ -1,0 +1,18 @@
+{
+  "schema": "homelabnext.memory_page/1",
+  "want": "all",
+  "indexed_at": "2026-01-02T03:04:05+00:00",
+  "note": "not calibrated: a mark is a hint, nothing acts on it",
+  "counts": {
+    "entries": 1,
+    "marked": 0,
+    "always_loaded": 0,
+    "in_several_places": 0,
+    "other_version": 0,
+    "files_left_out": 0
+  },
+  "unreadable_sources": ["/home/example/notes"],
+  "changed": 0,
+  "cut": 0,
+  "entries": []
+}

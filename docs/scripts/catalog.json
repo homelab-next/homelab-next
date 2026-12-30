@@ -3323,10 +3323,10 @@
       "inputs": "the command line",
       "kind": "tool",
       "language": "python",
-      "outputs": "counts, ids, line ranges and labels",
+      "outputs": "counts, ids, line ranges and labels; page also the text of entries",
       "owner": "platform",
       "path": "modules/memory-files/python/hnx_modules/memory_files/cli.py",
-      "purpose": "Run the scan, report, copies, screen and marks commands.",
+      "purpose": "Run the scan, report, copies, screen, marks and page commands.",
       "status": "active",
       "trigger": [
         "manual"
@@ -3378,6 +3378,23 @@
       "owner": "platform",
       "path": "modules/memory-files/python/hnx_modules/memory_files/__init__.py",
       "purpose": "Mark the memory-files module's package.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "imported"
+      },
+      "id": "memory-files-page",
+      "inputs": "a JSON request, the index, the files it names",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one JSON document, which holds text of memory",
+      "owner": "platform",
+      "path": "modules/memory-files/python/hnx_modules/memory_files/page.py",
+      "purpose": "Answer one request with the entries of the index and their text, writing nothing.",
       "status": "active",
       "trigger": [
         "manual"
