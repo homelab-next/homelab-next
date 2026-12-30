@@ -741,10 +741,14 @@ def _map(layout: Layout, board: Board) -> str:
     for x in lines:
         more = f" (+{x.more} more)" if x.more else ""
         agent = x.agent or (NO_AGENT if x.who != WHOLE else "No agent on record for it")
-        their = f'<span class="their">{esc(x.doing)}</span>' if x.doing else ""
+        # with agent cards a wide window cuts the words to two lines: the whole of them on hover
+        full = f' title="{esc(x.words + more)}"' if board.roster is not None else ""
+        their = (
+            f'<span class="their" title="{esc(x.doing)}">{esc(x.doing)}</span>' if x.doing else ""
+        )
         cards.append(
             f'<li><a class="light {x.level}" href="{esc(x.href)}">{icon(x.level)}<span class="body">'
-            f'<span class="top"><b>{esc(x.who)}</b><span class="say"><span class="sr">'
+            f'<span class="top"><b>{esc(x.who)}</b><span class="say"{full}><span class="sr">'
             f"{LEVELS[x.level][1]}: </span>{esc(x.words)}{more}</span>"
             f'<span class="ago">{age(board.now, x.since)}</span></span>'
             f'<span class="here{" on" if x.look else ""}">{x.chip}{esc(agent)}</span>'

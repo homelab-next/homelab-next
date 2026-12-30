@@ -1293,7 +1293,9 @@ prompt, command, tool input or output is read.
   ("Send an agent") and is at it, or its own words for its current call name the firing alert rule
   as a whole word. Any other agent working with a program of that machine is "Here for other work".
 
-If the activity store cannot be read the cards say so and the lights go on.
+On a wide window the cards stand at the right edge and the map in what is left of it, and an alert's
+words are cut to two lines (the whole of them on hover and behind the click), so that the map is on
+the first screen. If the activity store cannot be read the cards say so and the lights go on.
 
 ### Baselines page
 

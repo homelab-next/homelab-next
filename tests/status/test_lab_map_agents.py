@@ -7,6 +7,7 @@ from __future__ import annotations
 import copy
 import html
 import json
+import math
 import re
 import threading
 
@@ -181,8 +182,8 @@ def test_one_badge_for_each_card_at_a_machine_with_a_line_to_it(fleet):
     fleet.run("probe-c", "mcp__lake_read__query")
     page = fleet.page()
     assert sorted(badges(page)) == [("health", "core-a"), ("health", "data-b"), ("intel", "core-a")]
-    assert page.count('class="thread ') == 3
-    assert 'class="countn" x="13" y="-12">2<' in page
+    assert page.count('class="thread small ') == page.count('class="thread large ') == 3
+    assert re.search(r'class="countn" x="[-\d.]+" y="[-\d.]+">2<', page)
     # the lines are drawn under the machines, the badges over them
     assert page.index('class="thread ') < page.index('data-machine="core-a"')
     assert page.index('data-badge="') > page.rindex('data-machine="')
@@ -268,6 +269,38 @@ def test_a_reports_store_that_cannot_be_read_leaves_the_lights(fleet):
     page = fleet.page()
     assert html.escape(AG.UNREADABLE) in page
     assert re.search(r'data-machine="data-b".*?data-light="alert"', page, re.S)
+
+
+def test_no_badge_covers_another_or_the_words_in_the_middle():
+    cards = tuple(AG.Card(f"c{i}", f"Card {i}", "teal", "pulse", ()) for i in range(4))
+    roster = AG.Roster(cards)
+    machines = [f"m{i}" for i in range(40)]
+    angles = {m: (i * 0.15, i * 0.15 + 0.14) for i, m in enumerate(machines)}
+    for i, m in enumerate(["m0", "m1", "m2", "m20"]):  # three neighbours, every card at each
+        for c in cards:
+            for n in range(1 + (i == 0)):
+                name = f"{m}-{c.id}-{n}"
+                tool = AG.Tool("Program", m)
+                roster.agents[name] = AG.Agent(name, card=c, working=True, tool=tool, used="x")
+    _lines, badges = AG.badges_svg(roster, angles, 640)
+    spots = [(float(x), float(y)) for x, y in re.findall(r"translate\((\S+) ([-\d.]+)\)\"", badges)]
+    assert len(spots) == 16
+    assert min(math.dist(a, b) for i, a in enumerate(spots) for b in spots[:i]) >= 36
+    for left, top, right, bottom in ((-26, -118, 26, -70), (-112, -80, 112, 115)):
+        gaps = [
+            math.dist((x, y), (max(left, min(right, x)), max(top, min(bottom, y))))
+            for x, y in spots
+        ]
+        assert min(gaps) >= 16.9
+    assert max(math.hypot(x, y) for x, y in spots) <= 172
+
+
+def test_an_alerts_words_are_given_whole_only_with_agent_cards(fleet, tmp_path, registry):
+    fleet.rec("jobs", d("b@data-b", "fail", "a very long story"))
+    assert re.search(r'class="say" title="[^"]*a very long story"', fleet.page())
+    plain = Fleet(tmp_path, registry, LAYOUT)
+    plain.hub = fleet.hub
+    assert 'class="say">' in plain.page() and 'class="say" title=' not in plain.page()
 
 
 # ---------------------------------------------------------------- the alert cards

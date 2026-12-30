@@ -18,6 +18,7 @@ import re
 import sys
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
+from string import Template
 from typing import Any
 
 from .agents.model import derive_sessions
@@ -31,6 +32,18 @@ MAX_DOING = 80
 NOT_RECORDED = "What it\u2019s doing isn\u2019t recorded"
 UNREADABLE = "The agents\u2019 reports cannot be read."
 NO_MACHINE = "machine not known"
+#: the sizes of the wide layout in px, the same in the stylesheet: a card's head, one of its
+#: places, its border, the gap between cards and above the first
+HEAD_PX, PLACE_PX, BORDER_PX, GAP_PX = 32, 64, 1, 6
+CARD_PX = HEAD_PX + PLACES * PLACE_PX + 2 * BORDER_PX
+#: the map's height on a wide window: the smaller, and the one for a large window.  A line from a
+#: badge to its card needs it, so each badge has one line for each
+MAP_PX = (744, 960)
+#: the radius of the badge's circle and of its number's, and how far the number stands from the
+#: badge (toward the middle, so that neither reaches the machines)
+_DOT, _NUMBER, _OUT = 17, 10, 18.0
+#: what the words in the middle cover (left, top, right, bottom): the lamp, then the lines under it
+_WORDS = ((-26.0, -118.0, 26.0, -70.0), (-112.0, -80.0, 112.0, 115.0))
 
 #: the colours a card may have; red and yellow stay for the lights
 COLOURS = {
@@ -280,7 +293,7 @@ def _place(agent: Agent | None) -> str:
         f'<span class="job" title="{esc(agent.job)}">{esc(agent.job)}</span>'
         f'<span class="doing" title="{esc(agent.line)}">{esc(agent.line)}</span>'
         f'<span class="place">{f"<b>{esc(where)}</b>" if where else ""}'
-        f'<span class="who">{esc(agent.name)}</span></span></li>'
+        f'<span class="who" title="{esc(agent.name)}">{esc(agent.name)}</span></span></li>'
     )
 
 
@@ -332,6 +345,52 @@ def _polar(r: float, a: float) -> tuple[float, float]:
     return r * math.cos(a), r * math.sin(a)
 
 
+def _free(circles: Sequence[tuple[float, float, float]], taken: Sequence) -> bool:
+    """Whether a badge of these circles covers neither another badge nor the words in the middle."""
+    for x, y, r in circles:
+        for left, top, right, bottom in _WORDS:
+            if math.hypot(x - max(left, min(right, x)), y - max(top, min(bottom, y))) < r:
+                return False
+        if any(math.hypot(x - u, y - v) < r + w + 2 for u, v, w in taken):
+            return False
+    return True
+
+
+def _circles(x: float, y: float, counted: bool) -> list[tuple[float, float, float]]:
+    """What a badge at ``(x, y)`` covers: its circle and, with a number, the number's."""
+    near = 1 - _OUT / math.hypot(x, y)
+    return [(x, y, _DOT), (x * near, y * near, _NUMBER)][: 1 + counted]
+
+
+def _spot(
+    mid: float, counted: bool, taken: Sequence[tuple[float, float, float]]
+) -> tuple[float, float]:
+    """A badge's place inside the ring: as near the foot of its machine as is still free."""
+    near = sorted(
+        ((r, step) for r in (171, 134, 97, 60) for step in range(-30, 31)),
+        key=lambda c: (171 - c[0]) + 30 * abs(c[1]),
+    )
+    for r, step in near:
+        x, y = _polar(r, mid + step * 19 / r)
+        if _free(_circles(x, y, counted), taken):
+            return x, y
+    return _polar(171, mid)  # no room left anywhere near: at the machine all the same
+
+
+def _threads(x: float, y: float, index: int, edge: int, colour: str) -> str:
+    """The line from a badge to the head of card ``index``, for each size of the map: to the
+    map's right edge and on to the cards (the stage cuts it off there)."""
+    out = []
+    for size, px in zip(("small", "large"), MAP_PX, strict=True):
+        head = GAP_PX + index * (CARD_PX + GAP_PX) + BORDER_PX + HEAD_PX / 2
+        to = -edge + head * 2 * edge / px
+        out.append(
+            f'<path class="thread {size} c-{colour}" d="M{x:.1f} {y:.1f}C{x + 260:.1f} '
+            f'{y:.1f} {edge - 200} {to:.1f} {edge} {to:.1f}H{6 * edge}"/>'
+        )
+    return "".join(out)
+
+
 def badges_svg(
     roster: Roster,
     angles: Mapping[str, tuple[float, float]],
@@ -339,10 +398,10 @@ def badges_svg(
     label: Callable[[str], str] = esc,
 ) -> tuple[str, str]:
     """``(lines, badges)`` for the map: a badge for each card with a working agent at a machine,
-    at the machine's foot, and a line from it to the map's right edge at the card's height (the
-    cards beside the map share its height in equal parts).  The lines are drawn under the
-    machines, so that no name and no light is covered.  ``angles``: machine to its two angles;
-    ``edge``: half the width of the map's box."""
+    inside the ring at the machine's foot, and a line from it to the card.  No badge covers
+    another or the words in the middle, and the lines are drawn under the machines, so that no
+    name and no light is covered.  ``angles``: machine to its two angles; ``edge``: half the
+    width of the map's box."""
     if roster.error:
         return "", ""
     at: dict[str, dict[str, list[Agent]]] = {}
@@ -350,39 +409,32 @@ def badges_svg(
         if a.card is not None and a.tool is not None:
             at.setdefault(a.tool.machine, {}).setdefault(a.card.id, []).append(a)
     lines, badges = [], []
+    taken: list[tuple[float, float, float]] = []
     order = [c.id for c in roster.cards]
-    for index, (machine, (a0, a1)) in enumerate(angles.items()):
-        here = at.get(machine)
-        if not here:
-            continue
-        mid = (a0 + a1) / 2
-        ids = sorted(here, key=order.index)
-        for i, cid in enumerate(ids):
+    for machine, (a0, a1) in angles.items():
+        here = at.get(machine, {})
+        for cid in sorted(here, key=order.index):
             agents = here[cid]
             card = agents[0].card
             assert card is not None
-            # two beside each other, the rows going inwards; a lone one stands in the middle,
-            # every other machine a little deeper, so that neighbours do not touch
-            side = 0 if len(ids) == 1 else (-18 if i % 2 == 0 else 18)
-            r = 180 - (i // 2) * 36 - (index % 2) * 30 * (len(ids) == 1)
-            x, y = _polar(r, mid + side / r)
-            y_card = -edge + 2 * edge * (order.index(cid) / len(order)) + 34
-            lines.append(
-                f'<path class="thread c-{card.colour}" d="M{x:.1f} {y:.1f}C{x + 260:.1f} '
-                f'{y:.1f} {edge - 200} {y_card:.1f} {edge} {y_card:.1f}"/>'
-            )
+            counted = len(agents) > 1
+            x, y = _spot((a0 + a1) / 2, counted, taken)
+            circles = _circles(x, y, counted)
+            taken += circles
+            lines.append(_threads(x, y, order.index(cid), edge, card.colour))
             names = ", ".join(a.name for a in agents)
             count = ""
-            if len(agents) > 1:
+            if counted:
+                nx, ny = circles[1][0] - x, circles[1][1] - y
                 count = (
-                    '<circle class="count" cx="13" cy="-12" r="10"/>'
-                    f'<text class="countn" x="13" y="-12">{len(agents)}</text>'
+                    f'<circle class="count" cx="{nx:.1f}" cy="{ny:.1f}" r="{_NUMBER}"/>'
+                    f'<text class="countn" x="{nx:.1f}" y="{ny:.1f}">{len(agents)}</text>'
                 )
             badges.append(
                 f'<g class="badge c-{card.colour}" data-badge="{esc(cid)}" '
                 f'data-at="{esc(machine)}" transform="translate({x:.1f} {y:.1f})">'
                 f"<title>{label(f'{card.title} at {machine}: {names}')}</title>"
-                f'<circle class="dot" r="17"/><path class="glyph" '
+                f'<circle class="dot" r="{_DOT}"/><path class="glyph" '
                 f'transform="translate(-10.8 -10.8) scale(.9)" d="{ICONS[card.icon]}"/>'
                 f"{count}</g>"
             )
@@ -390,40 +442,55 @@ def badges_svg(
 
 
 #: added to the page's stylesheet only when the layout has ``agent_cards``
-CSS = (
-    "".join(f".c-{name}{{--c:{value}}}" for name, value in COLOURS.items())
-    + """
-.cards{display:flex;flex-direction:column;gap:6px;padding:6px 8px}
-.slot .place{display:flex;flex-wrap:wrap}
-.card{background:var(--panel);border:1px solid var(--line);border-left:5px solid var(--c);
-border-radius:8px;overflow:hidden;display:flex;flex-direction:column}
-.card h2{display:flex;align-items:center;gap:9px;margin:0;padding:4px 10px 2px;font-size:16px}
+CSS = "".join(f".c-{name}{{--c:{value}}}" for name, value in COLOURS.items()) + Template(
+    """
+.cards{display:flex;flex-direction:column;gap:${gap}px;padding:${gap}px 8px}
+.card{flex:none;background:var(--panel);border:${border}px solid var(--line);
+border-left:5px solid var(--c);border-radius:8px;overflow:hidden}
+.card h2{display:flex;align-items:center;gap:9px;margin:0;padding:0 10px;height:${head}px;
+font-size:16px}
 .card .title{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .state{font-size:13px;font-weight:400;white-space:nowrap}.quiet .state{color:var(--mute)}
-.card ul{display:flex;flex-direction:column;flex:1;min-height:0}
-.slot{flex:1;padding:2px 12px;border-top:1px solid var(--line);min-height:58px}
+.slot{padding:4px 12px;border-top:1px solid var(--line);height:${place}px;overflow:hidden}
 .slot span,.slot b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.slot.rest{opacity:.5}.slot .job{font-size:14px;font-weight:600}.slot .doing{font-size:13.5px}
-.place{display:flex;gap:0 10px;font-size:13px;color:#d4d4d8}.slot .place b{font-weight:400}
-.slot .who{color:var(--mute);flex:0 1 auto}
+.slot.rest{opacity:.5}.slot .job{font-size:14px;line-height:19px;font-weight:600}
+.slot .doing{font-size:13.5px;line-height:18px}
+.slot .place{display:flex;gap:0 10px;font-size:13px;line-height:18px;color:#d4d4d8}
+.slot .place b{flex:none;font-weight:400}.slot .who{color:var(--mute)}
 .chip{flex:none;vertical-align:-4px}.chip circle{fill:var(--c)}
 .glyph{fill:none;stroke:var(--bg);stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
 .badge .dot{fill:var(--c)}.count{fill:var(--bg);stroke:var(--ink);stroke-width:1.5}
 .countn{fill:var(--ink);font-size:13px;font-weight:700;text-anchor:middle;dominant-baseline:central}
 .thread{fill:none;stroke:var(--c);stroke-width:2;opacity:.55;pointer-events:none}
-.name{paint-order:stroke;stroke:var(--bg);stroke-width:6px;stroke-linejoin:round}
+.thread.large{display:none}
+.name,.gname,.big,.sub,.busy{paint-order:stroke;stroke:var(--bg);stroke-width:6px;
+stroke-linejoin:round}
 .busy{fill:var(--ink);text-anchor:middle;dominant-baseline:central;font-weight:700;font-size:58px}
 .here.on{color:var(--ink)}.here .chip{margin-right:6px}
 .their{display:block;font-size:13px;color:var(--mute);overflow-wrap:anywhere}
 .here.on+.their{color:var(--ink)}
 @media (min-width:1100px){
-.lower{display:grid;justify-content:center;
-grid-template-columns:minmax(0,max(800px,calc(100vh - 220px))) clamp(320px,27vw,480px)}
-.lower .stage{display:block;width:100%;aspect-ratio:1;position:relative;align-self:start}
-.lower .cards{height:0;min-height:100%;display:grid;grid-auto-rows:minmax(0,1fr);padding:0 8px 0 0}}
+.lower{display:grid;grid-template-columns:minmax(0,1fr) clamp(320px,27vw,480px);align-items:start}
+.lower .stage{display:block;height:${small}px;position:relative;overflow:hidden}
+.lower .map{overflow:visible}
+.lower .cards{padding-left:0}
+.light{min-height:0}.top{flex-wrap:nowrap}.top b{white-space:nowrap}
+.say{flex:1;order:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
+overflow:hidden;overflow-wrap:anywhere}
+.light .here,.light .their{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+@media (min-width:1400px) and (min-height:1300px){
+.lower .stage{height:${large}px}.thread.small{display:none}.thread.large{display:inline}}
 @media (max-width:1099px){
-.lower{display:contents}.cards{order:3}.thread{display:none}
-.slot span,.slot b{white-space:normal;overflow-wrap:anywhere}.slot .who{margin-left:auto}}
-@media (max-width:700px){.badge .dot{r:24px}.busy{font-size:76px}}
+.lower{display:contents}.cards{order:3}.thread.small,.thread.large{display:none}
+.slot{height:auto}.slot span,.slot b{white-space:normal;overflow-wrap:anywhere}
+.slot .place{flex-wrap:wrap}.slot .who{margin-left:auto}}
+@media (max-width:700px){.whole .sub,.tally .sub{font-size:24px}.busy{font-size:64px}}
 """
+).substitute(
+    gap=GAP_PX,
+    border=BORDER_PX,
+    head=HEAD_PX,
+    place=PLACE_PX,
+    small=MAP_PX[0],
+    large=MAP_PX[1],
 )
