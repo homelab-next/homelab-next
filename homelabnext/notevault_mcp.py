@@ -1447,9 +1447,22 @@ def _refused_records(own: record_file.RecordFile, wrong: list[str]) -> dict[str,
     return {"path": own.path, "written": False, "added": 0, "refused": shown}
 
 
+def _may_leave_out(keys: Sequence[str]) -> str:
+    return (
+        f" A row that has no value for {', '.join(keys)} leaves the key out: null is written "
+        "there, and the answer's note says so."
+    )
+
+
 def _hold_to(tool: dict[str, Any], contract: finding_contract.Contract) -> None:
     """Say in ``write_finding``'s description and schema what this caller's contract requires."""
-    tool["description"] += contract.describe()
+    optional = [f for f in _ITEM_NULLED if not contract.wants_a_value(f)]
+    tool["description"] = (
+        tool["description"].replace(
+            _may_leave_out(_ITEM_NULLED), _may_leave_out(optional) if optional else ""
+        )
+        + contract.describe()
+    )
     schema = tool["inputSchema"]
     props, required = schema["properties"], list(schema["required"])
     for key in ("status", "severity", "escalate"):
@@ -1462,8 +1475,9 @@ def _hold_to(tool: dict[str, Any], contract: finding_contract.Contract) -> None:
         if name != "items":
             required.append("items_key")
         row = props["items"]["items"]
-        # the server writes null for a key of _ITEM_NULLED that a row leaves out
-        row["required"] = [f for f in contract.row_fields() if f not in _ITEM_NULLED]
+        # the server writes null for a key of _ITEM_NULLED that a row leaves out; where the contract
+        # asks for a value the form asks for it too, or a model leaves it out and is refused
+        row["required"] = [f for f in contract.row_fields() if f not in optional]
         for f in row["properties"]:
             if text := contract.field_text(f):
                 row["properties"][f] = {**row["properties"][f], "description": text}
@@ -1628,8 +1642,7 @@ def tools_for(
                 f"(one line, at most {_ITEM_TEXT_MAX} characters), numbers, booleans or null; "
                 "measured_at and last_ok are ISO-8601 UTC (…Z) or null (a contract rule may ask "
                 "for a value); verdict is a "
-                f"lowercase slug. A row that has no value for {', '.join(_ITEM_NULLED)} leaves "
-                "the key out: null is written there, and the answer's note says so."
+                f"lowercase slug.{_may_leave_out(_ITEM_NULLED)}"
             ),
             "annotations": write,
             "inputSchema": {

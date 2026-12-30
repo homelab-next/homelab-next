@@ -277,6 +277,46 @@ def test_the_tool_says_what_this_caller_must_send(tmp_path):
     assert row["verdict"]["enum"] == ["ok", "bad", "not_measured"]
 
 
+def row_form(tmp_path, contract):
+    vault, scope = server(tmp_path, contract)
+    tools = {t["name"]: t for t in call(vault, scope, "tools/list")["tools"]}
+    tool = tools["write_finding"]
+    return tool["inputSchema"]["properties"]["items"]["items"]["required"], tool["description"]
+
+
+def test_the_form_asks_for_what_a_rule_asks_for(tmp_path):
+    """A model fills in what the form calls required: a time only a rule asked for was left out."""
+    required, text = row_form(tmp_path, BY_ID["good-rows"]["contract"])
+    assert required == ["name", "measured_at", "state", "verdict", "not_measured_reason"]
+    assert "has no value for last_ok, age_h leaves the key out" in text
+
+
+def test_the_form_leaves_open_what_a_rule_wants_null(tmp_path):
+    rows = {
+        "id": "rows",
+        "kind": "front_matter",
+        "list": "items",
+        "item_fields": ["name", "last_ok", "age_h", "verdict", "not_measured_reason"],
+        "row_rules": [
+            {"id": "a", "iff_null": ["age_h", "last_ok"]},
+            {
+                "id": "b",
+                "when": {"field": "verdict", "in": ["ok"]},
+                "require": {"field": "last_ok", "not_null": True},
+            },
+            {
+                "id": "c",
+                "when": {"field": "verdict", "in": ["never"]},
+                "require": {"field": "last_ok", "null": True},
+            },
+        ],
+    }
+    contract = {**BY_ID["good-rows"]["contract"], "checks": [rows]}
+    required, text = row_form(tmp_path, contract)
+    assert required == ["name", "verdict"]
+    assert "measured_at, last_ok, age_h, not_measured_reason leaves the key out" in text
+
+
 def test_the_tool_of_a_caller_without_a_contract_is_as_before(tmp_path):
     doc = settings_doc(tmp_path, BY_ID["good-rows"]["contract"], contracts={})
     vault = notevault_mcp.Vault(load(tmp_path, doc))

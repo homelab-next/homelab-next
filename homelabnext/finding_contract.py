@@ -114,6 +114,15 @@ class Contract:
             if field in (rule.get("iff_null") or [(rule.get("require") or {}).get("field")])
         )
 
+    def wants_a_value(self, field: str) -> bool:
+        """Whether a row rule asks for ``field`` (under some verdict) and none asks for its null: a
+        row can then always carry it, and the tool's form asks for it in every row."""
+        rules = [r for c in self.list_checks() for r in c.get("row_rules", [])]
+        needs = [r["require"] for r in rules if r.get("require", {}).get("field") == field]
+        return any(n.get("not_null") for n in needs) and not (
+            any(n.get("null") for n in needs) or any(field in r.get("iff_null", ()) for r in rules)
+        )
+
     def problems(self, front: Mapping[str, Any]) -> list[Problem]:
         """What the controller would reject in a finding with this front matter."""
         out: list[Problem] = []
