@@ -34,7 +34,7 @@ from homelabnext.registry.models import Transport
 
 from .config import Config, ConfigError, load_config
 from .index import files_by_id, open_index, scan
-from .page import BadRequest, page, read_request
+from .page import BadRequest, note, page, read_request
 from .proposal import NOTE_NAME, REASON, TakeError, propose, put_back_note
 from .screen import (
     NOT_CALIBRATED,
@@ -192,7 +192,10 @@ def _page(config_file: str, question: Question | None) -> int:
     try:
         want = read_request(sys.stdin.buffer)
         config = load_config(config_file)
-        sys.stdout.write(page(config, question or load_screen_question(), want))
+        if isinstance(want, str):
+            sys.stdout.write(page(config, question or load_screen_question(), want))
+        else:
+            sys.stdout.write(note(config, want))
         sys.stdout.flush()
         return 0
     except BadRequest:

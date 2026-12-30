@@ -2274,7 +2274,7 @@ until the role is applied again.
 ### The memory reader
 
 Off by default (`status_hub_memory_reader`). `hnx status memory-reader` asks one other machine for a
-page of the memory entries it keeps as markdown files
+page of the memory entries it keeps as markdown files, and, when allowed, files one proposal about picked entries
 ([ADR-0070](adr/0070-memory-kept-as-markdown-files-is-read-and-tidied-by-a-person.md)). It runs as a
 user of its own on a Unix socket that answers the hub's user alone (`SO_PEERCRED`); another peer gets
 nothing. [The memory page](#the-memory-page) asks it.
@@ -2291,7 +2291,44 @@ goes to the command on standard input and never onto the command line. The host 
 answer is checked against `schemas/status/memory_page.schema.json`, at most 4 MiB, within 20 seconds,
 one question at a time. A refusal is a code (`asleep`, `refused`, `bad_answer`, `busy`, `bad_request`)
 with the counts and times of the last good answer. Text is held in memory only: the service has no
-state directory, and its log lines are a code and a duration. Its unit may reach that one address.
+state directory, and its log lines are a code and a duration (for `propose` also a count of entries).
+Its unit may reach that one address.
+
+**Proposing picked entries** (ADR-0070 decision 14). Off by default
+(`status_hub_memory_reader_proposes`). One more request, from the hub's user:
+
+```json
+{"want": "propose", "action": "send", "to": "notes", "entries": ["0123456789abcdef"]}
+```
+
+`action` is `take-out` or `send` (`to` only for `send`), with 1 to 50 different ids. The reader sends
+the [`note` request](../modules/memory-files/docs/page.md#the-note-request) to the other machine and
+checks that the answer is for exactly that action, target and set of ids. It writes the note itself
+and files it with the broker action `proposal.file`. The answer is `{"ok": true, "name": ...}` (the
+file in the inbox) or `{"ok": false, "code": ...}`. Filing is not approving: a person decides on
+Approvals, and `take-out` or `send` is still run by hand. It can take the 20 seconds of the other
+machine and then 10 of the broker.
+
+| `code` | Meaning |
+|---|---|
+| `bad_request`, `busy`, `asleep`, `refused`, `bad_answer` | as above |
+| `changed`, `at_source`, `not_received`, `front_matter`, `already_there`, `other` | the other machine's refusal |
+| `off` | no broker is configured |
+| `too_many` | 6 notes in the last hour (counted in memory) |
+| `denied` | the broker said no |
+| `unconfirmed` | the broker did not say (also when it is away): look at Approvals before pressing again |
+
+With the setting on, the unit joins `status_hub_broker_clients_group` and the configuration names
+`status_hub_memory_reader_broker_socket`; off again removes both. The broker's manifest (the site's
+own) needs a caller for the reader's user whose profile has `proposal.file` and nothing else. The
+broker host must have the account first. For example:
+
+```yaml
+callers:
+  - {user: hnx-hub-memory, actor: "profile:memory-reader"}
+grants:
+  - {profiles: [memory-reader], actions: [proposal.file]}
+```
 
 ### Dismiss and Undo
 

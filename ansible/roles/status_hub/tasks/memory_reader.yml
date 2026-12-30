@@ -51,7 +51,9 @@
           'port': status_hub_memory_reader_port | int,
           'user': status_hub_memory_reader_ssh_user,
           'identity_file': status_hub_memory_reader_config_dir ~ '/id_memory',
-          'known_hosts': status_hub_memory_reader_config_dir ~ '/known_hosts'} | to_nice_json }}
+          'known_hosts': status_hub_memory_reader_config_dir ~ '/known_hosts'}
+         | combine({'broker_socket': status_hub_memory_reader_broker_socket}
+                   if status_hub_memory_reader_proposes | bool else {}) | to_nice_json }}
     owner: root
     group: "{{ status_hub_memory_reader_user }}"
     mode: "0640"

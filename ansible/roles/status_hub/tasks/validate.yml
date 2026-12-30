@@ -66,6 +66,13 @@
       ("<type> <base64>") and a key of its own as a secret: reference not also in status_hub_secret_refs
   when: status_hub_memory_reader | bool
 
+- name: Validate the memory reader's broker socket
+  ansible.builtin.assert:
+    that:
+      - status_hub_memory_reader_broker_socket is match('^/[A-Za-z0-9._/-]+\Z')
+    fail_msg: "status_hub: status_hub_memory_reader_broker_socket is an absolute path"
+  when: status_hub_memory_reader | bool and status_hub_memory_reader_proposes | bool
+
 - name: Validate the guest directory and the site model
   ansible.builtin.assert:
     that:

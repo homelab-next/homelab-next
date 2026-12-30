@@ -2,8 +2,8 @@
 summary: A feature module copied in part from AMNESIA reads memory kept as markdown files; it only marks, and a person approves every take-out.
 summary_of: outline:sha256:070a326b7b19b71f
 build: partly
-build_done: 7
-build_total: 11
+build_done: 8
+build_total: 13
 ---
 # ADR-0070: Memory kept as markdown files is read and tidied by a person
 
@@ -101,16 +101,24 @@ These points come from the design of the page. They extend decisions 3, 5, 8 and
     or log, and shows it to the approver group only. That is a new right.
 12. **Keep (recommended)** is the deny of that entry's proposal note, so it is remembered and needs
     no new kind of record. The scan files no second note for the same keyed hash.
-13. **Later steps (recommended), each on its own:** ticking single entries; and "send to": another
+13. **Later steps (recommended), each on its own:** ticking single entries (now decision 14); and "send to": another
     agent on the same machine, a draft for a runbook or a lesson, or only some models. The last
     changes decision 3, which is changed first.
+
+14. **The page proposes in one press (recommended).** A person ticks entries and presses "Take out"
+    or "Send to". That files one proposal note about all of them, at once. It does not approve:
+    approval stays on the Approvals page, and `take-out` or `send` is run by hand. This replaces
+    filing a note ahead for every marked entry, which would fill Approvals. The hub holds and
+    forwards no text: it passes ids to the helper of decision 11, which asks the folder's machine
+    for the note's data, writes the note and files it (`proposal.file`, its only broker right, off
+    by default). `POST /memory/pick` joins the hub's closed list of writes by this decision.
 
 The screen's evaluation samples would hold judged text in clear. For this question that folder is
 local, mode 0700, and never shipped.
 
 ### Status of the build (2026-12-29)
 
-One pull request per step; step 4 has three. Each is useful alone. Steps 1 to 5 are the small release; steps 6 to 9
+One pull request per step; step 4 has three, step 10 two. Each is useful alone. Steps 1 to 5 are the small release; steps 6 to 10
 are growth. "Operator" marks what a step needs from the operator first.
 
 | Step | State | What shows it works | Operator |
@@ -126,6 +134,8 @@ are growth. "Operator" marks what a step needs from the operator first.
 | 7. Tracing a block to where it came from | Not built | tracing tests on made-up logs | may session logs be read, and kept how long |
 | 8. Calibration from real decisions; the question goes live only past its bar | Not built | a passed eval report | |
 | 9. Send to another source on the same machine | Built: [take-out](../../modules/memory-files/docs/take-out.md#send), command `send` and `note --send-to`; notes are printed, not filed; no real folder | tests on the made-up tree: refused without an approved note; the text is never missing from both files; put back restores both byte for byte | which sources may receive, and the first approval |
+| 10a. Propose picked entries (module and reader) | Built: [the `note` request](../../modules/memory-files/docs/page.md#the-note-request) and [the reader's `propose`](../status.md#the-memory-reader), off by default; tests with a stand-in for `ssh` and a test broker; not switched on | refused unless the answer is for exactly the ids asked; no file or log holds text | the broker's caller entry, then the switch |
+| 10b. Ticks and buttons on the page | Not built | | the drawing |
 
 ## Consequences
 
