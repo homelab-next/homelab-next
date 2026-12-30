@@ -206,6 +206,15 @@ class SendReader:
             now=now,
         )
 
+    def last_sent(self) -> dict[str, float]:
+        """An item's key to when an agent was last sent to it (the lab map says when).  Raises
+        when the ledger cannot be read."""
+        out: dict[str, float] = {}
+        for row in self._ledger_rows():
+            key = str(row.get("item", ""))
+            out[key] = max(out.get(key, 0.0), float(row["at"]))
+        return out
+
     def _ledger_rows(self) -> list[Mapping[str, Any]]:
         if not self.ledger.parent.is_dir():
             raise FileNotFoundError(self.ledger.parent)

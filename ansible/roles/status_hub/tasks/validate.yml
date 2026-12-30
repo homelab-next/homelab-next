@@ -76,6 +76,16 @@
       status_hub: the guest pages need both the guest directory and the site model, as absolute
       paths on the controller (status_hub_guests_src and status_hub_site_src), or neither
 
+- name: Validate the lab map's layout path
+  ansible.builtin.assert:
+    that:
+      - status_hub_lab_map_src is match('^/[A-Za-z0-9._/-]+\Z')
+      - status_hub_views_file | length > 0
+    fail_msg: >-
+      status_hub: status_hub_lab_map_src is an absolute path on the controller, and the page needs
+      status_hub_views_file (the signed-in home page)
+  when: status_hub_lab_map_src | length > 0
+
 - name: Validate the Approvals page's settings
   ansible.builtin.assert:
     that:
