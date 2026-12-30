@@ -905,7 +905,7 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
             memory=_memory_site(args, approvals),
             maps=maps,
             hud=hud,
-            lab_map=_lab_map_site(args, hud, reg),
+            lab_map=_lab_map_site(args, hud, reg, site),
             app=_app_site(hud, approvals, brief, views, registers),
             app_names=AppNames.of(views),
             tls=tls,
@@ -1322,7 +1322,7 @@ def _hud_site(
     )
 
 
-def _lab_map_site(args, hud, reg):
+def _lab_map_site(args, hud, reg, agents=None):
     """The lab map page for ``--lab-map FILE``, or None.  It reads what the signed-in home page
     reads, so there is none without that page; a layout that cannot be used is said on the page
     and never stops the hub."""
@@ -1338,7 +1338,8 @@ def _lab_map_site(args, hud, reg):
     from .lab_map import LabMapSite
     from .names import guest_names
 
-    return LabMapSite(args.lab_map, hud, reg, guests=guest_names(getattr(args, "guests", None)))
+    guests = guest_names(getattr(args, "guests", None))
+    return LabMapSite(args.lab_map, hud, reg, guests=guests, agents=agents)
 
 
 def _app_site(hud, approvals, brief, views, registers=None):
