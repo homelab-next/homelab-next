@@ -290,8 +290,8 @@ def test_a_proposal_that_is_not_one_asks_nothing(machine, raw):
     assert machine.asked() == [] and not broker.filed
 
 
-def test_a_long_request_is_read_from_the_socket(machine, ids, tmp_path):
-    served = Served(reader(machine, Broker()), tmp_path / "r.sock", os.getuid())
+def test_a_long_request_is_read_from_the_socket(machine, ids, short_sock_dir):
+    served = Served(reader(machine, Broker()), short_sock_dir / "r.sock", os.getuid())
     try:
         fifty = request([f"{n:016x}" for n in range(50)])
         got = served.read(served.connect(fifty + b"\n"))
