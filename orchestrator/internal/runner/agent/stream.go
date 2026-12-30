@@ -214,9 +214,11 @@ func validRecord(rec map[string]any) bool {
 // summary is the usage report the queue reads (runner.Result.Usage, and the session's usage
 // file): the stream's counts and sizes, and of its records only the first runner.MaxToolEntries
 // tool calls, names and numbers (the rest are counted). Unsized calls are counted, so a sum that
-// misses them says so (unsized_calls).
+// misses them says so (unsized_calls). A call's prompt is its uncached plus its cached input:
+// last_prompt_tokens is the last call's, max_prompt_tokens the largest one's, and each is left out
+// when a call without a size could be the one.
 func summary(recs []record, role string) map[string]any {
-	var in, out, cache, calls, unsized, tools float64
+	var in, out, cache, calls, unsized, tools, last, largest float64
 	cacheReported := false
 	u := map[string]any{"model": role}
 	var entries []any
@@ -224,13 +226,17 @@ func summary(recs []record, role string) map[string]any {
 		switch r.typ() {
 		case "call":
 			calls++
+			last = 0
 			if r["sized"] == true {
-				in += r["input_tokens"].(float64)
+				last = r["input_tokens"].(float64)
+				in += last
 				out += r["output_tokens"].(float64)
 				if c, ok := r["cache_read_tokens"].(float64); ok {
 					cache += c
+					last += c
 					cacheReported = true
 				}
+				largest = max(largest, last)
 			} else {
 				unsized++
 			}
@@ -257,6 +263,12 @@ func summary(recs []record, role string) map[string]any {
 	}
 	if calls > unsized {
 		u["input_tokens"], u["output_tokens"] = in, out
+	}
+	if last > 0 {
+		u["last_prompt_tokens"] = last
+	}
+	if largest > 0 && unsized == 0 {
+		u["max_prompt_tokens"] = largest
 	}
 	if cacheReported {
 		u["cache_read_tokens"], u["cache_read_reported"] = cache, true

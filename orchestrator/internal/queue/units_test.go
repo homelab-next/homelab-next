@@ -305,6 +305,27 @@ func TestSumRunUsage_UnknownIsPerLeg(t *testing.T) {
 	}
 }
 
+// The run's largest prompt is the largest of its sessions, and unknown when one does not say.
+func TestSumRunUsage_LargestPromptOfAllSessions(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, u string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(u), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("r.json", `{"last_prompt_tokens": 70000, "max_prompt_tokens": 90000}`)
+	write("r.leg2.json", `{"last_prompt_tokens": 500, "max_prompt_tokens": 800}`)
+	total, _ := sumRunUsage(dir, "r", map[string]any{"last_prompt_tokens": 500.0, "max_prompt_tokens": 800.0})
+	if c, ok := usageCallSizing(total); !ok || *c.MaxCallPromptTokens != 90000 || *c.LastCallPromptTokens != 500 {
+		t.Fatalf("total = %v", total)
+	}
+	write("r.leg3.json", `{"last_prompt_tokens": 10}`)
+	total, _ = sumRunUsage(dir, "r", map[string]any{"last_prompt_tokens": 10.0})
+	if c, _ := usageCallSizing(total); c.MaxCallPromptTokens != nil {
+		t.Fatalf("one session said nothing: %v", total)
+	}
+}
+
 func TestUsage_NegativeIsUnknown(t *testing.T) {
 	if usageInt(map[string]any{"n": -1.0}, "n") != nil {
 		t.Fatal("a negative counter is unknown")

@@ -494,6 +494,9 @@ docs say).
   newest 5,000 jobs. At most 2,000 label sets, most errors first
   (`hnx_orchestrator_agent_tool_runs_left_out` counts the rest). A failed read leaves these three out and
   sets `hnx_orchestrator_agent_tool_runs_read_ok` to 0.
+  `hnx_orchestrator_agent_prompt_tokens_max{agent}`, read with them, is the largest prompt of one model
+  call (cached input included) in those runs: compare it with the model's context window to see an agent
+  outgrow it before a run fails as `ContextExceeded`. Runs with a call of unknown size are left out.
 * **Events**: with `orchestration_events_forwarder_url` the controller emits
   `homelabnext.agent.job.finished` and `agent.job.failed` (and `agent.job.accepted` / `.rejected` for a run with an acceptance contract) through its durable outbox, source
   `svc:<instance>` ([orchestration telemetry](../../docs/orchestration-telemetry.md)). The bearer

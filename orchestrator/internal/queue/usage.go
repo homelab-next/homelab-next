@@ -149,7 +149,8 @@ func usageCallSizing(usage map[string]any) (store.CallSizing, bool) {
 var additiveCounters = []string{"input_tokens", "output_tokens", "reasoning_tokens", "api_calls", "cache_read_tokens"}
 
 // sumRunUsage is last (the final session's report: completed, session_id, turn_exit_reason, ...)
-// with every additive counter replaced by its sum over runID's usage files in dir (<run id>.json
+// with every additive counter replaced by its sum, and max_prompt_tokens by the largest one, over
+// runID's usage files in dir (<run id>.json
 // and <run id>.*.json: every attempt and every leg). Unknown is per session: a counter one session
 // left unknown (or a cache-read zero that session's report cannot vouch for) makes the run's total
 // unknown, never a smaller known number. ok is false when no file was read. The run id is one the
@@ -168,6 +169,7 @@ func sumRunUsage(dir, runID string, last map[string]any) (map[string]any, bool) 
 		for _, k := range additiveCounters {
 			out[k] = nil
 		}
+		out["max_prompt_tokens"] = nil
 		out["estimated_cost_usd"], out["cost_usd"] = nil, nil
 		// the last session's entries alone are kept, so the count of those left out is too low
 		out[runner.UsageToolEntriesLowerBound] = true
@@ -177,7 +179,7 @@ func sumRunUsage(dir, runID string, last map[string]any) (map[string]any, bool) 
 	paths = append(paths, more...)
 	sums := map[string]float64{}
 	unknown := map[string]bool{}
-	var cost, dropped float64
+	var cost, dropped, largest float64
 	var lowerBound bool
 	var entries []any
 	costUnknown, found := false, false
@@ -204,6 +206,11 @@ func sumRunUsage(dir, runID string, last map[string]any) (map[string]any, bool) 
 			}
 			sums[k] += v
 		}
+		if v, ok := usageCount(u, "max_prompt_tokens"); ok {
+			largest = max(largest, v)
+		} else {
+			unknown["max_prompt_tokens"] = true
+		}
 		if v, ok := usageCost(u); ok {
 			cost += v
 		} else {
@@ -223,6 +230,10 @@ func sumRunUsage(dir, runID string, last map[string]any) (map[string]any, bool) 
 		} else {
 			out[k] = sums[k]
 		}
+	}
+	out["max_prompt_tokens"] = largest
+	if unknown["max_prompt_tokens"] {
+		out["max_prompt_tokens"] = nil
 	}
 	if costUnknown {
 		out["estimated_cost_usd"], out["cost_usd"] = nil, nil

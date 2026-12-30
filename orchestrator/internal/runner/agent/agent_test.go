@@ -579,3 +579,31 @@ func TestSummaryListsAndBoundsToolCalls(t *testing.T) {
 		t.Fatal("a run with no tool call lists none")
 	}
 }
+
+// The report sizes the run's calls: cached input is part of a prompt, and a size that a call without
+// one could have beaten is left out, never told too small.
+func TestSummarySizesTheLastAndTheLargestPrompt(t *testing.T) {
+	const (
+		big     = `{"type":"call","role":"r","sized":true,"input_tokens":1000,"output_tokens":5,"cache_read_tokens":60000,"span_id":"00000000000000a1"}`
+		small   = `{"type":"call","role":"r","sized":true,"input_tokens":9000,"output_tokens":5,"span_id":"00000000000000a2"}`
+		unsized = `{"type":"call","role":"r","sized":false,"span_id":"00000000000000a3"}`
+	)
+	for name, c := range map[string]struct {
+		calls         []string
+		last, largest any
+	}{
+		"the largest is not the last": {[]string{small, big, small}, 9000.0, 61000.0},
+		"one without a size":          {[]string{big, unsized, small}, 9000.0, nil},
+		"the last without a size":     {[]string{big, unsized}, nil, nil},
+		"no call":                     {nil, nil, nil},
+	} {
+		recs, why := parseStream([]byte(strings.Join(append(c.calls, ""), "\n")), 4<<20)
+		if why != "" {
+			t.Fatal(name, why)
+		}
+		u := summary(recs, "r")
+		if u["last_prompt_tokens"] != c.last || u["max_prompt_tokens"] != c.largest {
+			t.Errorf("%s: last %v, largest %v", name, u["last_prompt_tokens"], u["max_prompt_tokens"])
+		}
+	}
+}

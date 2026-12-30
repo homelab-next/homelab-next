@@ -613,7 +613,7 @@ func (l *limitedBuffer) Write(p []byte) (int, error) {
 // metricsWriter is writeMetrics bound to this controller, with the one tool run cache all its
 // scrapes share.
 func metricsWriter(sch *queue.Scheduler, pool *backends.Policy, st *store.Store, sender *events.OutboxSender, lg *log.Logger) func(io.Writer) error {
-	tools := &toolRuns{read: st.EachFinishedToolRun, now: time.Now, logf: lg.Printf}
+	tools := &toolRuns{read: st.EachFinishedToolRun, prompts: st.LargestPrompts, now: time.Now, logf: lg.Printf}
 	return func(w io.Writer) error { return writeMetrics(w, sch, pool, st, sender, tools) }
 }
 

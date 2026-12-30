@@ -8,10 +8,24 @@ import (
 	"time"
 )
 
-// The read behind the tool error gauges costs the newest jobs, never a scan of all of them.
-func TestEachFinishedToolRun_UsesItsIndex(t *testing.T) {
+// The reads behind the agents' gauges cost the newest jobs, never a scan of all of them.
+func TestFinishedRunReads_UseTheIndex(t *testing.T) {
 	s := openTest(t)
-	rows, err := s.db.Query(`EXPLAIN QUERY PLAN `+finishedToolRuns, 5000, time.Now().UTC().Format(time.RFC3339Nano))
+	for name, query := range map[string]string{"tool runs": finishedToolRuns, "largest prompts": largestPrompts} {
+		got := queryPlan(t, s, query, 5000, time.Now().UTC().Format(time.RFC3339Nano))
+		t.Log(name, got)
+		if !strings.HasPrefix(got, "SEARCH jobs USING INDEX idx_jobs_seq (seq>?)") || strings.Contains(got, "SCAN") {
+			t.Errorf("%s: query plan: %s", name, got)
+		}
+		if name == "tool runs" && strings.Contains(got, "TEMP B-TREE") {
+			t.Errorf("%s: query plan sorts: %s", name, got)
+		}
+	}
+}
+
+func queryPlan(t *testing.T, s *Store, query string, args ...any) string {
+	t.Helper()
+	rows, err := s.db.Query(`EXPLAIN QUERY PLAN `+query, args...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,10 +39,39 @@ func TestEachFinishedToolRun_UsesItsIndex(t *testing.T) {
 		}
 		plan = append(plan, detail)
 	}
-	got := strings.Join(plan, "; ")
-	t.Log(got)
-	if !strings.HasPrefix(got, "SEARCH jobs USING INDEX idx_jobs_seq (seq>?)") || strings.Contains(got, "SCAN") || strings.Contains(got, "TEMP B-TREE") {
-		t.Errorf("query plan: %s", got)
+	return strings.Join(plan, "; ")
+}
+
+func TestLargestPrompts_PerAgentOfItsFinishedRuns(t *testing.T) {
+	s := openTest(t)
+	for _, r := range []struct {
+		id, agent string
+		largest   int
+		done      bool
+	}{
+		{"a1", "alpha", 90000, true},
+		{"a2", "alpha", 40000, true},
+		{"b1", "beta", 0, true},       // recorded none
+		{"c1", "gamma", 70000, false}, // still running
+	} {
+		mkJob(t, s, r.id, r.agent, StateRunning)
+		if r.largest > 0 {
+			if err := s.UpdateCallSizing(r.id, CallSizing{MaxCallPromptTokens: intp(r.largest)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if r.done {
+			if err := s.UpdateState(r.id, StateRunning, StateDone); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	got, err := s.LargestPrompts(time.Now().Add(-time.Hour), 100)
+	if err != nil || len(got) != 1 || got["alpha"] != 90000 {
+		t.Errorf("got %v, %v", got, err)
+	}
+	if got, err := s.LargestPrompts(time.Now().Add(time.Hour), 100); err != nil || len(got) != 0 {
+		t.Errorf("runs before the window: %v, %v", got, err)
 	}
 }
 

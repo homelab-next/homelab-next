@@ -239,3 +239,21 @@ func TestToolRuns_CutsTheLabelSets(t *testing.T) {
 		t.Error("left_out is not 2")
 	}
 }
+
+func TestToolRuns_WritesTheLargestPromptPerAgent(t *testing.T) {
+	var fail error
+	now := time.Now()
+	tr := &toolRuns{now: func() time.Time { return now }, logf: t.Logf,
+		read: func(time.Time, int, func(agent, entries string)) error { return nil },
+		prompts: func(time.Time, int) (map[string]int, error) {
+			return map[string]int{"beta": 61000, "alpha": 98000}, fail
+		}}
+	want := "agent_tool_runs_read_ok 1\nagent_tool_runs_left_out 0\nagent_prompt_tokens_max{agent=\"alpha\"} 98000\nagent_prompt_tokens_max{agent=\"beta\"} 61000"
+	if got := samples(scrape(t, tr)); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	fail, now = errors.New("disk gone"), now.Add(toolRunsEvery)
+	if got := samples(scrape(t, tr)); got != "agent_tool_runs_read_ok 0" {
+		t.Errorf("after a failed read:\n%s", got)
+	}
+}
