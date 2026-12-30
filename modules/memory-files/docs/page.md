@@ -3,8 +3,8 @@
 
 The one command of [memory-files](../README.md) that prints the text of memory. It is made to be
 the forced command of one SSH key, so that a status hub can ask for a page of entries. The hub has
-[a page](../../../docs/status.md#the-memory-page) for such an answer, off by default; the helper that
-would ask over SSH is not built, and the operator has not decided to switch it on
+[a page](../../../docs/status.md#the-memory-page) for such an answer and
+[a helper](../../../docs/status.md#the-memory-reader) that asks for it over SSH, both off by default
 ([ADR-0070](../../../docs/adr/0070-memory-kept-as-markdown-files-is-read-and-tidied-by-a-person.md)).
 
 ```sh
