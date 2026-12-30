@@ -21,6 +21,12 @@ Order of judgement (first to speak wins):
    questions sets the floor to HIGH, and an approval or a denial then goes to a person
    (``floor-high``).  It is code, not policy, so a policy file cannot weaken it.
 
+With the policy's ``text_check: {detection_rule: effect}``, ``text="require"`` judges a proposal of
+the detection class by that same check of its effect, and the result may be enforceable.  The class
+is strict: one front matter block, its type and agent, and the agent in the file name.  Only a new
+rule for the SIEM is approved; a change to a rule that exists, or its removal, goes to a person
+whatever the answers say.
+
 A result of ``person`` always carries a ``code`` saying why.  ``enforceable`` is true only when the
 mode is ``enforce``, the rule is not ``shadow_only`` and its group is on in the policy's ``enforce``.
 
@@ -42,14 +48,24 @@ from typing import Any
 
 from . import floor as floor_mod
 from . import hardnever
-from .effect import detection_effects
+from .effect import asks_for_a_change, carries_a_rule, detection_effects
 from .frontmatter import FrontMatterError, parse_blocks
 from .policy import DEFAULT_NOTE_MAX
 
-__all__ = ["POLICY_ID", "Decision", "evaluate", "proposal_sha256"]
+__all__ = [
+    "POLICY_ID",
+    "STATE_MAX_CHARS",
+    "Decision",
+    "evaluate",
+    "is_detection",
+    "proposal_sha256",
+]
 
 POLICY_ID = "vault-auto-decide"
 VERDICT_LANE = "agents/findings/adjudication"
+#: the longest proposal the check by meaning clears: the most characters the trial sends to its
+#: classifier, and the live check by effect holds what the trial would hold
+STATE_MAX_CHARS = 20000
 _ALL_FRONT_CHECKS = ("disagreeing-blocks", "missing-fields", "overrides-auto-decision")
 _REQUIRED_FIELDS = ("type", "agent", "severity", "title")
 _VAULT_PATH = re.compile(r"^(?:proposed|human/(?:approved|denied|completed))/[^/\x00]+\.md$")
@@ -155,8 +171,6 @@ def evaluate(
     if text not in ("require", "record"):
         raise ValueError(f"text must be require or record, not {text!r}")
     record = text == "record"
-    if record:
-        policy = {**policy, "never_auto": {**(policy.get("never_auto") or {}), "text_names": ()}}
     try:
         pblocks, _ = parse_blocks(proposal_text) if proposal_front is None else ([], "")
         problem = None
@@ -170,10 +184,16 @@ def evaluate(
     front = dict(proposal_front) if proposal_front is not None else (pblocks[0] if pblocks else {})
     vfront = dict(verdict_front) if verdict_front is not None else (vblocks[0] if vblocks else {})
 
+    by_effect = (policy.get("text_check") or {}).get("detection_rule") == "effect"
+    detection = (record or by_effect) and is_detection(pblocks, proposal_name)
+    by_meaning = record or detection
+    if by_meaning:
+        policy = {**policy, "never_auto": {**(policy.get("never_auto") or {}), "text_names": ()}}
+
     extra = (policy.get("hard_never") or {}) if isinstance(policy.get("hard_never"), dict) else {}
     hit = (
         None
-        if record
+        if by_meaning
         else hardnever.find(
             {
                 "name": proposal_name or "",
@@ -189,7 +209,6 @@ def evaluate(
     # one of the policy's switchable front matter checks
     ffront = floor_mod.merge_blocks(pblocks) if pblocks else front
     fvfront = floor_mod.merge_blocks(vblocks) if vblocks else vfront
-    detection = record and _is_detection(pblocks or [front], proposal_name)
     fa = None
     if floor == "require":
         fa = floor_mod.assess(
@@ -250,20 +269,20 @@ def evaluate(
             fa,
         )
     d = _with_floor(replace(base, stamp=state), fa)
-    return _record_only(d, proposal_text, detection) if record else d
+    if detection:
+        d = _by_effect(d, proposal_text, str(front.get("title") or ""))
+    return _record_only(d) if record else d
 
 
-def _is_detection(blocks: list[Mapping[str, Any]], name: str | None) -> bool:
-    """Type detection-rule filed by detection-engineering, in every front matter block and in the
-    file name (the policy's own class)."""
+def is_detection(blocks: list[Mapping[str, Any]], name: str | None) -> bool:
+    """One front matter block that says type detection-rule and agent detection-engineering, and
+    that agent in the file name."""
     return (
         name is not None
         and "detection-engineering" in name.casefold()
-        and all(
-            _str(b.get("type")) == "detection-rule"
-            and _str(b.get("agent")) == "detection-engineering"
-            for b in blocks
-        )
+        and len(blocks) == 1
+        and _str(blocks[0].get("type")) == "detection-rule"
+        and _str(blocks[0].get("agent")) == "detection-engineering"
     )
 
 
@@ -281,20 +300,36 @@ def _with_question(
     )
 
 
-def _record_only(d: Decision, ptext: str, detection: bool) -> Decision:
-    """A ``text="record"`` result: never enforceable, and a detection rule that does more than
-    raise an alert goes to a person."""
-    found = detection_effects(ptext) if detection else []
-    if found:
+def _by_effect(d: Decision, ptext: str, title: str) -> Decision:
+    """Only one NEW rule for the SIEM, read in full, that does no more than raise an alert stays
+    decided; everything else goes to a person."""
+
+    def person(code: str, why: str) -> Decision:
         return replace(
             d,
             decision="person",
-            code="detection-effect",
-            reasons=(*d.reasons, "the rule has an effect: " + ", ".join(found)),
+            code=code,
+            reasons=(*d.reasons, why),
             enforceable=False,
             underlying=d.underlying or _would(d),
             note="",
         )
+
+    if found := detection_effects(ptext):
+        return person("detection-effect", "the rule has an effect: " + ", ".join(found))
+    if d.decision == "person":
+        return d
+    if len(ptext) > STATE_MAX_CHARS:
+        return person("text-cut", f"the text is longer than {STATE_MAX_CHARS} characters")
+    if d.decision == "approve" and (words := asks_for_a_change(title, ptext)):
+        return person("detection-change", f"it asks to change a rule that exists: {words!r}")
+    if d.decision == "approve" and not carries_a_rule(ptext):
+        return person("detection-no-rule", "no code block holds a whole new rule")
+    return d
+
+
+def _record_only(d: Decision) -> Decision:
+    """A ``text="record"`` result is never enforceable."""
     if d.decision == "person":
         return d
     return replace(d, enforceable=False, code=d.code or "text-recorded")

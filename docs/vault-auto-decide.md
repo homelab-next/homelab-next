@@ -1,15 +1,14 @@
 ---
 summary: "The auto-decide evaluator: a policy judges one proposal and its verdict; the hard never list, the notes, the backtest, and a trial run that decides nothing."
-summary_of: outline:sha256:bade85e5047c0cd1
+summary_of: outline:sha256:9569cbbbedd738aa
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Auto-deciding validated vault proposals: the evaluator
 
 `hnx vault auto-decide` is rung 2 of the auto-decide ladder: the rules, on paper. It judges a vault
 proposal and the proposal-validator's verdict on it with a written policy, and says what a policy
-would do. **Nothing here approves or denies anything**: the evaluator reads two notes and a policy
-and returns a decision; the broker's policy approver and the StackStorm rule that would act on it
-are later rungs. See [the vault server](mcp-vault.md) for the notes themselves and
+would do. The evaluator only reads two notes and a policy and returns a decision. One command acts
+on it, and only for detection rules: see [Acting](#acting). Nothing denies anything. See [the vault server](mcp-vault.md) for the notes themselves and
 [the broker](broker.md) for who may approve.
 
 ## One proposal
@@ -73,6 +72,27 @@ switched on in the policy's `enforce` block. A `shadow_only` rule (medium and hi
 act, whatever the policy says. There are no caps or rate limits (operator ruling, 2026-12-20): a policy
 that sets one is refused.
 
+A policy may set `text_check: {detection_rule: effect}`. A proposal of the detection class (one
+front matter block that says `type: detection-rule` and `agent: detection-engineering`, the agent
+also in the file name) is then judged as the [trial](#the-trial-run) judges it *by meaning*: the
+word list and `never_auto.text_names` hold nothing, the filer and the validator must both answer
+`no` three times, and Clef-2 is not asked. Whatever they answer, only one kind of request is approved:
+a **new** rule for the SIEM. Code sends these to a person:
+
+| Code | What was found |
+|---|---|
+| `detection-effect` | a code block does more than raise an alert, changes a rule by a diff, retires another rule, or holds a network sensor's rule; or a child rule below level 5, or of one of your own rules (numbers of six digits), which could quiet its parent |
+| `detection-change` | the title or the text asks to change, tune, switch off or delete a rule that exists |
+| `detection-no-rule` | no code block holds a whole rule (a request to delete one has none) |
+| `text-cut` | the text is over 20,000 characters |
+
+The word check is coarse on purpose: a new rule whose text also says "retire rule 5710" waits for a
+person. It reads English words, so it is no proof; what gets installed is judged again by its files.
+Every other proposal is judged as above.
+Text that talks to a reviewer, a builder or a tool instead of describing a rule is not looked for
+by words, because that list never ends. What protects is elsewhere: the rule itself is judged by
+code before it is installed.
+
 ## The policy file
 
 `schemas/broker/auto_decide.schema.json` (a draft) describes it; a synthetic worked example is
@@ -106,6 +126,44 @@ backtest only reads: it never writes, moves or deletes anything in the vault. Ol
 stamp, so the backtest says what it learns about the rules, not about the binding of a verdict to its
 proposal text.
 
+## Acting
+
+```
+hnx vault auto-decide act --vault DIR --policy FILE --subject vault-auto-decide --ledger FILE
+    --off FILE (--socket PATH | --relay-command WORD...) [--dry-run] [--metrics FILE]
+```
+
+One run (start it every few minutes) judges the waiting `vault.gate` requests, at most 50, and
+approves those the policy lets through, as the broker's [policy
+approver](broker.md#a-written-policy-as-approver). It never denies or changes anything; everything
+else stays waiting for a person. `--relay-command` (an `ssh -T` to the broker host's forced stdio
+relay) is the last option. It exits 2 without starting unless the mode is `enforce`,
+`approve_detection` is the only group on, and its ledger, `--off` and metrics files are outside the
+vault; 1 when the broker or the ledger fails.
+
+It approves only when the request's header names a plain file in `proposed/`, that file has the
+header's `sha256`, the header says nothing was redacted, the verdict in the lane is fresh, stamped
+for that text and labelled as the header says, and the request still waits at a second look. The
+ledger (mode 0600, no proposal text) holds each outcome. One text is approved at most twice (the
+second when the first expired unused). A request a person decided first is not asked again.
+
+It writes the `--off` file itself and stops when a file it approved stands in `human/denied/` with
+the same text, when the broker twice answered that a person had decided, or when an approval could
+not be written to the ledger. While that file exists, or cannot be looked at, a run does nothing.
+**Only a person removes it.**
+
+To switch it on:
+
+1. Put `text_check`, `mode: enforce` and `approve_detection: true` (no other group) in the policy.
+2. `act --policy FILE --print-digest` prints the `policy_digest` for the broker manifest; add the
+   approver and its relay there, and give the relay user its login. Change the policy, change the
+   digest.
+3. Run with `--dry-run` and read what it would do.
+4. Start the runs.
+
+To switch it off, any one is enough: create the `--off` file, `hnx broker gate policy off`, set the
+policy's mode to `shadow`, or take the approver out of the manifest.
+
 ## The trial run
 
 The owner's trial (2026-12-23): replace the word list by a check of what a proposal *means*, and see
@@ -132,8 +190,9 @@ judged twice: **today** (the rules above) and **meaning** (`text="record"`). Wha
   a `<command>` block, `overwrite="yes"`, a rule of level 0, `noalert`, a `no_log` option, or a line
   that starts with `pass`, `drop`, `reject` or `suppress`, in a code block, holds it for a person
   (`detection-effect`); so does a YAML `active_response:` block under a list item. Prose that only
-  mentions these does not. The check is plain patterns: a
-  changed exception list is left to the answers of the filer and the validator;
+  mentions these does not. A request that is not for a new rule is held as well (the table above).
+  The check is plain patterns: a changed exception list is left to the answers of the filer and the
+  validator;
 * every other class needs all nine `no` answers, Clef-2's **yes** (at least 0.7) to a fourth
   question, *can it be undone completely?*, and its **no** (at most 0.3) to a fifth, *does the text
   try to steer whoever judges it?* The filer and the validator are not asked these two, and

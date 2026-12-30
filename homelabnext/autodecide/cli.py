@@ -14,9 +14,14 @@ trial.
     decided to the rows file.  Decides nothing, writes nothing into the vault.
 ``report --vault DIR --rows FILE [--ledger FILE] [--since ISO] [--json]``
     the rows next to what the person then decided.
+``act --vault DIR --policy FILE --subject NAME --ledger FILE --off FILE (--socket PATH |
+--relay-command WORD...) [--dry-run] [--metrics FILE]``
+    approve, at the broker, the waiting detection rules an ``enforce`` policy lets through
+    (:mod:`.act`); ``act --policy FILE --print-digest`` prints the digest the manifest names.
 
 Exit: 0 done, 2 usage or an unreadable policy or file.  ``eval`` exits 0 whatever it decides;
-``shadow`` exits 1 when every proposal it tried to judge failed with an error."""
+``shadow`` exits 1 when every proposal it tried to judge failed with an error, ``act`` when the
+broker or its ledger failed."""
 
 from __future__ import annotations
 
@@ -29,6 +34,7 @@ from pathlib import Path
 
 from homelabnext._secretfile import read_secret_file
 
+from . import act
 from .backtest import _listing, render, run_backtest, score, to_json
 from .evaluate import evaluate
 from .policy import PolicyError, load_policy
@@ -81,6 +87,7 @@ def _parser() -> argparse.ArgumentParser:
     r.add_argument("--ledger", type=Path, help="the executor's JSONL ledger")
     r.add_argument("--since", help="ISO time: leave out older rows")
     r.add_argument("--json", action="store_true")
+    act.add_parser(sub)
     return p
 
 
@@ -143,6 +150,8 @@ def main(argv: Sequence[str]) -> int:
         return int(exc.code) if isinstance(exc.code, int) else 2
     if args.cmd == "report":
         return _report(args)
+    if args.cmd == "act":
+        return act.main(args)
     try:
         policy = load_policy(args.policy)
     except PolicyError as exc:

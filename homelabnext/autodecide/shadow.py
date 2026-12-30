@@ -41,7 +41,11 @@ from homelabnext.conform.adapters.openai_compat import InferenceError, OpenAICom
 
 from . import floor, hardnever
 from .backtest import LANE, _class_of
-from .evaluate import evaluate, proposal_sha256
+
+#: STATE_MAX_CHARS is also the most characters of a proposal sent to the classifier: the longest
+#: state a decision server set up by the llamacpp role is proven to take
+#: (``llamacpp_decision_state_chars``)
+from .evaluate import STATE_MAX_CHARS, evaluate, proposal_sha256
 from .frontmatter import FrontMatterError, parse_blocks
 
 __all__ = [
@@ -55,9 +59,6 @@ __all__ = [
 ]
 
 SCHEMA = "homelabnext.autodecide.shadow/1"
-#: the most characters of a proposal sent to the classifier: the longest state a decision server
-#: set up by the llamacpp role is proven to take (``llamacpp_decision_state_chars``)
-STATE_MAX_CHARS = 20000
 TIMEOUT_S = 60.0
 MAX_FILE = 1 << 20
 MAX_ROWS_PER_KEY = 3

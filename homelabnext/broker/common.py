@@ -66,6 +66,8 @@ EMPTY_MANIFEST = {
     "grants": [],
 }
 APPROVAL_TITLE, APPROVAL_CLEARED = BROKER_APPROVAL
+#: in the state directory: while anything is at this name, no policy approves (ADR-0069)
+POLICY_OFF_FILE = "policy-approvals.off"
 #: decide()'s reason for a request's latest approval -> the approval_state pending() reports
 _APPROVAL_STATES = {
     "approved": "valid",

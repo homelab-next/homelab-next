@@ -61,6 +61,10 @@ caller may ask the read-only `approvals-waiting` (the requests waiting for an ap
 actor, target, created, approved, approval_state; never params, digest or notes). A 1.11 manifest
 stays valid; a manifest that has it cannot be loaded by a broker older than 1.12.
 Audit 1.7 adds the operation `approvals-waiting`.
+Manifest 1.16 adds approvers of `kind: policy` (ADR-0069) with `actions` (only `vault.gate`) and
+`policy_digest` and `only` (the requests it is for); approval 1.2 their `policy` object, decision 1.3 their reasons and
+`events/decision.returned` 1.4 `tier_used: policy`. A 1.15 manifest stays valid unless it names an
+approver of the issuer `policy`, which the broker now refuses.
 Audit 1.9 adds the relay operations on records (`records-pending`, `records-decide`, `hold-place`,
 `hold-release`, `recall-raise`, `recall-resolve`; `docs/broker.md`, "Records").
 Audit 1.8 adds the operations `fleet-stop` and `fleet-start` (the fleet stop, `docs/broker.md`).

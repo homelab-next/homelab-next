@@ -113,8 +113,9 @@ class FakeBroker:
         return {"decision": "approved" if op == "approve" else "denied"}
 
     def approve(self, rid, issuer, subject, *, note=None, modified_text=None,
-                modified_param=None, modified_digest=None):  # fmt: skip
+                modified_param=None, modified_digest=None, policy=None):  # fmt: skip
         self._check()
+        assert policy is None  # the hub passes on what a person said
         if modified_text is not None or modified_param is not None:
             self._modification(rid, modified_text, modified_param, modified_digest)
             self.changes.append((rid, modified_param, modified_text))
@@ -1129,3 +1130,11 @@ def test_the_count_asks_with_a_shorter_patience_than_the_page(tmp_path):
     assert site._count_client is not site.client
     assert site._count_client.timeout_s == min(COUNT_TIMEOUT_S, SETTINGS.timeout_s)
     assert site.waiting() is None  # no broker listens there
+
+
+def test_a_policys_approval_is_not_shown_as_a_persons():
+    rec = {"caller": "policy:vault-auto-decide", "at": "2026-01-15T10:00:00Z"}
+    before, who, _after = ApprovalsSite.state_words("approved", rec, 0.0)
+    assert before == "Approved by no person, by the written policy " and who == "vault-auto-decide"
+    person = ApprovalsSite.state_words("approved", rec | {"caller": "sso:operator-one"}, 0.0)
+    assert person[:2] == ("Approved by ", "sso:operator-one")

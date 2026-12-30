@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.example.internal/homelabnext/broker/approval/1.1",
+  "$id": "https://schemas.example.internal/homelabnext/broker/approval/1.2",
   "title": "Broker approval record",
-  "description": "A human or policy approval of exactly one request. request_digest binds the approval to the request as it was approved; if the request later changes, its digest no longer matches and the approval is void. approver is an identity, and the broker refuses self-approval. 1.1 adds, additively, an approval with changes: modified_text (the approver's edited text, at most 65536 UTF-8 bytes, no control character but newline and tab), modified_digest (sha256 of its UTF-8 bytes) and modified_param (the request param whose text it replaces), all three together (the broker files them only on an approval). The approval still binds request_digest, the request as filed, which is never changed; modified_digest binds the edit. A consumer that applies the approval applies modified_text where it names modified_param.",
+  "description": "A human or policy approval of exactly one request. request_digest binds the approval to the request as it was approved; if the request later changes, its digest no longer matches and the approval is void. approver is an identity, and the broker refuses self-approval. 1.1 adds, additively, an approval with changes: modified_text (the approver's edited text, at most 65536 UTF-8 bytes, no control character but newline and tab), modified_digest (sha256 of its UTF-8 bytes) and modified_param (the request param whose text it replaces), all three together (the broker files them only on an approval). The approval still binds request_digest, the request as filed, which is never changed; modified_digest binds the edit. A consumer that applies the approval applies modified_text where it names modified_param. 1.2 adds, additively, policy: what a written policy decided by (ADR-0069), on the approval of an approver of kind policy and on no other.",
   "type": "object",
   "properties": {
     "approval_id": {
@@ -58,6 +58,26 @@
     "modified_param": {
       "type": "string",
       "pattern": "^[A-Za-z_][A-Za-z0-9_.-]{0,63}$"
+    },
+    "policy": {
+      "type": "object",
+      "properties": {
+        "digest": {
+          "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/sha256"
+        },
+        "rule": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,63}$(?!\\n)"
+        },
+        "text_sha256": {
+          "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/sha256"
+        },
+        "verdict_sha256": {
+          "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/sha256"
+        }
+      },
+      "required": ["digest", "rule", "text_sha256", "verdict_sha256"],
+      "additionalProperties": false
     }
   },
   "required": [

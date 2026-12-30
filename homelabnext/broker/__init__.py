@@ -23,6 +23,12 @@ Order of checks (first failure wins):
      -> ``approval-approver-not-allowed``;
    - approver is an agent (compared normalized) and ``allow_agent_approvers`` is not true
      -> ``approval-agent-approver``;
+   - an approver of kind ``policy`` (manifest 1.16, ADR-0069) on an action it does not name, or
+     not in :data:`POLICY_APPROVABLE` -> ``approval-policy-action``; an approval with no complete
+     ``policy`` block, or one carrying it that is not a policy's -> ``approval-policy-fields``;
+     another policy digest than the manifest's -> ``approval-policy-digest``; with changes ->
+     ``approval-policy-modified``; a request whose header is not what the entry's ``only``
+     names, or does not carry the approved text's sha256 -> ``approval-policy-scope``;
    - ``approved_at`` before the request was created, or after ``now`` -> ``approval-time-invalid``;
    - ``now`` past ``expires_at`` or past ``approved_at + approval_ttl_s`` -> ``approval-expired``;
    - the approval id was already consumed -> ``approval-replayed``;
@@ -35,6 +41,9 @@ TTL and the approval's own ``expires_at`` wins.
 Approvers: a manifest without ``approvers`` accepts no approval at all (fail closed).  An
 approver counts as an agent when its allowlist entry says ``kind: agent`` or when its normalized
 subject is the name of any profile the manifest grants actions to.
+
+A policy (kind ``policy``, issuer ``policy``) is never a person: it reports what a written policy
+file decided, may approve :data:`POLICY_APPROVABLE` unchanged, and nothing else.
 
 Normalization folds only where folding is the cautious direction: it widens what counts as the
 actor (self-approval) or as an agent, so a spelling variant cannot slip past either refusal.  The
@@ -76,6 +85,14 @@ from homelabnext.grants import TIER_RANK, grant_for, tier_exceeds
 #: what a caller may do to a request that already exists (``execute`` is :func:`decide`)
 ACCESS_OPERATIONS = ("read", "cancel")
 DEFAULT_APPROVAL_TTL_S = 900
+#: the approver kind, and the one issuer, of a written policy (manifest 1.16, ADR-0069)
+POLICY_KIND = POLICY_ISSUER = "policy"
+#: every action a policy may approve, whatever a manifest says
+POLICY_APPROVABLE = frozenset({"vault.gate"})
+#: an approval's ``policy`` object: all of them
+POLICY_FIELDS = frozenset({"digest", "rule", "text_sha256", "verdict_sha256"})
+#: the line that ends a request text's header: dashes only, at least this many
+_HEADER_END_RE = re.compile(r"-{20,}")
 #: what an approval binds; ``tlp`` (request 1.1) only when the request carries one, so a request
 #: without it keeps its digest
 _DIGEST_FIELDS = ("action", "actor", "target", "params", "tlp", "related")
@@ -304,7 +321,9 @@ def _evaluate(manifest, request, approval, actual, now, approval_required=None):
         return "deny", "approval-digest-mismatch", aid
     if approval["decision"] != "approved":
         return "deny", "approval-denied", aid
-    refused = approver_refusal(manifest, request, approval["approver"])
+    refused = approver_refusal(manifest, request, approval["approver"]) or policy_refusal(
+        manifest, request, approval
+    )
     if refused:
         return "deny", refused, aid
     t_now, t_appr = _ts(now), _ts(approval["approved_at"])
@@ -329,6 +348,12 @@ def approver_refusal(
     ``approval-approver-not-allowed``; an agent while ``allow_agent_approvers`` is not true ->
     ``approval-agent-approver``.  A denial is judged by these alone: whether the request could
     still run (its grant, tier or handler) has no bearing on who may refuse it.
+
+    Anything under the issuer or kind ``policy`` is judged more narrowly: an entry that reads as
+    an agent is refused whatever ``allow_agent_approvers`` says; the issuer and the kind go
+    together; and the request's action is in the entry's ``actions`` and in
+    :data:`POLICY_APPROVABLE` (else ``approval-policy-action``).  That a policy never denies is
+    the service's rule: this says who may decide at all.
     """
     # folded: refusing a spelling variant of the actor is the cautious direction
     if normalize_identity(str(who.get("subject", ""))) == _profile_name(request["actor"]):
@@ -336,26 +361,164 @@ def approver_refusal(
     kind = approver_kind(manifest, who)
     if kind is None:
         return "approval-approver-not-allowed"
+    if is_policy(manifest, who):
+        if kind == "agent":
+            return "approval-agent-approver"
+        entry = approver_entry(manifest, who) or {}
+        if who.get("issuer") != POLICY_ISSUER or entry.get("kind") != POLICY_KIND:
+            return "approval-approver-not-allowed"
+        action = request.get("action")
+        if action not in POLICY_APPROVABLE or action not in (entry.get("actions") or ()):
+            return "approval-policy-action"
+        return None
     if kind == "agent" and manifest.get("allow_agent_approvers") is not True:
         return "approval-agent-approver"
     return None
 
 
-def approver_kind(manifest: Mapping[str, Any], who: Mapping[str, Any]) -> str | None:
-    """``"human"`` or ``"agent"`` for an approver the manifest allowlists, else None.  The
-    allowlist entry is matched exactly (it names one account, never its spelling variants); an
-    entry of kind ``agent``, or one whose subject names a granted profile (compared normalized),
-    is an agent."""
+def policy_block_complete(block: Any) -> bool:
+    """True when ``block`` is an approval's ``policy`` object with every field, as text."""
+    return (
+        isinstance(block, Mapping)
+        and set(block) == POLICY_FIELDS
+        and all(isinstance(v, str) and v for v in block.values())
+    )
+
+
+def request_header(text: Any) -> list[tuple[str, str]] | None:
+    """The ``key: value`` lines above the first line of 20 or more dashes, in order, each key
+    case-folded and both trimmed; None when ``text`` is not text, has no such line, or a header
+    line holds a line break of another kind.  Only a newline starts a line, so nothing inside one
+    value can end the header early."""
+    if not isinstance(text, str):
+        return None
+    pairs: list[tuple[str, str]] = []
+    for line in text.split("\n"):
+        line = line.rstrip()
+        if _HEADER_END_RE.fullmatch(line):
+            return pairs
+        if len(line.splitlines()) > 1:
+            return None
+        key, colon, value = line.partition(":")
+        if colon:
+            pairs.append((key.strip().casefold(), value.strip()))
+    return None
+
+
+def policy_in_scope(entry: Mapping[str, Any], request: Mapping[str, Any], text_sha256: str) -> bool:
+    """True when ``request`` is one the policy entry's ``only`` names: the header of the text in
+    ``only.param`` holds each key of ``only.header`` exactly once with exactly that value, and
+    ``sha256`` exactly once, the bare hex of ``text_sha256``.  An entry without a whole ``only``
+    names nothing."""
+    only, params = entry.get("only"), request.get("params")
+    if not (isinstance(only, Mapping) and isinstance(params, Mapping)):
+        return False
+    wanted, param = only.get("header"), only.get("param")
+    if not (isinstance(wanted, Mapping) and wanted and isinstance(param, str)):
+        return False
+    header = request_header(params.get(param))
+    if header is None:
+        return False
+
+    def once(key: str, value: Any) -> bool:
+        return [v for k, v in header if k == key] == [value]
+
+    return once("sha256", text_sha256.removeprefix("sha256:")) and all(
+        once(k, v) for k, v in wanted.items()
+    )
+
+
+def policy_refusal(
+    manifest: Mapping[str, Any], request: Mapping[str, Any], approval: Mapping[str, Any]
+) -> str | None:
+    """What an approval's document adds to :func:`approver_refusal`: a policy's approval names
+    the policy (``policy``) whose digest the manifest holds *now*, changes nothing, and is of a
+    request the entry's ``only`` names (:func:`policy_in_scope`); nobody else's carries that
+    object."""
+    who = approval["approver"]
+    if not is_policy(manifest, who):
+        return "approval-policy-fields" if "policy" in approval else None
+    block = approval.get("policy")
+    if not policy_block_complete(block):
+        return "approval-policy-fields"
+    entry = approver_entry(manifest, who) or {}
+    if block["digest"] != entry.get("policy_digest"):
+        return "approval-policy-digest"
+    if any(k in approval for k in ("modified_text", "modified_digest", "modified_param")):
+        return "approval-policy-modified"
+    if not policy_in_scope(entry, request, block["text_sha256"]):
+        return "approval-policy-scope"
+    return None
+
+
+def approver_entry(manifest: Mapping[str, Any], who: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """The ``approvers`` entry that names ``who``, matched exactly (one account, never its
+    spelling variants), else None."""
     exact = (who.get("issuer"), who.get("subject"))
-    allowed = next(
+    return next(
         (a for a in manifest.get("approvers", []) if (a["issuer"], a["subject"]) == exact),
         None,
     )
+
+
+def is_policy(manifest: Mapping[str, Any], who: Mapping[str, Any]) -> bool:
+    """True when ``who`` is under the issuer ``policy`` or listed with kind ``policy``: never a
+    person, listed or not."""
+    entry = approver_entry(manifest, who)
+    return who.get("issuer") == POLICY_ISSUER or (
+        entry is not None and entry.get("kind") == POLICY_KIND
+    )
+
+
+def approver_kind(manifest: Mapping[str, Any], who: Mapping[str, Any]) -> str | None:
+    """``"human"``, ``"agent"`` or ``"policy"`` for an approver the manifest allowlists, else
+    None.  An entry of kind ``agent``, or one whose subject names a granted profile (compared
+    normalized), is an agent; of the others, one of kind ``policy`` or issuer ``policy`` is a
+    policy.  A person is ``"human"`` and nothing else."""
+    allowed = approver_entry(manifest, who)
     if allowed is None:
         return None
     agents = {_profile_name(g["profile"]) for g in manifest.get("grants", [])}
     folded = normalize_identity(str(who.get("subject", "")))
-    return "agent" if allowed.get("kind", "human") == "agent" or folded in agents else "human"
+    if allowed.get("kind", "human") == "agent" or folded in agents:
+        return "agent"
+    return "policy" if is_policy(manifest, who) else "human"
+
+
+def policy_approver_problems(manifest: Mapping[str, Any]) -> list[str]:
+    """What the schema cannot say of a policy approver (ADR-0069): its subject names no granted
+    profile (it would be an agent), it is listed once, and it names only what a policy may
+    approve."""
+    out, seen = [], set()
+    agents = {
+        normalize_identity(g["profile"].split(":", 1)[-1]) for g in manifest.get("grants", [])
+    }
+    for a in manifest.get("approvers", []):
+        who = f"{a['issuer']}:{a['subject']}"
+        if who in seen and is_policy(manifest, a):
+            out.append(f"approvers: policy approver {who} is listed twice")
+        seen.add(who)
+        if a.get("kind") != POLICY_KIND and a["issuer"] != POLICY_ISSUER:
+            if "actions" in a or "policy_digest" in a or "only" in a:
+                out.append(
+                    f"approvers: {who}: actions, policy_digest and only are a policy's alone"
+                )
+            continue
+        if a.get("kind") != POLICY_KIND or a["issuer"] != POLICY_ISSUER:
+            out.append(f"approvers: {who}: issuer policy and kind policy go together")
+        if normalize_identity(a["subject"]) in agents:
+            out.append(f"approvers: {who}: a policy's name is no granted profile's")
+        actions = a.get("actions") or []
+        if not actions or not set(actions) <= POLICY_APPROVABLE:
+            out.append(f"approvers: {who}: a policy approves {sorted(POLICY_APPROVABLE)} only")
+        if not a.get("policy_digest"):
+            out.append(f"approvers: {who}: a policy approver names its policy_digest")
+        only = a.get("only")
+        if not only:
+            out.append(f"approvers: {who}: a policy approver names what it is for (only)")
+        elif any(v != v.strip() or len(v.splitlines()) != 1 for v in only["header"].values()):
+            out.append(f"approvers: {who}: an only.header value is one line, no space around it")
+    return out
 
 
 def check_manifest_handlers(
@@ -411,7 +574,9 @@ def decision_table_problems(
     served itself.  The served manifest may omit any of its actions (default deny) and add its
     own, but for each action both declare it keeps the table's tier and approval, and it grants
     a profile the table names no action the table does not grant it, nor at a higher tier.  It
-    may not admit agent approvers the table does not.  Its ``risk`` for such an action may not
+    may not admit agent approvers the table does not, nor a policy approver the table does not
+    (the same issuer, subject, policy digest and ``only``, for no action beyond the table's).
+    Its ``risk`` for such an action may not
     score an attribute lower than the table's, nor add ``relaxable`` or a ``class`` the table does
     not give (ADR-0054).  Empty: the served manifest enforces the table.
     """
@@ -448,4 +613,19 @@ def decision_table_problems(
         and table.get("allow_agent_approvers") is not True
     ):
         problems.append(f"allow_agent_approvers: {table_name} does not admit agent approvers")
+    for a in served.get("approvers", []):
+        if not is_policy(served, a):
+            continue
+        t = approver_entry(table, a)
+        if (
+            t is None
+            or t.get("kind") != POLICY_KIND
+            or t.get("policy_digest") != a.get("policy_digest")
+            or t.get("only") != a.get("only")
+            or not set(a.get("actions") or ()) <= set(t.get("actions") or ())
+        ):
+            problems.append(
+                f"approvers: {a['issuer']}:{a['subject']}: {table_name} does not admit this "
+                "policy approver"
+            )
     return problems

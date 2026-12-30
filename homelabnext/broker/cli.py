@@ -45,6 +45,7 @@ The request commands work two ways:
     agents
     gate eval ACTION --policy FILE [--declarations FILE | --attributes R B S X]
     gate emergency on|off|status --file FILE [--why TEXT]
+    gate policy on|off|status [--state DIR] [--why TEXT]
     gate replay --audit PATH --policy FILE [--since WHEN] [--manifest FILE]
     gate status --audit PATH [--emergency-file FILE] [--check wired|enforcing]
     gate metrics --audit PATH [--out FILE]
@@ -356,6 +357,17 @@ def _parser() -> argparse.ArgumentParser:
     em.add_argument("state", choices=("on", "off", "status"))
     em.add_argument("--file", required=True, help="the broker's risk_emergency_file")
     em.add_argument("--why", default="", help="written into the file by on")
+    pol = gates.add_parser(
+        "policy", help="whether a written policy may approve (ADR-0069); off beats the manifest"
+    )
+    pol.add_argument("state", choices=("on", "off", "status"))
+    pol.add_argument(
+        "--state",
+        dest="state_dir",
+        default=os.environ.get("HNX_BROKER_STATE"),
+        help="the broker's state directory (HNX_BROKER_STATE)",
+    )
+    pol.add_argument("--why", default="", help="written into the file by off")
     rp = gates.add_parser(
         "replay", help="judge the audit trail's past requests under a policy (reads only)"
     )
@@ -1147,6 +1159,8 @@ def _gate_cli(args, clock: Callable[[], datetime]) -> int:
                 word = {True: "on", False: "off", None: "unreadable (counts as on)"}[state]
                 print(f"emergency switch: {word} ({path})")
             return 0
+        if args.gate_cmd == "policy":
+            return _gate_policy(args)
         now = clock()
         unread: list[str] = []
         if args.gate_cmd == "metrics":
@@ -1184,6 +1198,31 @@ def _gate_cli(args, clock: Callable[[], datetime]) -> int:
     except (ValueError, OSError, KeyError, ManifestError) as exc:
         print(f"hnx broker gate: {exc}", file=sys.stderr)
         return 2
+
+
+def _gate_policy(args) -> int:
+    """``gate policy``: the broker's own switch for policy approvals, a file in its state
+    directory.  Raises ValueError or OSError for an input that cannot be used."""
+    from . import gate
+    from .common import POLICY_OFF_FILE
+    from .fleet import read_switch
+
+    if not args.state_dir:
+        raise ValueError("--state (or HNX_BROKER_STATE) names the broker's state directory")
+    root = Path(args.state_dir).absolute()
+    if not root.is_dir():
+        raise ValueError(f"{root} is not a directory")
+    path = root / POLICY_OFF_FILE
+    if args.state == "off":
+        already = not gate.emergency_on(path, args.why)
+    elif args.state == "on":
+        already = not gate.emergency_off(path)
+    else:
+        already = False
+    held = read_switch(path)
+    word = f"off ({held})" if held else "on"
+    print(f"policy approvals: {word} ({path})" + (", already" if already else ""))
+    return 0
 
 
 def _gate_eval(args) -> int:

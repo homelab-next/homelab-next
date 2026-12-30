@@ -1062,7 +1062,7 @@ def judged(block: Any) -> Judged:
 
 def _line(j: Judged, proposal: bool = False, approved: bool = False) -> str:
     """The broker's line.  ``proposal``: the score is of filing a proposal, never of what the
-    proposal asks for.  An approved request is told no outcome: a person has decided."""
+    proposal asks for.  An approved request is told no outcome: it is decided."""
     unscored = proposal and j.score is None
     if unscored:
         line = (
@@ -2157,6 +2157,8 @@ class ApprovalsSite(records._RecordsPages):
         when = "" if not ago else " just now" if ago in ("0s", "1s") else f" {ago} ago"
         by = " by " if who else ""
         yes = f"Approved{' with changes' if rec.get('modified_digest') else ''}{by}"
+        if who.startswith("policy:"):  # a written policy's (ADR-0069): never read as a person's
+            who, yes = who.removeprefix("policy:"), "Approved by no person, by the written policy "
         return {
             "approved": (yes, who, f"{when} - waiting for the bridge to apply it."),
             "applied": (yes, who, f"{when}. Applied: nothing more to do."),

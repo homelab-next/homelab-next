@@ -4,7 +4,7 @@
 # `homelabnext.decision.returned` for every decision it records, `vault.gate` ones included; the
 # event names the broker request and not the proposal's file, so the step sends NO task: the
 # dispatcher lists `human/approved/` itself and diffs it against its ledger.  Any `tier_used`
-# counts (human, or agent: the policy approver), only `verdict: accept` does.  One wake-up covers a burst, and the
+# counts (human, agent, or policy: ADR-0069), only `verdict: accept` does.  One wake-up covers a burst, and the
 # site's rule coalesces on the source for 300 s (docs/stackstorm.md).  The pack never runs the
 # work: it queues one job, which the controller admits against live load.  The event id is the
 # idempotency key, so a redelivered event cannot queue a second job.  Not bound in the committed

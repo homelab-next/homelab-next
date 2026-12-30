@@ -1,6 +1,6 @@
 ---
 summary: 'The broker service: allow, deny or needs-approval decisions, lanes, handlers, approvals, Code Mode tokens, the risk gate, running it, MCP tools.'
-summary_of: outline:sha256:79246cf730574225
+summary_of: outline:sha256:331e64e437052e55
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Broker service
@@ -541,6 +541,62 @@ The broker does **not** run a handler with the edited text: an action's handler 
 request's `params` as filed, so approval with changes is for an action whose consumer reads
 `approved_text` itself (the vault bridge). The hub offers *Edit before approving* only on a card
 whose proposal has text.
+
+### A written policy as approver
+
+ADR-0069. A third kind of approver reports what a written policy file decided about one waiting
+request. It may approve a `vault.gate` request, unchanged, and nothing else. No shipped manifest
+names one; this is an example:
+
+```yaml
+approvers:
+  - {issuer: policy, subject: vault-auto-decide, kind: policy, actions: [vault.gate],
+     policy_digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+     only: {param: content, header: {type: detection-rule, agent: detection-engineering}}}
+approval_relays:
+  - {user: hnx-auto-decide, issuer: policy}
+```
+
+The issuer `policy` and the kind `policy` go together, and the subject names no granted profile,
+or the broker does not start. Its `approve` carries `policy: {digest, rule, text_sha256,
+verdict_sha256}`; the digest must be the manifest's, checked again when the request runs.
+
+**Which requests.** `only` bounds it, so a stolen relay login cannot approve any proposal. The
+text in the request's `param` starts with a header the filing bridge writes, one `key: value` a
+line, ended by a line of 20 or more dashes. Every key of `only.header` (1 to 8) stands there
+exactly once, whatever its case, with exactly that value, and the header's `sha256` stands there
+once and equals `text_sha256` without `sha256:`. This too is checked again when the request runs.
+The broker trusts the header as the bridge's: it does not hash the text below it, and it does not
+read the verdict.
+
+| Refused with | When |
+|---|---|
+| `approval-policy-action` | any other action; every relay operation but `approve` and `pending` |
+| `approval-policy-fields` | no whole `policy` object, or one from anybody else |
+| `approval-policy-digest` | not the manifest's digest |
+| `approval-policy-scope` | the request's header is not what `only` names, or its `sha256` is not `text_sha256` |
+| `approval-policy-deny` | a denial |
+| `approval-policy-modified` | an approval with changes |
+| `approval-person-decided` | a person's approval or denial is on file, an expired one too |
+| `fleet-stopped`, `approval-policy-emergency`, `approval-policy-off` | a switch is set |
+
+A person's word wins: once a person decided, a policy's approval never counts, and a person may
+still deny a request a policy approved while it is pending. `pending` shows its relay only the
+rows of its actions. Its relay is no person's: it gets no reserved connection and counts against
+the refusal limit. `decision.returned` says `tier_used: policy`.
+
+**Switches**, asked when it approves and again when the request runs: the [fleet
+stop](#fleet-stop), the risk gate's emergency file (with the gate off too), and its own,
+`policy-approvals.off` in the state directory:
+
+```sh
+hnx broker gate policy off --state /var/lib/hnx-broker --why "checking the rules"
+hnx broker gate policy status --state /var/lib/hnx-broker
+hnx broker gate policy on --state /var/lib/hnx-broker
+```
+
+The file absent means allowed (the manifest entry is the real switch); a switch that cannot be
+looked at counts as set.
 
 ## Fleet stop
 

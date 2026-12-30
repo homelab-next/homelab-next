@@ -3,7 +3,8 @@
 
 ``hnx vault auto-decide eval`` judges one proposal; ``hnx vault auto-decide backtest`` replays the
 evaluator over a vault's old verdicts and scores it against what the operator decided; ``shadow``
-and ``report`` are the trial run.  Nothing here writes to a vault or calls the broker."""
+and ``report`` are the trial run.  Only ``act`` (:mod:`.act`) calls the broker, and only to
+approve a detection rule; nothing here writes to a vault."""
 
 from . import floor
 from .evaluate import POLICY_ID, Decision, evaluate, proposal_sha256

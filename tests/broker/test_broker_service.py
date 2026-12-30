@@ -11,12 +11,20 @@ import re
 import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from conformance.protocols.broker import ArgSpec, BrokerError, Denied, InvalidArguments
 from homelabnext.agent.schemas import schema_errors
-from homelabnext.broker import decide, request_digest
+from homelabnext.broker import decide, decision_table_problems, request_digest
+from homelabnext.broker.server import (
+    RELAY_OPS,
+    PeerMap,
+    RefusalLimiter,
+    _UnixServer,
+    handle_request,
+)
 from homelabnext.broker.service import (
     BrokerService,
     ManifestError,
@@ -1983,3 +1991,503 @@ def test_a_lone_surrogate_in_a_request_id_is_still_audited_as_a_refusal(tmp_path
     from homelabnext.broker.state import _dumps
 
     assert json.loads(_dumps({"x": bad}))["x"] == bad  # no record can be made unwritable
+
+
+# -- a written policy as approver (manifest 1.16, ADR-0069) --------------------------------------
+
+POLICY = "policy:vault-auto-decide"
+POLICY_DIGEST = "sha256:" + "a" * 64
+FILER = "profile:vault"
+POLICY_UID, HUB_UID, STRANGE_UID = 4_100_001, 4_100_002, 4_100_003
+
+
+def _sha(c: str) -> str:
+    return "sha256:" + c * 64
+
+
+HEADER = {
+    "file": "a.md",
+    "title": "T",
+    "agent": "detection-engineering",
+    "type": "detection-rule",
+    "header": "3",
+    "sha256": "b" * 64,
+    "bytes": "12",
+    "validator verdict": "VALIDATED",
+}
+ONLY = {"param": "content", "header": {"type": "detection-rule", "agent": "detection-engineering"}}
+
+
+def _lines(**change) -> list[str]:
+    fields = HEADER | change
+    return [f"{k + ':':<8}{v}" for k, v in fields.items() if v is not None]
+
+
+def _text(lines: list[str] | None = None, dashes: int = 60) -> str:
+    """A request's text in the filing bridge's layout."""
+    lines = _lines() if lines is None else lines
+    return "\n".join(["A proposal (filed by a bridge)", *lines, "-" * dashes, "", "a rule\n"])
+
+
+BLOCK = {
+    "digest": POLICY_DIGEST,
+    "rule": "detection-rule-passes",
+    "text_sha256": _sha("b"),
+    "verdict_sha256": _sha("c"),
+}
+
+
+def _policy_doc(**entry):
+    """Two lane actions that wait for an approver (only ``vault.gate`` is a policy's), a person,
+    an admitted agent and the policy, with their relays."""
+    policy = {
+        "issuer": "policy",
+        "subject": "vault-auto-decide",
+        "kind": "policy",
+        "actions": ["vault.gate"],
+        "policy_digest": POLICY_DIGEST,
+        "only": ONLY,
+    } | entry
+    action = {"tier": "write", "handler": "builtin/lane", "lane": "gate", "requires_approval": True}
+    return {
+        "manifest_id": "example-policy",
+        "default": "deny",
+        "mode": "enforce",
+        "approvers": [
+            {"issuer": "sso", "subject": "operator-one"},
+            {"issuer": "svc", "subject": "auto-approver", "kind": "agent"},
+            policy,
+        ],
+        "allow_agent_approvers": True,
+        "approval_relays": [
+            {"uid": POLICY_UID, "issuer": "policy"},
+            {"uid": HUB_UID, "issuer": "sso"},
+        ],
+        "lanes": [
+            {"name": "gate", "kind": "files", "root": "gate", "format": "text", "max_bytes": 4096}
+        ],
+        "actions": [{"action": "vault.gate"} | action, {"action": "notes.gate"} | action],
+        "grants": [
+            {"profile": FILER, "actions": ["vault.gate", "notes.gate"], "max_tier": "write"}
+        ],
+    }
+
+
+def _policy_svc(tmp_path, doc=None, clock=None, **kw):
+    return BrokerService(
+        tmp_path / "state",
+        doc or _policy_doc(),
+        data_root=tmp_path / "data",
+        clock=clock or Clock(),
+        **kw,
+    )
+
+
+def _gate(svc, action="vault.gate", name="proposal.md"):
+    return svc.submit(FILER, action, {"name": name, "content": _text()})
+
+
+def _why(work, /, *args, **kwargs) -> str:
+    with pytest.raises(BrokerError) as info:
+        work(*args, **kwargs)
+    return info.value.reason
+
+
+def test_a_policy_approves_vault_gate_and_the_record_names_it(tmp_path):
+    clock = Clock()
+    svc = _policy_svc(tmp_path, clock=clock)
+    rid = _gate(svc)
+    clock.advance(30)
+    doc = svc.approve(rid, POLICY, policy=BLOCK)
+    assert doc["policy"] == BLOCK and schema_errors("broker", "approval", doc) == []
+    assert svc.approval_state(rid, svc.state.get_request(rid)["request"]) == "valid"
+    assert svc.detail(FILER, rid)["approvals"][0]["approver_kind"] == "policy"
+    [returned] = [e for e in svc.state.outbox() if e["type"] == "homelabnext.decision.returned"]
+    assert returned["data"]["tier_used"] == "policy" and event_problems(returned) == []
+    svc.run(FILER, rid)
+    [rec] = [r for r in _audit_ok(svc) if r["operation"] == "approve" and r["outcome"] == "ok"]
+    assert rec["caller"] == POLICY and rec["args"]["policy"] == BLOCK
+
+
+@pytest.mark.parametrize(
+    "kwargs,why",
+    [
+        ({}, "approval-policy-fields"),
+        ({"policy": {k: v for k, v in BLOCK.items() if k != "rule"}}, "approval-policy-fields"),
+        ({"policy": BLOCK | {"more": "x"}}, "approval-policy-fields"),
+        ({"policy": BLOCK | {"digest": _sha("d")}}, "approval-policy-digest"),
+        (
+            {"policy": BLOCK, "modified_text": "other\n", "modified_param": "content"},
+            "approval-policy-modified",
+        ),
+        ({"policy": BLOCK, "modified_digest": _sha("d")}, "approval-policy-modified"),
+    ],
+)
+def test_what_a_policy_may_not_file(tmp_path, kwargs, why):
+    svc = _policy_svc(tmp_path)
+    rid = _gate(svc)
+    assert _why(svc.approve, rid, POLICY, **kwargs) == why
+    assert svc.state.approvals(rid) == []
+    assert [r["reason"] for r in _audit_ok(svc) if r["operation"] == "approve"] == [why]
+
+
+@pytest.mark.parametrize("who", [APPROVER, "svc:auto-approver"])
+def test_the_policy_object_is_nobody_elses(tmp_path, who):
+    svc = _policy_svc(tmp_path)
+    assert _why(svc.approve, _gate(svc), who, policy=BLOCK) == "approval-policy-fields"
+
+
+def test_a_policy_never_denies(tmp_path):
+    svc = _policy_svc(tmp_path)
+    for action in ("vault.gate", "notes.gate"):
+        rid = _gate(svc, action, f"{action}.md")
+        assert _why(svc.deny, rid, POLICY) == "approval-policy-deny"
+        assert svc.state.state_of(rid) == "pending" and svc.state.approvals(rid) == []
+
+
+def test_no_other_action_whatever_the_manifest_says(tmp_path):
+    """The start check is bypassed (a service built from the dict): the code's own list holds."""
+    doc = _policy_doc(actions=["vault.gate", "notes.gate"])
+    svc = _policy_svc(tmp_path, doc)
+    rid = _gate(svc, "notes.gate")
+    assert _why(svc.approve, rid, POLICY, policy=BLOCK) == "approval-policy-action"
+    none = _policy_svc(tmp_path / "none", _policy_doc(actions=[]))
+    assert _why(none.approve, _gate(none), POLICY, policy=BLOCK) == "approval-policy-action"
+
+
+@pytest.mark.parametrize(
+    "entry,who",
+    [
+        ({"issuer": "sso"}, "sso:vault-auto-decide"),
+        ({"kind": "human"}, POLICY),
+        ({"subject": "vault"}, "policy:vault"),  # names a granted profile: an agent
+    ],
+)
+def test_a_half_policy_entry_approves_nothing(tmp_path, entry, who):
+    doc = _policy_doc(**entry)
+    svc = _policy_svc(tmp_path, doc)
+    rid = svc.submit("profile:vault", "vault.gate", {"name": "p.md", "content": "a"})
+    if who == "policy:vault":  # the filer's own name is refused earlier: ask with another filer
+        doc["grants"].append({"profile": "profile:other", "actions": [], "max_tier": "read"})
+        doc["approvers"][2]["subject"] = "other"
+        who = "policy:other"
+        svc = _policy_svc(tmp_path / "other", doc)
+        rid = _gate(svc)
+    why = _why(svc.approve, rid, who, policy=BLOCK)
+    assert why in ("approval-agent-approver", "approval-approver-not-allowed",
+                   "approval-policy-fields")  # fmt: skip
+    assert _why(svc.approve, rid, who) != ""
+    assert svc.state.approvals(rid) == []
+
+
+def test_an_unlisted_policy_name_is_refused(tmp_path):
+    svc = _policy_svc(tmp_path)
+    rid = _gate(svc)
+    assert _why(svc.approve, rid, "policy:else", policy=BLOCK) == "approval-approver-not-allowed"
+
+
+def test_a_changed_manifest_digest_voids_the_approval_at_the_run(tmp_path):
+    svc = _policy_svc(tmp_path)
+    rid = _gate(svc)
+    svc.approve(rid, POLICY, policy=BLOCK)
+    svc.manifest["approvers"][2]["policy_digest"] = _sha("e")
+    assert svc.approval_state(rid, svc.state.get_request(rid)["request"]) == "invalid"
+    assert _why(svc.run, FILER, rid) == "approval-policy-digest"
+    assert svc.state.state_of(rid) == "pending"
+
+
+@pytest.mark.parametrize("by_person", ["approved", "denied"])
+def test_a_persons_word_refuses_the_policy_even_expired(tmp_path, by_person):
+    clock = Clock()
+    svc = _policy_svc(tmp_path, clock=clock)
+    rid = _gate(svc)
+    doc = svc.approve(rid, APPROVER)
+    if by_person == "denied":  # a denial on file while the request is still pending
+        for path in (svc.state.root / "approvals" / rid).glob("*.json"):
+            path.write_text(json.dumps(doc | {"decision": "denied"}))
+    clock.advance(3600)
+    assert _why(svc.approve, rid, POLICY, policy=BLOCK) == "approval-person-decided"
+
+
+def test_an_agents_approval_is_not_a_persons_word(tmp_path):
+    clock = Clock()
+    svc = _policy_svc(tmp_path, clock=clock)
+    rid = _gate(svc)
+    svc.approve(rid, "svc:auto-approver")
+    clock.advance(3600)
+    svc.approve(rid, POLICY, policy=BLOCK)
+
+
+def test_a_policy_approval_written_after_a_persons_never_counts(tmp_path):
+    """Two relays at once: the policy's file lands although a person's is there."""
+    clock = Clock()
+    svc = _policy_svc(tmp_path, clock=clock)
+    rid = _gate(svc)
+    mine = svc.approve(rid, APPROVER, modified_text="a person's text\n", modified_param="content")
+    clock.advance(10)
+    late = {k: v for k, v in mine.items() if not k.startswith("modified_")}
+    late |= {
+        "approval_id": "appr-late",
+        "approver": {"issuer": "policy", "subject": "vault-auto-decide"},
+        "approved_at": "2026-01-15T10:00:10Z",
+        "policy": BLOCK,
+    }
+    svc.state.put_approval(late)
+    assert svc._latest_approval(rid)["approval_id"] == mine["approval_id"]
+    assert svc.detail(FILER, rid)["approved_text"] == "a person's text\n"
+
+
+def test_a_person_still_denies_what_a_policy_approved(tmp_path):
+    svc = _policy_svc(tmp_path)
+    rid = _gate(svc)
+    svc.approve(rid, POLICY, policy=BLOCK)
+    svc.deny(rid, APPROVER)
+    assert _why(svc.run, FILER, rid) == "not-pending"
+
+
+def _switch(svc, tmp_path, which):
+    if which == "approval-policy-off":
+        (svc.state.root / "policy-approvals.off").write_text("")
+    elif which == "approval-policy-emergency":
+        (tmp_path / "emergency").write_text("")
+    else:
+        (tmp_path / "stop").write_text("")
+
+
+@pytest.mark.parametrize(
+    "why", ["approval-policy-off", "approval-policy-emergency", "fleet-stopped"]
+)
+@pytest.mark.parametrize("when", ["approve", "run"])
+def test_each_switch_stops_a_policy_and_not_a_person(tmp_path, why, when):
+    from homelabnext.broker.gate import RiskConfig
+
+    kw = {
+        "risk": RiskConfig(emergency_file=tmp_path / "emergency"),  # the gate itself off
+        "fleet_stop_file": tmp_path / "stop",
+    }
+    svc = _policy_svc(tmp_path, **kw)
+    rid = _gate(svc)
+    if when == "approve":
+        _switch(svc, tmp_path, why)
+        assert _why(svc.approve, rid, POLICY, policy=BLOCK) == why
+        assert svc.state.approvals(rid) == []
+    else:
+        svc.approve(rid, POLICY, policy=BLOCK)
+        _switch(svc, tmp_path, why)
+        assert _why(svc.run, FILER, rid) == why
+        assert svc.state.state_of(rid) == "pending"
+    if why != "fleet-stopped":  # a person's approval is as before
+        svc.approve(rid, APPROVER)
+        svc.run(FILER, rid)
+
+
+@pytest.mark.parametrize("name", ["policy-approvals.off", "emergency"])
+def test_a_switch_that_cannot_be_looked_at_is_off(tmp_path, monkeypatch, name):
+    import os
+
+    from homelabnext.broker.gate import RiskConfig
+
+    svc = _policy_svc(tmp_path, risk=RiskConfig(emergency_file=tmp_path / "emergency"))
+    rid = _gate(svc)
+    real = os.lstat
+
+    def lstat(path, *a, **k):
+        if Path(path).name == name:
+            raise PermissionError(13, "no")
+        return real(path, *a, **k)
+
+    monkeypatch.setattr(os, "lstat", lstat)
+    assert _why(svc.approve, rid, POLICY, policy=BLOCK).startswith("approval-policy-")
+
+
+def test_the_gate_policy_command(tmp_path, capsys):
+    from homelabnext.broker import cli
+
+    state = ["--state", str(tmp_path)]
+    assert cli.main(["gate", "policy", "off", *state, "--why", "checking"]) == 0
+    assert "checking" in (tmp_path / "policy-approvals.off").read_text()
+    assert cli.main(["gate", "policy", "status", *state]) == 0
+    assert "policy approvals: off" in capsys.readouterr().out
+    assert cli.main(["gate", "policy", "on", *state]) == 0
+    assert not (tmp_path / "policy-approvals.off").exists()
+    assert cli.main(["gate", "policy", "status", "--state", str(tmp_path / "no")]) == 2
+
+
+def _op(svc, uid, op, limiter=None, **fields):
+    raw = json.dumps({"op": op, **fields}).encode()
+    return handle_request(svc, PeerMap(svc.manifest), uid, raw, limiter=limiter)
+
+
+def _who(subject="vault-auto-decide", issuer="policy"):
+    return {"issuer": issuer, "subject": subject}
+
+
+def test_every_relay_operation_to_a_policys_relay(tmp_path):
+    svc = _policy_svc(tmp_path)
+    rid, other = _gate(svc), _gate(svc, "notes.gate", "n.md")
+    for op in sorted(RELAY_OPS):
+        if op in ("approve", "deny", "pending"):
+            continue
+        fields = {"approver": _who()} if "approver" in RELAY_OPS[op] else {}
+        answer = _op(svc, POLICY_UID, op, **fields)
+        assert (answer["ok"], answer.get("error")) == (False, "approval-policy-action"), op
+    denied = _op(svc, POLICY_UID, "deny", request_id=rid, approver=_who())
+    assert denied["error"] == "approval-policy-deny"
+    rows = _op(svc, POLICY_UID, "pending")["result"]
+    assert [r["request_id"] for r in rows["requests"]] == [rid] and set(rows) == {"requests"}
+    assert {r["request_id"] for r in _op(svc, HUB_UID, "pending")["result"]["requests"]} == {
+        rid,
+        other,
+    }
+    person = _op(svc, POLICY_UID, "approve", request_id=rid,
+                 approver=_who("operator-one", "sso"), policy=BLOCK)  # fmt: skip
+    assert person["error"] == "relay-issuer-mismatch"
+    hub = _op(svc, HUB_UID, "approve", request_id=rid, approver=_who())
+    assert hub["error"] == "relay-issuer-mismatch"
+    bad = _op(svc, POLICY_UID, "approve", request_id=rid, approver=_who(), policy="x")
+    assert bad["error"] == "request-invalid"
+    ok = _op(svc, POLICY_UID, "approve", request_id=rid, approver=_who(), policy=BLOCK)
+    assert ok["ok"] is True, ok
+    _audit_ok(svc)
+
+
+@pytest.mark.parametrize("who", [POLICY, "policy:else"])
+def test_a_policy_is_no_person_below_the_transport_either(tmp_path, who):
+    svc = _policy_svc(tmp_path)
+    want = "approval-policy-action" if who == POLICY else "approval-approver-not-allowed"
+    assert _why(svc.fleet_stop, who) == want
+    assert _why(svc.fleet_start, who) == want
+    assert not svc.fleet.stopped()
+    assert _why(svc._judge_person, who) == "approval-policy-action"
+    assert _why(svc._judge_person, who, ("",)) == "approval-policy-action"
+
+
+def test_a_policys_relay_is_rate_limited_and_takes_no_reserved_connection(tmp_path):
+    svc = _policy_svc(tmp_path)
+    limiter = RefusalLimiter(1, 60)
+    _op(svc, POLICY_UID, "audit", limiter)
+    assert _op(svc, POLICY_UID, "pending", limiter)["error"] == "rate-limited"
+    _op(svc, HUB_UID, "nothing", limiter)
+    assert _op(svc, HUB_UID, "pending", limiter)["ok"] is True
+    peers = PeerMap(svc.manifest)
+    for uid, mine in ((HUB_UID, "relays"), (POLICY_UID, "others")):
+        broker = SimpleNamespace(
+            peers=peers,
+            slots="others",
+            relay_slots="relays",
+            credentials=lambda r, u=uid: (1, u, 1),
+        )
+        assert _UnixServer._pool(SimpleNamespace(broker=broker), None)[0] == mine
+
+
+@pytest.mark.parametrize(
+    "entry,said",
+    [
+        ({"issuer": "sso"}, "go together"),
+        ({"kind": "human"}, "go together"),
+        ({"subject": "vault"}, "no granted profile"),
+        ({"actions": ["notes.gate"]}, "vault.gate"),
+        ({"actions": []}, "actions"),
+        ({"policy_digest": None}, "policy_digest"),
+        ({"only": None}, "(only)"),
+        ({"only": {"param": "content", "header": {"type": " padded"}}}, "one line"),
+    ],
+)
+def test_a_broken_policy_entry_does_not_start(tmp_path, entry, said):
+    doc = _policy_doc(**entry)
+    doc["approvers"][2] = {k: v for k, v in doc["approvers"][2].items() if v is not None}
+    assert any(said in p for p in validate_manifest(doc, tmp_path)[1])
+
+
+def test_only_a_policy_names_actions_and_a_digest(tmp_path):
+    assert validate_manifest(_policy_doc(), tmp_path)[1] == []
+    for extra in ({"actions": ["vault.gate"]}, {"policy_digest": POLICY_DIGEST}, {"only": ONLY}):
+        doc = _policy_doc()
+        doc["approvers"][0] |= extra
+        assert any("a policy's alone" in p for p in validate_manifest(doc, tmp_path)[1])
+
+
+def test_the_decision_table_must_admit_the_policy():
+    served, table = _policy_doc(), _policy_doc()
+    assert decision_table_problems(served, table) == []
+    for other in (
+        _policy_doc(policy_digest=_sha("f")),
+        _policy_doc(actions=[]),
+        _policy_doc(subject="another"),
+        _policy_doc(only={"param": "content", "header": {"type": "detection-rule"}}),
+    ):
+        [problem] = decision_table_problems(served, other)
+        assert "policy approver" in problem
+
+
+def _submit_text(svc, content) -> str:
+    return svc.submit(FILER, "vault.gate", {"name": "s.md", "content": content})
+
+
+@pytest.mark.parametrize("dashes", [20, 60])
+def test_a_request_in_the_bridges_layout_is_in_scope(tmp_path, dashes):
+    svc = _policy_svc(tmp_path)
+    rid = _submit_text(svc, _text(dashes=dashes))
+    svc.approve(rid, POLICY, policy=BLOCK)
+    svc.run(FILER, rid)
+
+
+_OUT_OF_SCOPE = {
+    "other type": _text(_lines(type="runbook")),
+    "other agent": _text(_lines(agent="someone-else")),
+    "no type": _text(_lines(type=None)),
+    "type twice": _text([*_lines(), "type: detection-rule"]),
+    "Type beside type": _text([*_lines(), "Type: runbook"]),
+    "spaced key": _text([*_lines(), " type : detection-rule"]),
+    "below the dashes": _text(_lines(type=None)) + "type: detection-rule\n",
+    "no dashes": "\n".join(_lines()),
+    "19 dashes": _text(dashes=19),
+    "extra words": _text(_lines(type="detection-rule and more")),
+    "other case value": _text(_lines(type="Detection-Rule")),
+    "another sha256": _text(_lines(sha256="d" * 64)),
+    "prefixed sha256": _text(_lines(sha256=_sha("b"))),
+    "no sha256": _text(_lines(sha256=None)),
+    "sha256 twice": _text([*_lines(), "SHA256: " + "b" * 64]),
+    # a title that tries to end the header early and bring its own keys
+    "other line break": _text(
+        _lines(
+            type="runbook",
+            title="\u2028".join(
+                ["T", "type: detection-rule", "agent: detection-engineering", "-" * 30]
+            ),
+        )
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_OUT_OF_SCOPE))
+def test_a_request_out_of_the_policys_scope(tmp_path, case):
+    svc = _policy_svc(tmp_path)
+    rid = _submit_text(svc, _OUT_OF_SCOPE[case])
+    assert _why(svc.approve, rid, POLICY, policy=BLOCK) == "approval-policy-scope"
+    assert svc.state.approvals(rid) == []
+    svc.approve(rid, APPROVER)  # a person's approval does not ask
+
+
+def test_the_scope_is_asked_again_at_the_run(tmp_path):
+    svc = _policy_svc(tmp_path)
+    rid = _gate(svc)
+    svc.approve(rid, POLICY, policy=BLOCK)
+    svc.manifest["approvers"][2]["only"] = {"param": "content", "header": {"type": "runbook"}}
+    assert svc.approval_state(rid, svc.state.get_request(rid)["request"]) == "invalid"
+    assert _why(svc.run, FILER, rid) == "approval-policy-scope"
+    assert svc.state.state_of(rid) == "pending"
+
+
+@pytest.mark.parametrize(
+    "only",
+    [
+        None,
+        {"param": "content", "header": {}},
+        {"param": "absent", "header": {"type": "detection-rule"}},
+    ],
+)
+def test_an_entry_that_names_no_requests_approves_none(tmp_path, only):
+    """The start check bypassed: no ``only``, an empty one or another param."""
+    svc = _policy_svc(tmp_path, _policy_doc(only=only))
+    assert _why(svc.approve, _gate(svc), POLICY, policy=BLOCK) == "approval-policy-scope"

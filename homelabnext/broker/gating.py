@@ -33,6 +33,8 @@ class _GatingMixin:
     def _init_gate(self, config: _gate.RiskConfig | None) -> None:
         #: the risk gate (ADR-0054); None: not configured or off
         self.gate = _gate.RiskGate(config) if config is not None and config.mode != "off" else None
+        #: the emergency switch's file, kept with the gate off too: a policy approval asks it
+        self.emergency_file = config.emergency_file if config is not None else None
         self._notices: dict[str, dict[str, Any]] = {}  # action -> its notice not yet sent
         self._notice_sent: dict[str, float] = {}  # action -> when its last notice went out
         self._notice_lock = threading.Lock()

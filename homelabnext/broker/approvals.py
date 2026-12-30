@@ -20,20 +20,28 @@ from homelabnext.agent.schemas import schema_errors
 
 from . import (
     DEFAULT_APPROVAL_TTL_S,
+    POLICY_APPROVABLE,
+    POLICY_ISSUER,
+    POLICY_KIND,
     approval_note_max,
     approver_kind,
     approver_refusal,
     decide,
+    is_policy,
     modified_text_digest,
     modified_text_problem,
+    policy_block_complete,
 )
 from .common import (
     _APPROVAL_STATES,
+    POLICY_OFF_FILE,
     _reasoned,
     _reasoned_invalid,
     _stamp,
     log,
 )
+from .fleet import FLEET_STOPPED, read_switch
+from .gate import emergency_state
 from .state import (
     is_id,
     new_id,
@@ -51,8 +59,43 @@ class _ApprovalsMixin:
         return True if record and record.get("gate_held") else None
 
     def _latest_approval(self, request_id: str) -> dict[str, Any] | None:
-        approved = [a for a in self.state.approvals(request_id) if a["decision"] == "approved"]
+        """The approval that counts: the newest, except that once a person's decision is on file a
+        policy's approval never stands, however late it was written."""
+        docs = self.state.approvals(request_id)
+        if any(map(self._persons_word, docs)):
+            view = self._view()
+            docs = [a for a in docs if not self._policys(view, a)]
+        approved = [a for a in docs if a["decision"] == "approved"]
         return approved[-1] if approved else None
+
+    @staticmethod
+    def _policys(view: Mapping[str, Any], doc: Mapping[str, Any]) -> bool:
+        return "policy" in doc or is_policy(view, doc["approver"])
+
+    def _persons_word(self, doc: Mapping[str, Any]) -> bool:
+        """True for a filed approval or denial that is not a policy's nor an agent's.  An approver
+        since taken off the manifest still counts as the person they were."""
+        view = self._view()
+        return not self._policys(view, doc) and approver_kind(view, doc["approver"]) != "agent"
+
+    # ---------------------------------------------------------------- the policy's switches
+    def policy_off(self) -> str | None:
+        """Why no policy may approve now, else None: the fleet stop, the emergency switch, or the
+        broker's own switch (``policy-approvals.off`` in its state directory; ``hnx broker gate
+        policy``).  A switch that cannot be looked at counts as set."""
+        if self.fleet.stopped():
+            return FLEET_STOPPED
+        if emergency_state(self.emergency_file) is not False:
+            return "approval-policy-emergency"
+        if read_switch(self.state.root / POLICY_OFF_FILE):
+            return "approval-policy-off"
+        return None
+
+    def _policy_voided(self, approval: Mapping[str, Any] | None) -> str | None:
+        """:meth:`policy_off` when ``approval`` is a policy's: a switch set after it voids it."""
+        if approval is None or not self._policys(self._view(), approval):
+            return None
+        return self.policy_off()
 
     def approval_state(self, request_id: str, request: Mapping[str, Any]) -> str:
         """Where a request's latest approval stands, judged by :func:`decide` itself (shadow
@@ -66,6 +109,8 @@ class _ApprovalsMixin:
         approval = self._latest_approval(request_id)
         if approval is None:
             return "none"
+        if self._policy_voided(approval):
+            return "invalid"
         probe = decide(
             dict(self._view(), mode="shadow"),
             request,
@@ -133,6 +178,22 @@ class _ApprovalsMixin:
                 row["record"] = self._record_facts(row["related"], row["request_id"])
         return rows
 
+    def policy_pending(self) -> list[dict[str, Any]]:
+        """:meth:`pending` for a policy's relay: only the rows of an action a listed policy
+        approver names (and :data:`POLICY_APPROVABLE`), without the note a request names."""
+        view = self._view()
+        named = {
+            action
+            for a in view.get("approvers", [])
+            if approver_kind(view, a) == POLICY_KIND and a["issuer"] == POLICY_ISSUER
+            for action in a.get("actions") or ()
+        } & POLICY_APPROVABLE
+        return [
+            {k: v for k, v in row.items() if k != "record"}
+            for row in self.pending()
+            if row["action"] in named
+        ]
+
     def approvals_waiting(self, viewer: str | None = None) -> list[dict[str, Any]]:
         """The requests waiting for an approver, for a caller that may only look (manifest 1.12
         ``approvals_view``): the rows :meth:`pending` lists, with only ``request_id``, ``action``,
@@ -196,14 +257,25 @@ class _ApprovalsMixin:
         modified_text: str | None = None,
         modified_param: str | None = None,
         modified_digest: str | None = None,
+        policy: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         """File an approval of ``request_id`` by ``approver`` (``issuer:subject``): as filed, or --
         with ``modified_text`` and ``modified_param`` (the request param whose text it replaces)
         -- with the approver's changes.  The approval binds the request digest (the request as
         filed, which is never altered) and, with changes, ``sha256(modified_text)``: a
-        ``modified_digest`` the caller supplies must equal it (``modified-digest-mismatch``)."""
+        ``modified_digest`` the caller supplies must equal it (``modified-digest-mismatch``).
+
+        A policy approver (``policy:<name>``) says in ``policy`` what it decided by (``digest``,
+        ``rule``, ``text_sha256``, ``verdict_sha256``); nobody else may (ADR-0069)."""
         return self._decide_request(
-            request_id, approver, "approved", note, modified_text, modified_param, modified_digest
+            request_id,
+            approver,
+            "approved",
+            note,
+            modified_text,
+            modified_param,
+            modified_digest,
+            policy,
         )
 
     def deny(self, request_id, approver: str, *, note: str | None = None) -> dict[str, Any]:
@@ -219,6 +291,7 @@ class _ApprovalsMixin:
         modified_text=None,
         modified_param=None,
         modified_digest=None,
+        policy=None,
     ):
         op = "approve" if decision == "approved" else "deny"
         who = approver if isinstance(approver, str) else repr(approver)
@@ -252,6 +325,14 @@ class _ApprovalsMixin:
         if note:
             doc["note"] = note
         limit = approval_note_max()
+        modified = any(v is not None for v in (modified_text, modified_param, modified_digest))
+        by_policy = is_policy(self._view(), doc["approver"])
+        early = self._policy_early(request_id, req, who, decision, modified, by_policy, policy)
+        if early:
+            self._audit(who, req["action"], op, "denied", reason=early, **extra)
+            raise Denied(f"{who!r} may not {op} {request_id!r}", reason=early)
+        if policy is not None:
+            doc["policy"] = dict(policy)
         modified = modified_text is not None or modified_param is not None
         mod_reason = "approval-invalid"
         if modified and decision != "approved":
@@ -306,13 +387,15 @@ class _ApprovalsMixin:
             req["action"],
             op,
             "ok",
+            args={"policy": doc["policy"]} if "policy" in doc else None,
             approval_id=doc["approval_id"],
             modified_digest=doc.get("modified_digest"),
             **extra,
         )
-        # who decided: a person (``human``), or an approver of kind agent the manifest admits
-        # (``allow_agent_approvers``): StackStorm's A03 acts on ``human`` only
-        tier = "agent" if approver_kind(self._view(), doc["approver"]) == "agent" else "human"
+        # who decided: a person (``human``), an approver of kind agent the manifest admits
+        # (``allow_agent_approvers``) or a written policy: StackStorm's A03 acts on ``human`` only
+        kind = approver_kind(self._view(), doc["approver"])
+        tier = kind if kind in ("human", POLICY_KIND) else "agent"
         self._emit(
             "homelabnext.decision.returned",
             {
@@ -331,6 +414,27 @@ class _ApprovalsMixin:
             left = (expires - self._now()).total_seconds()
             self._wake_at(self._mono() + max(0.0, left) + 1.0)
         return doc
+
+    def _policy_early(
+        self, request_id, req, who, decision, modified, by_policy, policy
+    ) -> str | None:
+        """The rules on a policy's verdict that come before the approver rules, else None: it
+        never denies or changes; its ``policy`` object is its own alone and whole; the switches
+        are off; and no person has spoken on this request."""
+        if not by_policy:
+            return None if policy is None else "approval-policy-fields"
+        if decision != "approved":
+            return "approval-policy-deny"
+        if modified:
+            return "approval-policy-modified"
+        if not policy_block_complete(policy):
+            return "approval-policy-fields"
+        self.refuse_if_stopped(who, "approve", req["action"], request_id)
+        if off := self.policy_off():
+            return off
+        if any(map(self._persons_word, self.state.approvals(request_id))):
+            return "approval-person-decided"
+        return None
 
     def _modification(self, req, doc, text, param, digest) -> tuple[list[str], str]:
         """Check an approval's changes and put them in ``doc``: ``(problems, reason)``.  The text
