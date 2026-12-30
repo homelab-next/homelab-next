@@ -10,6 +10,7 @@ import io
 import json
 import re
 
+import pytest
 import test_lake_roles as base
 from test_lake_roles import _Engine, _EngineHandler, _Notify, _serve
 
@@ -101,29 +102,40 @@ def test_compaction_runs_after_expire_and_before_orphan_removal_with_the_exact_d
     assert "compaction: 2 day(s) compacted, 0 conflict(s)" in r.stdout
 
 
-def test_compaction_never_names_today_or_yesterday_even_with_a_zero_settle_override(maintenance):
+def _days_named(engine):
+    """Every (first, end) day range the optimize statements name."""
+    return [
+        tuple(dt.date.fromisoformat(d) for d in re.findall(r"TIMESTAMP '(\d{4}-\d\d-\d\d)", s))
+        for s in _optimize(engine)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("settle", "override", "newest"),
+    [
+        (1, None, 2),  # the default: neither today nor yesterday
+        (0, None, 1),  # yesterday too
+        (1, 0, 1),  # per table
+        (0, 1, 2),
+        (-5, None, 1),  # a value the role refuses still cannot reach today
+        (1, -5, 1),
+    ],
+)
+def test_compaction_never_names_today_and_yesterday_only_when_asked(
+    maintenance, settle, override, newest
+):
     engine, notify = _engine()
+    over = {} if override is None else {RAW: {"settle_days": override}}
     try:
-        r = _run(maintenance, engine, notify, settle_days=1, lookback_days=60, max_partitions=100,
-                 overrides={RAW: {"settle_days": 0}})  # fmt: skip
+        r = _run(maintenance, engine, notify, settle_days=settle, lookback_days=60,
+                 max_partitions=100, overrides=over)  # fmt: skip
     finally:
         engine.shutdown(), notify.shutdown()
     assert r.returncode == 0, r.stdout + r.stderr
-    stmts = _optimize(engine)
-    assert len(stmts) == 60
-    his = [
-        dt.date.fromisoformat(m)
-        for s in stmts
-        for m in re.findall(r"< TIMESTAMP \'(\d{4}-\d\d-\d\d)", s)
-    ]
-    los = [
-        dt.date.fromisoformat(m)
-        for s in stmts
-        for m in re.findall(r">= TIMESTAMP \'(\d{4}-\d\d-\d\d)", s)
-    ]
-    today = _today()
-    assert max(his) <= today - dt.timedelta(days=1)  # the newest range ends before yesterday starts
-    assert max(los) == today - dt.timedelta(days=2) and all(h - lo == dt.timedelta(days=1) for h, lo in zip(his, los, strict=True))  # fmt: skip
+    days = _days_named(engine)
+    assert len(days) == 60 and all(end - first == dt.timedelta(days=1) for first, end in days)
+    assert max(first for first, _ in days) == _today() - dt.timedelta(days=newest)
+    assert max(end for _, end in days) <= _today()  # the newest range ends before today starts
 
 
 def test_compaction_is_off_by_default_and_only_for_the_opted_in_table(maintenance):

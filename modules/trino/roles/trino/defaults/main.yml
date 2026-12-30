@@ -131,7 +131,8 @@ trino_compaction_enabled: false
 # literal schema.table names (lower case); each must also be selected by trino_maintenance_schemas/skip
 trino_compaction_tables: []
 trino_compaction_file_size_threshold: 128MB
-# a day is eligible when it is older than today minus this many days; 1 leaves today and yesterday alone
+# a day is eligible when it is older than today minus this many days; 1 leaves today and yesterday alone, 0 merges
+# yesterday too (today is never merged). 0 suits a run some hours after midnight UTC, when yesterday's rows are all in
 trino_compaction_settle_days: 1
 # how far back (days) a run looks, how many day-partitions per table per run, and how long a day that was
 # compacted is left alone before it is compacted again
