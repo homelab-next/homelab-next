@@ -77,7 +77,9 @@
             volumes: ["{{ openproject_data_root }}/assets:{{ openproject_container_assets }}"]
             mem_limit: "{{ openproject_worker_mem_limit }}"
             healthcheck:
-              test: [CMD, pgrep, -f, good_job]
+              # grep, not pgrep: the images from 17 on ship no procps. The brackets keep the
+              # check from finding its own command line.
+              test: [CMD-SHELL, "grep -qs 'good_jo[b]' /proc/[0-9]*/cmdline"]
               interval: 30s
               timeout: 10s
               retries: 5
