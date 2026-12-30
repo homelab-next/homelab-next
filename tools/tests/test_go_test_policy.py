@@ -482,7 +482,7 @@ def test_the_ci_job_is_pinned_and_runs_once_per_discovered_module():
     (go,) = [s for s in steps if s.get("uses", "").startswith("actions/setup-go@")]
     assert go["with"]["go-version-file"] == "${{ matrix.module.dir }}/go.mod"
     assert go["with"]["cache-dependency-path"].startswith("${{ matrix.module.dir }}/**/go.sum")
-    assert "go test -race -shuffle=on -count=1 -json ./..." in runs
+    assert "go test -race -shuffle=on -count=1 -timeout=5m -json ./..." in runs
     assert "unshare --net" in runs and "tools/go_test_policy.py" in runs
 
 
