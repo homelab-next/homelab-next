@@ -23,9 +23,13 @@ from homelabnext.status import webapp
 from homelabnext.status.approved import ApprovedSite
 from homelabnext.status.changes import ChangesSite
 from homelabnext.status.file_results_page import FileResultsSite
+from homelabnext.status.hud import HudSite
+from homelabnext.status.lab_map import CSP as LAB_MAP_CSP
+from homelabnext.status.lab_map import LabMapSite
 from homelabnext.status.maps import MapSite
 from homelabnext.status.maps.pages import MAP_ROUTES
 from homelabnext.status.memory_page import MemorySite
+from homelabnext.status.model import sources_from_registry
 from homelabnext.status.person_store import PersonStore
 from homelabnext.status.render import render_html, style_hash, write
 from homelabnext.status.serve import make_server
@@ -85,6 +89,11 @@ def _rig(tmp_path_factory, **kw):
             approved=ApprovedSite(tmp, clock=clock),
             work=WorkSite(tmp, clock=clock),
             file_results=FileResultsSite(tmp, clock=clock),
+            lab_map=LabMapSite(
+                ROOT / "examples" / "status" / "lab_map.yml",
+                HudSite(views, sources_from_registry(registry), clock=clock),
+                registry,
+            ),
             baselines=BaselineSite(lab / "guests", lab / "site.yml"),
             maps=MapSite(
                 root=ROOT, registry=registry, guests=lab / "guests", guests_site=lab / "site.yml"
@@ -137,7 +146,8 @@ def test_a_page_of_a_signed_in_person_leads_back_to_the_app_once(hub, route):
     assert body.count(CLASS) == 1
     assert re.search(rb"<body[^>]*>" + re.escape(LINK), body), "not first in the page"
     policy = head["Content-Security-Policy"]
-    assert style_hash() in policy or "style-src 'self';" in policy  # its style is allowed
+    own = LAB_MAP_CSP in policy and route == "/lab-map"  # a page with a stylesheet of its own
+    assert own or style_hash() in policy or "style-src 'self';" in policy  # its style is allowed
     if route.startswith("/board"):
         assert webapp.BACK_CSS.encode() in _get(hub, "/board/app/own.css")[2]
     else:

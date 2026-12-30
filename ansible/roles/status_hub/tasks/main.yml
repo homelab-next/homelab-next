@@ -170,6 +170,16 @@
   register: status_hub_site_delivered
   when: status_hub_site_src | length > 0
 
+- name: Deliver the lab map's layout
+  ansible.builtin.copy:
+    src: "{{ status_hub_lab_map_src }}"
+    dest: "{{ status_hub_config_dir }}/lab-map.yml"
+    owner: root
+    group: "{{ status_hub_group }}"
+    mode: "0640"
+  register: status_hub_lab_map_delivered
+  when: status_hub_lab_map_src | length > 0
+
 - name: Check the views against their schema and the registry
   ansible.builtin.command:
     argv: >-
@@ -250,6 +260,7 @@
          or (status_hub_guests_delivered is defined and status_hub_guests_delivered is changed)
          or (status_hub_guests_removed is defined and status_hub_guests_removed is changed)
          or (status_hub_site_delivered is defined and status_hub_site_delivered is changed)
+         or (status_hub_lab_map_delivered is defined and status_hub_lab_map_delivered is changed)
          or status_hub_tls_files is changed
          or (status_hub_sender_member is defined and status_hub_sender_member is changed)
          or (status_hub_memory_reader_member is defined and status_hub_memory_reader_member is changed))
