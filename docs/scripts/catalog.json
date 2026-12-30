@@ -3392,10 +3392,10 @@
       "inputs": "a JSON request, the index, the files it names",
       "kind": "tool",
       "language": "python",
-      "outputs": "one JSON document, which holds text of memory",
+      "outputs": "one JSON document; with entries it holds text of memory",
       "owner": "platform",
       "path": "modules/memory-files/python/hnx_modules/memory_files/page.py",
-      "purpose": "Answer one request with the entries of the index and their text, writing nothing.",
+      "purpose": "Answer one request with entries and their text, or with a note's data, writing nothing.",
       "status": "active",
       "trigger": [
         "manual"

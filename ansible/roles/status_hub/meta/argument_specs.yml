@@ -336,6 +336,14 @@ argument_specs:
         type: str
         description: "secret:<name> of the private key, one of its own, not also in status_hub_secret_refs."
         default: ""
+      status_hub_memory_reader_proposes:
+        type: bool
+        description: "The memory reader may file a proposal note about picked entries (the broker action proposal.file, its only one)."
+        default: false
+      status_hub_memory_reader_broker_socket:
+        type: path
+        description: "The broker's socket the memory reader files over, when status_hub_memory_reader_proposes."
+        default: /run/hnx-broker/broker.sock
       status_hub_retention_days: &ret
         type: int
         description: "Days of agent activity kept."

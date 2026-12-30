@@ -11,7 +11,8 @@ would ask over SSH is not built, and the operator has not decided to switch it o
 echo '{"want": "marked"}' | python -m hnx_modules.memory_files page --config FILE
 ```
 
-**Request.** One JSON object on standard input, at most 4096 bytes, with the one key `want`:
+**Request.** One JSON object on standard input, at most 4096 bytes. For entries it has the one key `want`
+(the other request is [`note`](#the-note-request)):
 
 | `want` | Entries |
 |---|---|
@@ -31,6 +32,9 @@ ones included, are JSON escapes. Its form is
 - The answer is at most `page_max_bytes` (configuration, 2 MiB, at least 4096). Entries that do not
   fit are left out from the end and counted in `cut`.
 
+- The answer for `all` has `targets` when entries can be sent somewhere: each source with `receives`
+  whose file is read, with `always_loaded` of that file and `from`, the sources it receives from.
+
 **It writes nothing**: no state, key, folder or log. A store left mid-write by a killed run is
 refused until `take-out`, `send` or `put-back` has run again. It needs the index of an earlier `scan` and a
 state folder that is private.
@@ -38,6 +42,32 @@ state folder that is private.
 **Refusals** exit 2, print nothing on standard output and one fixed line on standard error: the
 request is not one that is taken, the configuration cannot be used, the index or the state folder
 cannot be used, or `failed` with the kind of error.
+
+## The `note` request
+
+For entries a person picked: the data of one [take-out or send note](take-out.md) about all of them.
+
+```json
+{"want": "note", "action": "take-out", "entries": ["0123456789abcdef"]}
+{"want": "note", "action": "send", "to": "notes", "entries": ["0123456789abcdef"]}
+```
+
+`entries` are 1 to 50 different ids; `to` is the source id of a target, for `send` only. The answer is
+`{"want": "note", "data": {...}}`, the `memory_take_out` or `memory_send` data of the note with the
+reason `picked`, or `{"want": "note", "refused": CODE}`. Both exit 0
+([`memory_note.schema.json`](../../../schemas/status/memory_note.schema.json)). It holds ids and
+positions: no text and no file name.
+
+| `refused` | Why |
+|---|---|
+| `changed` | an entry is not there as the page showed it: run `scan` again |
+| `at_source` | a deploy writes it |
+| `not_received` | the target does not take from there |
+| `front_matter` | front matter is not sent |
+| `already_there` | it stands in the target file only |
+| `other` | any other refusal |
+
+One refused entry refuses the whole request.
 
 ## The forced command
 

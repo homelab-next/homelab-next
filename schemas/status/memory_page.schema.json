@@ -37,15 +37,15 @@
     "entries": {"type": "array", "items": {"$ref": "#/$defs/entry"}, "description": "What to look at first, first."},
     "targets": {
       "type": "array",
-      "description": "Only for want all: the sources an entry can be sent to.",
+      "description": "Only for want all: the sources that entries can be sent to. Absent when there is none.",
       "items": {
         "type": "object",
         "additionalProperties": false,
         "required": ["source", "always_loaded", "from"],
         "properties": {
           "source": {"$ref": "#/$defs/source"},
-          "always_loaded": {"type": "boolean", "description": "What it receives is loaded at every start there."},
-          "from": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/source"}, "description": "The sources it takes entries from."}
+          "always_loaded": {"type": "boolean", "description": "Its receiving file is loaded at every start there."},
+          "from": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/source"}, "description": "The sources it receives from."}
         }
       }
     }

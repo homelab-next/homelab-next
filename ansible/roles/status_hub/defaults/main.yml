@@ -94,6 +94,10 @@ status_hub_memory_reader_port: 22
 status_hub_memory_reader_ssh_user: ""  # the folders' owner there
 status_hub_memory_reader_host_key: ""  # "<type> <base64>", that machine's SSH host key, pinned
 status_hub_memory_reader_key_ref: ""  # secret:<name>, the private key: a key of its own
+# Picking entries (the reader's `propose`): it files a proposal note with the broker, whose manifest must list the
+# memory reader's user as a caller with proposal.file and no other grant (docs/status.md). Off: it files nothing.
+status_hub_memory_reader_proposes: false
+status_hub_memory_reader_broker_socket: /run/hnx-broker/broker.sock
 # the folder the record of what the sent agent found is delivered into (agent-answers.json,
 # schemas/status/agent_answers, written by `hnx orchestration agent-answers`; a status_hub_pulls entry can
 # fetch it): the page of an item shows the answer of the run it was sent on; empty: no word of it

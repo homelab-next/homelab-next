@@ -1,12 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 """``hnx status memory-reader``: the small service that asks one other machine for a page of memory
-entries (ADR-0070 step 4b, ``docs/status.md``, "The memory reader").
+entries, and files a proposal about picked ones (ADR-0070 steps 4b and 10a, ``docs/status.md``,
+"The memory reader").
 
 It runs as a user of its own and listens on a Unix socket; only the hub's user is answered
 (``SO_PEERCRED``), any other peer gets nothing.  A request is one line, ``{"want": "all"}``,
 ``{"want": "marked"}`` or ``{"want": "taken-out"}``, and nothing else.  It runs ``ssh`` with an
-argument list made of its own configuration alone: the word goes to the forced command of the key
-on standard input, never on the command line.
+argument list made of its own configuration alone: the request goes to the forced command of the
+key on standard input, never on the command line.
+
+``{"want": "propose", ...}`` names entry ids.  The other machine answers the data of the note, which
+is checked against what was asked; the note is written here (:mod:`homelabnext.records.memory_note`)
+and filed with the broker's ``proposal.file``, the one thing this user may ask the broker for.  It
+is off without ``broker_socket`` in the configuration.
 
 The answer holds text of memory.  It lives in this process only while it is handed on: no file, no
 log line, no error and no argument list holds any of it, and what ``ssh`` printed is read only to
@@ -35,15 +41,43 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from conformance.protocols.broker import Denied, InvalidArguments
+from homelabnext.broker.client import BrokerClient
 from homelabnext.broker.server import peer_credentials
+from homelabnext.records.memory_note import (
+    ENTRY,
+    NOTE_NAME,
+    SOURCE,
+    send_data,
+    send_note,
+    take_out_data,
+    take_out_note,
+)
 from homelabnext.schema_registry import validator
 
 from .model import iso, parse_iso
 
-__all__ = ["CONNECT_S", "MAX_ANSWER", "TOTAL_S", "Config", "MemoryReader", "load_config", "serve"]
+__all__ = [
+    "BROKER_TIMEOUT_S",
+    "CONNECT_S",
+    "MAX_ANSWER",
+    "MAX_NOTES_PER_HOUR",
+    "TOTAL_S",
+    "Config",
+    "MemoryReader",
+    "load_config",
+    "serve",
+]
 
 WANTS = ("all", "marked", "taken-out")
 MAX_REQUEST_BYTES = 256
+#: of a ``propose`` request: 50 ids
+MAX_PROPOSE_BYTES = 4096
+MAX_PICKED = 50
+MAX_NOTES_PER_HOUR = 6
+#: of one exchange with the broker, after the other machine's :data:`TOTAL_S`
+BROKER_TIMEOUT_S = 10.0
+ACTION = "proposal.file"
 #: taken from the other machine
 MAX_ANSWER = 4 * 1024 * 1024
 #: the hub takes at most this much
@@ -76,16 +110,24 @@ class Config:
     user: str
     identity_file: str
     known_hosts: str
+    #: the broker that notes are filed with; None: ``propose`` is off
+    broker_socket: str | None = None
 
 
 def load_config(path: str | os.PathLike[str]) -> Config:
-    """The JSON file the role writes: ``{host, port, user, identity_file, known_hosts}``.
-    ``ValueError`` names the key that is wrong, never its value."""
+    """The JSON file the role writes: ``{host, port, user, identity_file, known_hosts}``, and
+    ``broker_socket`` when notes may be filed.  ``ValueError`` names the key that is wrong, never
+    its value."""
     doc = json.loads(Path(path).read_text(encoding="utf-8"))
     keys = ("host", "port", "user", "identity_file", "known_hosts")
-    if not isinstance(doc, dict) or set(doc) != set(keys):
-        raise ValueError(f"the configuration has exactly the keys {', '.join(keys)}")
-    for key, pattern in zip(keys, (_HOST, None, _USER, _PATH, _PATH), strict=True):
+    if not isinstance(doc, dict) or set(doc) - {"broker_socket"} != set(keys):
+        raise ValueError(
+            f"the configuration has exactly the keys {', '.join(keys)}, and may have broker_socket"
+        )
+    checked = list(zip(keys, (_HOST, None, _USER, _PATH, _PATH), strict=True))
+    if "broker_socket" in doc:
+        checked.append(("broker_socket", _PATH))
+    for key, pattern in checked:
         value = doc[key]
         if pattern is None:
             good = type(value) is int and 0 < value < 65536
@@ -225,8 +267,78 @@ def _wanted(raw: bytes) -> str | None:
     return None
 
 
+@dataclass(frozen=True)
+class _Pick:
+    """A ``propose`` request.  ``to`` is None for a take-out."""
+
+    action: str
+    to: str | None
+    entries: tuple[str, ...]
+
+    def line(self) -> bytes:
+        """The ``note`` request of the other machine."""
+        to = {} if self.to is None else {"to": self.to}
+        doc = {"want": "note", "action": self.action, **to, "entries": list(self.entries)}
+        return json.dumps(doc).encode("ascii") + b"\n"
+
+
+def _proposal(raw: bytes) -> tuple[_Pick | None] | None:
+    """None when ``raw`` is not a ``propose`` request; else ``(pick,)``, ``(None,)`` when it is
+    not one that is taken."""
+    if len(raw) > MAX_PROPOSE_BYTES:
+        return None
+    try:
+        pairs = json.loads(raw.decode("utf-8"), object_pairs_hook=list)
+    except (ValueError, RecursionError):
+        return None
+    # an object is now a list of tuples, an array a list of anything else
+    if not isinstance(pairs, list) or not all(isinstance(p, tuple) for p in pairs):
+        return None
+    doc = dict(pairs)
+    if doc.get("want") != "propose":
+        return None
+    action = doc.get("action")
+    keys = {"want", "action", "entries"} | ({"to"} if action == "send" else set())
+    ids, to = doc.get("entries"), doc.get("to")
+    good = (
+        action in ("take-out", "send")
+        and len(doc) == len(pairs)
+        and set(doc) == keys
+        and isinstance(ids, list)
+        and 0 < len(ids) <= MAX_PICKED
+        and all(isinstance(i, str) and ENTRY.fullmatch(i) for i in ids)
+        and len(set(ids)) == len(ids)
+        and (action != "send" or (isinstance(to, str) and SOURCE.fullmatch(to) is not None))
+    )
+    return (_Pick(action, to, tuple(ids)) if good else None,)
+
+
+def _note_answer(raw: bytes, pick: _Pick) -> tuple[str, dict[str, Any] | None]:
+    """``("ok", note)`` when ``raw`` holds the data of exactly the note that was asked for; else
+    the refusal of the other machine, or ``bad_answer``, and None."""
+    try:
+        doc = json.loads(raw.decode("utf-8"))
+        if not validator("status", "memory_note.schema.json").is_valid(doc):
+            return "bad_answer", None
+        if "refused" in doc:
+            return doc["refused"], None
+        data = doc["data"]
+        if pick.to is None:
+            take_out_data(data)
+        elif send_data(data)["to"]["source"] != pick.to:
+            return "bad_answer", None
+        ids = [e["entry"] for e in data["entries"]]
+        if data["reason"] != "picked" or sorted(ids) != sorted(pick.entries):
+            return "bad_answer", None
+        return "ok", (take_out_note if pick.to is None else send_note)(data)
+    except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
+        return "bad_answer", None
+
+
 class MemoryReader:
-    """One question at a time.  ``clock`` gives ``asked_at``; ``monotonic`` the time limits."""
+    """One question at a time.  ``clock`` gives ``asked_at``; ``monotonic`` the time limits and
+    the hour of the note limit.  ``broker`` is anything with ``call(action, params)``; without it
+    the configuration's ``broker_socket`` is used, and without that ``propose`` is off."""
 
     def __init__(
         self,
@@ -236,7 +348,13 @@ class MemoryReader:
         total_s: float = TOTAL_S,
         clock: Callable[[], float] = time.time,
         monotonic: Callable[[], float] = time.monotonic,
+        broker: Any = None,
     ) -> None:
+        if broker is None and config.broker_socket is not None:
+            broker = BrokerClient(config.broker_socket, timeout_s=BROKER_TIMEOUT_S)
+        self.broker = broker
+        #: when each note of the last hour was filed, or may have been
+        self._filed: list[float] = []
         self.argv = ssh_argv(config, ssh)
         self.total_s = total_s
         self.clock = clock
@@ -246,6 +364,9 @@ class MemoryReader:
 
     def handle(self, raw: bytes) -> dict[str, Any]:
         """The answer to one request line (without its newline)."""
+        asked = _proposal(raw)
+        if asked is not None:
+            return self._handle_proposal(asked[0])
         want = _wanted(raw)
         if want is None:
             _log.info("bad_request")
@@ -261,6 +382,51 @@ class MemoryReader:
     def _no(self, code: str) -> dict[str, Any]:
         return {"ok": False, "code": code, "last": self._last}
 
+    def _handle_proposal(self, pick: _Pick | None) -> dict[str, Any]:
+        if pick is None:
+            _log.info("propose: bad_request")
+            return {"ok": False, "code": "bad_request"}
+        started = self.monotonic()
+        if self._asking.acquire(blocking=False):
+            try:
+                code, name = self._propose(pick)
+            finally:
+                self._asking.release()
+        else:
+            code, name = "busy", ""
+        took = self.monotonic() - started
+        _log.info("propose: %s, %d entries in %.1f s", code, len(pick.entries), took)
+        return {"ok": True, "name": name} if code == "ok" else {"ok": False, "code": code}
+
+    def _propose(self, pick: _Pick) -> tuple[str, str]:
+        """``(code, the note's file name in the inbox)``; the name only with ``ok``."""
+        if self.broker is None:
+            return "off", ""
+        now = self.monotonic()
+        self._filed = [at for at in self._filed if at > now - 3600]
+        if len(self._filed) >= MAX_NOTES_PER_HOUR:
+            return "too_many", ""
+        code, out = self._over_ssh(pick.line())
+        if out is None:
+            return code, ""
+        code, note = _note_answer(out, pick)
+        if note is None:
+            return code, ""
+        try:
+            result = self.broker.call(ACTION, note)
+        except (Denied, InvalidArguments):
+            return "denied", ""
+        except Exception as exc:  # away, silent or a broken answer: it may have been filed
+            _log.error("the broker did not say: %s", type(exc).__name__)
+            self._filed.append(now)
+            return "unconfirmed", ""
+        self._filed.append(now)
+        path = result.get("path") if isinstance(result, dict) else None
+        name = path.rpartition("/")[2] if isinstance(path, str) else ""
+        if not NOTE_NAME.fullmatch(name):
+            return "unconfirmed", ""
+        return "ok", name
+
     def _ask(self, want: str) -> dict[str, Any]:
         asked_at, started = iso(self.clock()), self.monotonic()
         code, page = self._fetch(want)
@@ -274,6 +440,14 @@ class MemoryReader:
 
     def _fetch(self, want: str) -> tuple[str, tuple[dict[str, Any], str] | None]:
         line = json.dumps({"want": want}).encode("ascii") + b"\n"
+        code, out = self._over_ssh(line)
+        if out is None:
+            return code, None
+        page = _page(out, want)
+        return ("ok", page) if page else ("bad_answer", None)
+
+    def _over_ssh(self, line: bytes) -> tuple[str, bytes | None]:
+        """``("ok", output)`` of the other machine's command for ``line``, or why there is none."""
         try:
             ran = _run(self.argv, line, self.total_s, self.monotonic)
         except OSError as exc:
@@ -289,8 +463,7 @@ class MemoryReader:
             return "asleep", None
         if ran.status != 0:
             return "refused", None
-        page = _page(ran.out, want)
-        return ("ok", page) if page else ("bad_answer", None)
+        return "ok", ran.out
 
 
 def _encoded(reply: dict[str, Any]) -> bytes:
@@ -304,7 +477,10 @@ def _answer_one(conn: socket.socket, reader: MemoryReader, hub_uid: int, read_s:
         return
     raw = b""
     deadline = reader.monotonic() + read_s
-    while b"\n" not in raw and len(raw) <= MAX_REQUEST_BYTES:
+    # only an object may be a ``propose``, which is longer than the others
+    while b"\n" not in raw and len(raw) <= (
+        MAX_PROPOSE_BYTES if raw.startswith(b"{") else MAX_REQUEST_BYTES
+    ):
         left = deadline - reader.monotonic()
         if left <= 0:
             break
@@ -363,7 +539,8 @@ def serve(
     """Listen until ``shutdown()``.  The socket is 0660: the unit's group decides who may open it,
     ``SO_PEERCRED`` who is answered."""
     path = Path(socket_path)
-    validator("status", "memory_page.schema.json")  # a release without it fails at its start
+    validator("status", "memory_page.schema.json")  # a release without them fails at its start
+    validator("status", "memory_note.schema.json")
     with contextlib.suppress(FileNotFoundError):
         if stat.S_ISSOCK(path.lstat().st_mode):
             path.unlink()  # left by a killed process
