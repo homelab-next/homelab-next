@@ -29,7 +29,9 @@ always) or `lines`:
 to the next heading of the same or a higher level, subsections included. `heading` is the text,
 case-insensitive and with white space collapsed (`alpha`), or with its marks to pin the level
 (`## Alpha`). Headings inside a fenced code block are ignored; setext headings (an underline) are
-not recognised. The answer has `start_line`, `end_line` (1-based), `level`, `other_matches` (the
+not recognised. With no such heading, the one heading that begins with the text is taken (the next
+character is no letter or digit); several such are refused and named. A refusal names at most 20
+headings, 80 characters each. The answer has `start_line`, `end_line` (1-based), `level`, `other_matches` (the
 lines of further headings of that name), and is cut at `read_max_bytes`: `truncated` and
 `next_offset`, a line to continue with `read_vault_file` and `unit: lines`.
 

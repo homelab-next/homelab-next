@@ -1062,6 +1062,8 @@ def handle_message(facts: Facts, caller: Caller, msg: Any) -> dict[str, Any] | N
         instructions=INSTRUCTIONS,
         tools=tools_for(caller),
         call=lambda name, args: getattr(facts, name)(args),
+        caller=caller.agent,
+        all_tools=_TOOLS,
     )
 
 

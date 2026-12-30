@@ -1,6 +1,6 @@
 ---
 summary: 'The read-only stdio MCP server (hnx mcp serve) over this checkout: its tools, documents served in levels, its security model and the broker''s tool server.'
-summary_of: outline:sha256:a1901fdc9037ad84
+summary_of: outline:sha256:1198addd644a89b9
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # MCP server: the repository as structured answers
@@ -161,6 +161,16 @@ $ hnx mcp call section --args '{"id_or_path": "lesson:<uid>", "heading": "root-c
 {"chars":154,"content":"## Root cause\n\nNothing measured certificate lifetime ...","digest":"...",
  "heading":"Root cause","id":"lesson:<uid>","offset":0,"slug":"root-cause"}
 ```
+
+## A refused call leaves a line in the journal
+
+The `repo`, `vault`, `tasking`, `library`, `facts` and `ghidra` servers write one JSON line to
+stderr for every tool call that did not end well: `event` (`tool_call_refused`), `server`,
+`caller`, `tool` (a tool the server has, else `unknown`), `outcome` (`refused`, or `failed` for an
+unexpected error), `at` (source file and line) and `ms`. It holds nothing the caller or a file
+wrote. A call that ends well leaves no such line, and neither does an ordinary answer that says
+`written: false`. The servers with no named caller write none; the [lake server](mcp-lake.md) has
+its own line.
 
 ## Security model
 

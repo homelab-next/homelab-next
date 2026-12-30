@@ -273,6 +273,13 @@ def _is_hold(item_id: str) -> bool:
 # tools
 
 
+#: every tool of this server; a lane is offered some (:func:`tools_for`)
+TOOL_NAMES = frozenset({
+    "queue_list_active", "queue_validate", "queue_propose_update", "queue_propose_sweep",
+    "queue_propose_hold", "queue_propose_release",
+})  # fmt: skip
+
+
 def tools_for(lane: Lane) -> dict[str, dict[str, Any]]:
     """The tool set of one lane: the propose tools only where the lane may propose, the two hold
     tools only where it may hold."""
@@ -599,6 +606,8 @@ def handle_message(tasking: Tasking, scope: Scope, msg: Any) -> dict[str, Any] |
         instructions=INSTRUCTIONS,
         tools=tools_for(scope.lane_scope),
         call=lambda name, args: getattr(tasking, name)(scope, args),
+        caller=scope.agent,
+        all_tools=TOOL_NAMES,
     )
 
 
