@@ -473,6 +473,9 @@ at most 300 characters, ending in a link, `### Breaking` first. The release work
 section. Raise `homelabnext/_version.py` in the same pull request; a maintainer pushes the tag after
 the merge.
 
+`tools/check_changelog.py --base $(BASE)` runs in `make precheck` and on every pull request: for each `changelog.d/*.md` added or changed since the merge base, every bullet joined to one line is at most 300 characters and names a pointer (a markdown link, an `ADR-NNNN` reference, a `#NNN` number or a `docs/` path); unchanged fragments are never judged (ADR-0046 step 9).
+`tools/check_changelog.py --cadence` runs in `.github/workflows/nightly.yml` and fails (no page) when the newest `## [X.Y.Z] - DATE` section is more than 28 days old; there is no entry-count trigger.
+
 ## Bug fixes carry a regression test
 
 A bug fix is a commit whose subject is a conventional-commit fix (`fix: ...`, `fix(scope): ...`) or
