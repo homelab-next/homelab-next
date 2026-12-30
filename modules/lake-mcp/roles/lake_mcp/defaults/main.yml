@@ -24,6 +24,12 @@ lake_mcp_timeout_s: 60
 # the rows a filter hides
 lake_mcp_explain_sizes: false
 lake_mcp_explain_large_rows: 1000000
+# checked lookups (docs/mcp-lake.md), OFF while the source is empty: a folder on the control machine (absolute path)
+# with types.yaml, pivots.yaml and sources/*.yaml, placed in <config dir>/lookups. max_days 0 and an empty windows
+# leave the server's own defaults
+lake_mcp_lookups_src: ""
+lake_mcp_lookups_max_days: 0
+lake_mcp_lookups_windows: {}
 # the restricted keys: public keys (type, base64, optional comment) that may start the server over SSH stdio;
 # each is installed with `restrict` (no pty, no forwarding of any kind) and the forced command
 lake_mcp_authorized_keys: []

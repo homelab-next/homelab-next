@@ -41,6 +41,15 @@ Three layers, outermost first:
    file rules alone never see a table procedure, so a read grant on a writable catalog is not
    enough to rule them out.
 
+## Checked lookups (off by default)
+
+Set `lake_mcp_lookups_src` to a folder on the control machine (absolute path) with the site's
+`types.yaml`, `pivots.yaml` and `sources/*.yaml` ([format](../../docs/mcp-lake.md)). The role places
+them in `lookups/` of the settings' directory and writes the `lookups` setting;
+`lake_mcp_lookups_max_days` and `lake_mcp_lookups_windows` pass through. Health compares the number
+`--check` reports with the number placed. Empty the source to remove the setting and the folder. A
+release without checked lookups is refused before anything changes.
+
 ## The SSH stdio placement
 
 The client (an agent's MCP configuration) runs `ssh -i <key> <account>@<guest>`, and the guest's

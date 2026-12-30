@@ -48,6 +48,20 @@
       register: lake_mcp_check
       changed_when: false
       check_mode: false
+    - name: The server took every lookup that was placed
+      when: lake_mcp_lookups_src != ''
+      block:
+        - name: Read the placed lookups
+          ansible.builtin.slurp:
+            src: "{{ lake_mcp_lookups_dir }}/pivots.yaml"
+          register: lake_mcp_pivots_file
+        - name: The check reports their number
+          ansible.builtin.assert:
+            that: lake_mcp_check.stdout is search('; ' ~ _placed ~ ' lookup\\(s\\)')
+            fail_msg: >-
+              lake-mcp: {{ _placed }} lookup(s) are placed, but --check says: {{ lake_mcp_check.stdout | trim }}
+          vars:
+            _placed: "{{ (lake_mcp_pivots_file.content | b64decode | from_yaml).pivots | length }}"
     - name: The network form is in place and running (only when enabled)
       when: lake_mcp_http_enable | bool
       block:

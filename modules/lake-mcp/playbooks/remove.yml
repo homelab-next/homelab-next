@@ -14,3 +14,4 @@
         - /etc/hnx-modules/lake-mcp/lake-mcp.yml
         - /etc/hnx-modules/lake-mcp/credentials
         - /etc/hnx-modules/lake-mcp/lake-ca.pem
+        - /etc/hnx-modules/lake-mcp/lookups

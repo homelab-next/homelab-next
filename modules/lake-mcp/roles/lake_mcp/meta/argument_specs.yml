@@ -76,6 +76,18 @@ argument_specs:
         type: bool
         description: Whether explain gives estimated rows and bytes (only where the engine puts no row filter on the reader account).
         default: false
+      lake_mcp_lookups_src:
+        type: str
+        description: A folder on the control machine (absolute path) with the site's checked lookups (types.yaml, pivots.yaml, sources/*.yaml); empty places none and removes what a former run placed.
+        default: ""
+      lake_mcp_lookups_max_days:
+        type: int
+        description: The longest window of a lookup, days (1-366); 0 leaves the server's default.
+        default: 0
+      lake_mcp_lookups_windows:
+        type: dict
+        description: A lookup's own window by id, {default, max} days; empty leaves every lookup the server's.
+        default: {}
       lake_mcp_authorized_keys:
         type: list
         elements: str

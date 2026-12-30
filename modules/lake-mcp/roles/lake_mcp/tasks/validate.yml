@@ -37,6 +37,40 @@
       comment: never an options prefix, the role writes the options) and plain client addresses are required
   tags: [health, backup, restore, export, upgrade, readiness]
 
+- name: Validate the checked lookups
+  ansible.builtin.assert:
+    that:
+      - lake_mcp_lookups_src == '' or lake_mcp_lookups_src is match('^/')
+      - >-
+        lake_mcp_lookups_src == '' or (query('fileglob', lake_mcp_lookups_src ~ '/types.yaml')
+        + query('fileglob', lake_mcp_lookups_src ~ '/pivots.yaml')) | length == 2
+      - lake_mcp_lookups_max_days | int >= 0 and lake_mcp_lookups_max_days | int <= 366
+      - lake_mcp_lookups_windows is mapping
+    fail_msg: >-
+      lake-mcp: lake_mcp_lookups_src is empty or an absolute folder on the control machine with types.yaml and
+      pivots.yaml, lake_mcp_lookups_max_days is 0 to 366 and lake_mcp_lookups_windows is a mapping {id: {default, max}}
+  tags: [health, backup, restore, export, upgrade, readiness]
+
+# A release that does not know the `lookups` setting would not start with it: ask before anything is written.
+- name: Ask the release for checked lookups
+  ansible.builtin.command:
+    argv: ["{{ lake_mcp_hnx_bin }}", lake, mcp, --help]
+  register: lake_mcp_lookups_help
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  when: lake_mcp_lookups_src != ''
+  tags: [health, backup, restore, export, upgrade, readiness]
+
+- name: It has checked lookups
+  ansible.builtin.assert:
+    that: lake_mcp_lookups_help.rc == 0 and 'lookups' in lake_mcp_lookups_help.stdout
+    fail_msg: >-
+      lake-mcp: lake_mcp_lookups_src is set, but `{{ lake_mcp_hnx_bin }} lake mcp` is missing or has no checked
+      lookups: apply the hnx_runtime role with a newer release, or empty lake_mcp_lookups_src
+  when: lake_mcp_lookups_src != ''
+  tags: [health, backup, restore, export, upgrade, readiness]
+
 # Enabled, the network form needs a real bind address, a port and at least one admitted client: with no client the
 # port would be dropped for everyone, with no address nothing would listen.
 - name: Validate the enabled network form
