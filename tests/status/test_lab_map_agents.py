@@ -50,6 +50,12 @@ TOOLS = {
     "lake-read/explain": {"program": "Planner", "machine": "node-c"},
 }
 WITH_AGENTS = {**LAYOUT, "agent_cards": CARDS, "agent_tools": TOOLS}
+TOOL_WORDS = {
+    "metrics-read": "Looking at the meters",
+    "metrics_read/query": "Reading the <meters>",
+    "look_around": "Looking around",
+}
+WITH_WORDS = {**WITH_AGENTS, "agent_tool_words": TOOL_WORDS}
 METRICS = "mcp__metrics_read__query"
 
 
@@ -144,7 +150,7 @@ def test_a_card_has_two_places_working_agents_first_and_counts_the_rest(fleet):
     page = fleet.page()
     assert state(page, "health") == "resting" and state(page, "intel") == "resting"
     assert places(page, "health") == ["probe-a", "probe-b"]
-    assert "Last: Using Meter, reason not recorded" in words(page)
+    assert "Finished just now" in words(page) and "Using Meter" not in page
     fleet.run("probe-b", "mcp__lake_read__query", ago=60)
     fleet.run("probe-c", ago=20)
     page = fleet.page()
@@ -160,7 +166,8 @@ def test_an_agent_that_never_reported_is_resting_and_never_failed(fleet):
     page = card(fleet.page(), "health")
     assert places(fleet.page(), "health") == ["probe-a", "probe-b"]
     assert html.escape(AG.NOT_RECORDED) in page
-    assert "working" not in page and "failed" not in page and "Last" not in page
+    assert "working" not in page and "failed" not in page.lower() and "Last" not in page
+    assert "Finished" not in page
 
 
 def test_a_tool_not_in_the_table_has_no_machine_and_no_badge(fleet):
@@ -303,6 +310,85 @@ def test_an_alerts_words_are_given_whole_only_with_agent_cards(fleet, tmp_path, 
     assert 'class="say">' in plain.page() and 'class="say" title=' not in plain.page()
 
 
+# ---------------------------------------------------------------- the tools in plain words
+@pytest.fixture
+def worded(tmp_path, registry):
+    out = Fleet(tmp_path, registry, WITH_WORDS)
+    out.healthy()
+    return out
+
+
+def doing(page, agent):
+    hit = re.search(rf'data-agent="{agent}">.*?class="doing" title="([^"]*)"', page, re.S)
+    assert hit, agent
+    return html.unescape(hit[1])
+
+
+@pytest.mark.parametrize(
+    "tool, said",
+    [
+        (METRICS, "Reading the <meters>"),  # the tool's own line wins over its server's
+        ("mcp__metrics-read__list", "Looking at the meters"),  # the server's, either spelling
+        ("look-around", "Looking around"),  # a tool of the runtime itself
+        ("mcp__lake_read__query", "Using Query, reason not recorded"),  # not in the table
+        ("mcp__new_server__look", "Using new_server, reason not recorded"),
+    ],
+)
+def test_a_working_agents_line_says_what_its_tool_does(worded, tool, said):
+    worded.run("probe-a", tool)
+    page = worded.page()
+    assert doing(page, "probe-a") == said and "<meters>" not in page
+
+
+def test_an_agents_own_words_win_over_the_tools(worded):
+    eid = worded.run("probe-a")
+    worded.says(**{eid.replace(":", "_"): "Counting restarts"})
+    assert doing(worded.page(), "probe-a") == "Counting restarts"
+
+
+@pytest.mark.parametrize(
+    "ago, said",
+    [
+        (5, "just now"),
+        (59, "just now"),
+        (60, "1 min ago"),
+        (12 * 60, "12 min ago"),
+        (3 * 3600, "3 h ago"),
+        (47 * 3600, "47 h ago"),
+        (2 * 86400, "2 days ago"),
+    ],
+)
+def test_a_resting_agent_says_when_it_finished_or_failed(worded, ago, said):
+    for agent in ("probe-a", "probe-b"):
+        eid = worded.run(agent, ago=ago + 5)
+        worded.says(**{eid.replace(":", "_"): "Counting restarts"})
+    worded.ev("s-probe-a", "probe-a", "session_end", ago=ago)
+    worded.ev("s-probe-b", "probe-b", "error", ago=ago)
+    page = worded.page()
+    assert doing(page, "probe-a") == f"Finished {said}"
+    assert doing(page, "probe-b") == f"Failed {said}"
+    assert "Counting" not in page and "meters" not in page
+    assert "data-b" not in card(page, "health") and "core-a \u00b7 Meter" in words(page)
+
+
+def test_a_stuck_or_waiting_agent_keeps_its_step(worded):
+    worded.run("probe-a", ago=1000)
+    worded.run("probe-b")
+    worded.ev("s-probe-b", "probe-b", "stop", ago=5)
+    page = worded.page()
+    assert doing(page, "probe-a") == "Last, stuck: Reading the <meters>"
+    assert doing(page, "probe-b") == "Last, waiting: Reading the <meters>"
+
+
+def test_the_alerts_agent_line_takes_the_same_words(worded):
+    lost(worded)
+    worded.run("probe-b")
+    key = next(r.key for r in worded.site.board(worded.doc()).rows if "GpuLost" in r.key)
+    worded.hud.sender = FakeSender({key: (Sent("working", "probe-b"), worded.clock() - 300)})
+    line = alert_line(worded.page(), "data-b")
+    assert 'class="their" title="Reading the &lt;meters&gt;"' in line
+
+
 # ---------------------------------------------------------------- the alert cards
 def alert_line(page, machine):
     hit = re.search(rf"<li><a [^>]*machine={machine}\".*?</li>", page, re.S)
@@ -369,10 +455,18 @@ def test_on_this_alert_when_it_was_sent_to_it(fleet):
             "two spellings",
         ),
         (lambda x: x.pop("agent_cards"), "agent_cards"),
+        (lambda x: x["agent_tool_words"].update({"lake-read": "x" * 71}), "agent_tool_words"),
+        (lambda x: x["agent_tool_words"].update({"lake-read": "two\nlines"}), "agent_tool_words"),
+        (lambda x: x["agent_tool_words"].update({"lake-read": ""}), "agent_tool_words"),
+        (
+            lambda x: x["agent_tool_words"].update({"metrics-read/query": "Twice"}),
+            "two spellings",
+        ),
+        (lambda x: (x.pop("agent_cards"), x.pop("agent_tools")), "agent_cards"),
     ],
 )
 def test_agent_cards_that_cannot_be_used_are_said(tmp_path, registry, change, said):
-    layout = copy.deepcopy(WITH_AGENTS)
+    layout = copy.deepcopy(WITH_WORDS)
     change(layout)
     lab = Lab(tmp_path, registry, json.loads(json.dumps(layout)))
     assert lab.site.layout is None and said in lab.site.error

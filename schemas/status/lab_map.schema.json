@@ -48,9 +48,15 @@
         }
       },
       "description": "For each tool server (or one tool of it, <server>/<tool>, which wins) the program and machine it uses. A tool that is not here shows as machine not known, with no badge."
+    },
+    "agent_tool_words": {
+      "type": "object", "maxProperties": 200,
+      "propertyNames": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}(/[A-Za-z0-9][A-Za-z0-9_.-]{0,63})?$(?!\\n)"},
+      "additionalProperties": {"type": "string", "pattern": "^[^\\x00-\\x1f]{1,70}$(?!\\n)"},
+      "description": "For a tool server, one tool of it (<server>/<tool>, which wins) or a tool of the runtime itself: a few plain words for what an agent does while it calls it, such as Reading the metrics. Shown where the agent gives no line of its own."
     }
   },
-  "dependentRequired": {"agent_tools": ["agent_cards"]},
+  "dependentRequired": {"agent_tools": ["agent_cards"], "agent_tool_words": ["agent_cards"]},
   "$defs": {
     "agent_card": {
       "type": "object", "additionalProperties": false, "required": ["id", "title", "colour", "icon", "agents"],

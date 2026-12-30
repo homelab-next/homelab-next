@@ -5,10 +5,11 @@ badge at the machine whose program a working agent uses, and the agent line of a
 Nothing new is collected.  The agents are those of the hub's own agent list: the same store and
 the same :func:`.agents.model.derive_sessions`, with the store's thresholds and the agent pages'
 clock.  Only the summary tier is read, plus, where the store has it, the one private line an agent
-gives of what it is doing (``store.doing``).  The layout says which agent stands on which card
-and which program and machine a tool is of; without ``agent_cards`` nothing here is drawn.
+gives of what it is doing (``store.doing``).  The layout says which agent stands on which card,
+which program and machine a tool is of and the plain words for what it does; without
+``agent_cards`` nothing here is drawn.
 
-The words of a card are plain text, escaped.  No command and no tool argument is ever shown.
+The text of a card is plain, escaped.  No command and no tool argument is ever shown.
 """
 
 from __future__ import annotations
@@ -25,7 +26,17 @@ from .agents.model import derive_sessions
 from .hud_words import esc
 from .model import parse_iso
 
-__all__ = ["CSS", "Card", "Roster", "Tool", "cards_of", "named_in", "read", "tool_of"]
+__all__ = [
+    "CSS",
+    "Card",
+    "Roster",
+    "Tool",
+    "cards_of",
+    "named_in",
+    "read",
+    "tool_of",
+    "words_of",
+]
 
 PLACES = 2
 MAX_DOING = 80
@@ -63,8 +74,8 @@ ICONS = {
         "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"
     ),
 }
-#: a session that is not working: what is said before its last step
-_LAST = {"errored": "Last, failed: ", "stuck": "Last, stuck: ", "waiting": "Last, waiting: "}
+#: a session that has stopped short of its end: what is said before its last step
+_LAST = {"stuck": "Last, stuck: ", "waiting": "Last, waiting: "}
 
 
 @dataclass(frozen=True)
@@ -106,19 +117,31 @@ def cards_of(doc: Mapping[str, Any], machines: Collection[str]) -> tuple[tuple[C
     names = [n for c in cards for n, _job in c.agents]
     if twice := sorted({n for n in names if names.count(n) > 1}):
         raise ValueError(f"agent_cards: an agent stands there more than once: {', '.join(twice)}")
-    tools: dict[str, Tool] = {}
-    for key, value in (doc.get("agent_tools") or {}).items():
-        server, slash, tool = key.partition("/")
-        spelled = _server_key(server) + slash + tool
-        if spelled in tools:
-            raise ValueError(f"agent_tools: {key} is there twice, in two spellings")
-        tools[spelled] = Tool(value["program"], value["machine"])
+    tools = {k: Tool(v["program"], v["machine"]) for k, v in _by_tool(doc, "agent_tools").items()}
     if off := sorted({t.machine for t in tools.values()} - set(machines)):
         raise ValueError(f"agent_tools name a machine that is not on the map: {', '.join(off)}")
     return cards, tools
 
 
-def tool_of(name: str, tools: Mapping[str, Tool]) -> tuple[Tool | None, str]:
+def _by_tool(doc: Mapping[str, Any], table: str) -> dict[str, Any]:
+    """A table of the layout that is keyed by tool, each key in the runtime's spelling."""
+    out: dict[str, Any] = {}
+    for key, value in (doc.get(table) or {}).items():
+        server, slash, tool = key.partition("/")
+        spelled = _server_key(server) + slash + tool
+        if spelled in out:
+            raise ValueError(f"{table}: {key} is there twice, in two spellings")
+        out[spelled] = value
+    return out
+
+
+def words_of(doc: Mapping[str, Any]) -> dict[str, str]:
+    """The plain words for what a tool does, by server or ``server/tool``; ``ValueError`` as
+    :func:`cards_of`."""
+    return _by_tool(doc, "agent_tool_words")
+
+
+def tool_of(name: str, tools: Mapping[str, Any]) -> tuple[Any, str]:
     """``(table entry or None, the server's or the tool's own name)`` for a reported tool."""
     parts = name.split("__", 2)
     if len(parts) == 3 and parts[0] == "mcp":
@@ -140,11 +163,13 @@ class Agent:
     used: str = ""  # the server or tool of its latest call; "" before the first
     tool: Tool | None = None
     own: str = ""  # its own words for exactly that call
+    words: str = ""  # the layout's words for that call's tool
+    over: str = ""  # "Finished ... ago" or "Failed ... ago" once its session is over
 
     @property
     def doing(self) -> str:
-        if self.own:
-            return self.own
+        if self.own or self.words:
+            return self.own or self.words
         if not self.used:
             return NOT_RECORDED
         return f"Using {self.tool.program if self.tool else self.used}, reason not recorded"
@@ -152,9 +177,11 @@ class Agent:
     @property
     def line(self) -> str:
         """The doing line of a card's place."""
+        if self.over:
+            return self.over
         if self.working or (not self.used and not self.own):
             return self.doing
-        return _LAST.get(self.state, "Last: ") + self.doing
+        return _LAST[self.state] + self.doing
 
 
 @dataclass
@@ -200,6 +227,7 @@ def read(
     now: float,
     cards: Sequence[Card],
     tools: Mapping[str, Tool],
+    words: Mapping[str, str] | None = None,
 ) -> Roster:
     """Every agent of a card, and every other that reports, at ``now``."""
     roster = Roster(tuple(cards))
@@ -216,7 +244,7 @@ def read(
         if best is None or _rank(s) > _rank(best):
             chosen[name] = s
     calls = {name: _call(by_session[s["session_id"]]) for name, s in chosen.items()}
-    words = _own_words(store, [s["session_id"] for s in chosen.values()])
+    own = _own_words(store, [s["session_id"] for s in chosen.values()])
     for name, s in chosen.items():
         agent = roster.agents.get(name)
         if agent is None:
@@ -227,11 +255,26 @@ def read(
         agent.working = s["state"] == "working"
         agent.started = parse_iso(s["first_seen"])
         agent.seen = parse_iso(s["last_seen"])
+        if not agent.working and agent.state not in _LAST:
+            ended = "Failed" if agent.state == "errored" else "Finished"
+            agent.over = f"{ended} {_ago(now - agent.seen)}"
         if call := calls[name]:
             agent.tool, agent.used = tool_of(call["tool"], tools)
-            agent.own = words.get(call["event_id"], "")
+            agent.own = own.get(call["event_id"], "")
+            agent.words = tool_of(call["tool"], words or {})[0] or ""
     roster.extra.sort(key=lambda a: a.name)
     return roster
+
+
+def _ago(seconds: float) -> str:
+    """``just now``, ``12 min ago``, ``3 h ago``, ``2 days ago``."""
+    if seconds < 60:
+        return "just now"
+    if seconds < 3600:
+        return f"{int(seconds // 60)} min ago"
+    if seconds < 2 * 86400:
+        return f"{int(seconds // 3600)} h ago"
+    return f"{int(seconds // 86400)} days ago"
 
 
 def _rank(session: Mapping[str, Any]) -> tuple[bool, float]:
