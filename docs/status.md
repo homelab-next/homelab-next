@@ -1,6 +1,6 @@
 ---
-summary: 'The status hub, read-only but for a few writes: sources, views, collector, mTLS edge, Approvals, messages, registers, phone app, sending an agent and Dismiss.'
-summary_of: outline:sha256:29e24518a0b20c3a
+summary: 'The status hub, read-only but for a few writes: sources, collector, mTLS edge, Approvals, messages, registers, phone app, send an agent, memory page.'
+summary_of: outline:sha256:5e3adbeb1ed4e362
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Status hub: one read-only place for activity and status
@@ -1990,7 +1990,7 @@ route and no menu entry. Only the approver group gets the page or its menu entry
   of JSON each way: `{"want": "all"}`, answered by `{"ok": true, "asked_at": ..., "page": ...}` with
   `page` as [memory_page.schema.json](../schemas/status/memory_page.schema.json), or by `{"ok":
   false, "code": ..., "last": ...}` with the times and counts of the last good answer. The hub takes
-  at most 5 MiB and waits at most 25 s. The reader itself is not built yet.
+  at most 5 MiB and waits at most 25 s. The reader is [the memory reader](#the-memory-reader).
 - **Where the text goes:** to that page only. The hub writes it to no file, log or `status.json`.
   The access log gets the view's name. Text is drawn escaped, with unseen characters marked.
 - A reader that cannot answer is a sentence on the page with the last counts, not an alarm.
@@ -2305,6 +2305,28 @@ stops the unit. For the answers: the record on the agent's host first, then its 
 entry, then `status_hub_agent_answers_dir`; emptying that takes the part off the page. A state file that the hub had
 to set aside as corrupt is written anew as `0600`: every request then answers `state-unreadable`
 until the role is applied again.
+
+### The memory reader
+
+Off by default (`status_hub_memory_reader`). `hnx status memory-reader` asks one other machine for a
+page of the memory entries it keeps as markdown files
+([ADR-0070](adr/0070-memory-kept-as-markdown-files-is-read-and-tidied-by-a-person.md)). It runs as a
+user of its own on a Unix socket that answers the hub's user alone (`SO_PEERCRED`); another peer gets
+nothing. [The memory page](#the-memory-page) asks it.
+
+**What it may read.** It signs in to `status_hub_memory_reader_host` as
+`status_hub_memory_reader_ssh_user` with a key of its own. That key's line in `authorized_keys` there
+must run one forced command with `restrict`: see
+[the module's page](../modules/memory-files/docs/page.md#the-forced-command). The command decides what
+is read: every entry of the sources its configuration names, with its text. A key line without the
+forced command would be an ordinary sign-in, so write it as that page shows.
+
+A request is one line, `{"want": "all"}`, `{"want": "marked"}` or `{"want": "taken-out"}`; the word
+goes to the command on standard input and never onto the command line. The host key is pinned. The
+answer is checked against `schemas/status/memory_page.schema.json`, at most 4 MiB, within 20 seconds,
+one question at a time. A refusal is a code (`asleep`, `refused`, `bad_answer`, `busy`, `bad_request`)
+with the counts and times of the last good answer. Text is held in memory only: the service has no
+state directory, and its log lines are a code and a duration. Its unit may reach that one address.
 
 ### Dismiss and Undo
 

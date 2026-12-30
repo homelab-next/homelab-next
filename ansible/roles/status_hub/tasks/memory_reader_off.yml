@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+# Switched off: the unit is stopped and removed, and so are the key and what stood beside it (a key to another
+# machine does not stay behind). The files are named one by one: no folder is removed with what else it holds.
+- name: Look for a memory reader's unit left from before it was switched off
+  ansible.builtin.stat:
+    path: "{{ status_hub_systemd_dir }}/hnx-hub-memory-reader.service"
+  register: status_hub_memory_reader_left
+
+- name: Stop a memory reader that is switched off
+  ansible.builtin.systemd_service:
+    name: hnx-hub-memory-reader.service
+    enabled: false
+    state: stopped
+  when: status_hub_memory_reader_left.stat.exists and status_hub_start | bool
+
+- name: Remove its key, its pin, its configuration and its unit
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ status_hub_memory_reader_config_dir }}/id_memory"
+    - "{{ status_hub_memory_reader_config_dir }}/known_hosts"
+    - "{{ status_hub_memory_reader_config_dir }}/reader.json"
+    - "{{ status_hub_systemd_dir }}/hnx-hub-memory-reader.service"
+  register: status_hub_memory_reader_removed
+
+- name: Have systemd forget the removed unit
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: status_hub_memory_reader_removed is changed and status_hub_start | bool and not ansible_check_mode
