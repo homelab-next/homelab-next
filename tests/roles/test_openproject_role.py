@@ -16,6 +16,7 @@ import grp
 import json
 import os
 import pwd
+import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -100,6 +101,12 @@ def test_main_renders_four_containers_with_the_credentials_only_in_the_env_files
     for s in svc.values():
         assert s["cap_drop"] == ["ALL"] and s["security_opt"] == ["no-new-privileges:true"]
     assert svc["web"]["user"] == f"{os.getuid()}:{os.getgid()}"
+    # the app images from 17 on ship no pgrep: the worker's check uses grep and the shell alone
+    kind, check = svc["worker"]["healthcheck"]["test"]
+    assert kind == "CMD-SHELL" and check.split()[0] == "grep"
+    pattern = re.search(r"'([^']+)'", check).group(1)
+    assert re.search(pattern, "bundle exec good_job start")
+    assert not re.search(pattern, check)  # it never finds itself
     env = svc["web"]["environment"]
     assert env["OPENPROJECT_HTTPS"] == "true" and env["OPENPROJECT_HOST__NAME"] == HOSTNAME
     assert env["OPENPROJECT_CACHE__MEMCACHE__SERVER"] == "cache:11211"

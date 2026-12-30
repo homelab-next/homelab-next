@@ -30,7 +30,7 @@ Four containers in the module's slice (`hnx-openproject-server.slice`):
 | Service | Image | Port | Notes |
 |---|---|---|---|
 | `web` | the app image | 8080, published on the guest's own address | command `./docker/prod/web`; healthy when `/health_checks/default` answers |
-| `worker` | the same image | none | command `./docker/prod/worker` (background jobs: mail, exports, reminders) |
+| `worker` | the same image | none | command `./docker/prod/worker` (background jobs: mail, exports, reminders); healthy while its job process runs |
 | `postgres` | PostgreSQL | none | `pgdata/` under the data root, its own uid |
 | `cache` | memcached | none | no data |
 
