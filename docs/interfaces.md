@@ -176,7 +176,7 @@ imports its package lazily). Current names, in that order: `registry`, `new`, `g
 `golden`,
 `evals`, `site`, `guests`, `schema-check`, `secrets`, `swap`, `conform`, `fleet`, `honeytokens`, `decommission`, `cutover`, `docs`, `agent`, `workflows`,
 `pins`, `recovery`, `scripts`, `events`, `status`, `publishing`, `graph`, `mcp`, `broker`, `codemode`, `modules`, `custom`,
-`ssh-ca`, `lake`, `brief`, `agent-ops`, `agent-watch`, `risk`, `metrics`, `clients`, `dns`, `vault`, `tasking`, `cases`, `backups`, `repo`, `facts`, `ghidra`, `logbursts`, `novelty`, `grounding`, `prompt-check`, `hunt`, `retro`, `github-usage`, `drift`, `range`, `exercise`, `governance`.
+`ssh-ca`, `lake`, `brief`, `agent-ops`, `agent-watch`, `risk`, `metrics`, `clients`, `dns`, `vault`, `tasking`, `cases`, `backups`, `repo`, `library`, `facts`, `ghidra`, `logbursts`, `novelty`, `grounding`, `prompt-check`, `hunt`, `retro`, `github-usage`, `drift`, `range`, `exercise`, `governance`.
 `parity` is a library only (the swap runner calls it; no sub-command).
 Exit codes everywhere: `0` ok, `1` a check failed, `2` misconfiguration or bad input, `>=100` the
 check itself could not measure.
