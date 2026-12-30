@@ -2212,6 +2212,14 @@ def test_a_server_the_unit_cannot_reach_fails_the_probe(tmp_path):
     assert r.returncode != 0 and "metrics:" in r.stdout + r.stderr
 
 
+def test_the_probe_waits_a_minute_for_a_slow_tool_server():
+    """A server that asks a busy backup server answered after 22 s: three rollouts failed on 15."""
+    script = yaml.safe_load((Path(ROLE) / "vars/main.yml").read_text())[
+        "orchestration_agent_probe_mcp_script"
+    ]
+    assert [int(n) for n in re.findall(r"timeout=(\d+)", script)] == [60]
+
+
 def test_a_configured_call_is_made_with_its_arguments_and_a_profile_without_network_servers_is_not_probed(
     tmp_path, mcp_stand
 ):

@@ -488,7 +488,8 @@ orchestration_agent_probe_mcp_script: |
   def post(url, body, sid):
       u = urllib.parse.urlsplit(url)
       cls = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
-      conn = cls(u.hostname, u.port, timeout=15)
+      # a minute, not seconds: a tool server that asks a busy backup server took 22 s, and is no broken one
+      conn = cls(u.hostname, u.port, timeout=60)
       h = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
       if sid:
           h["Mcp-Session-Id"] = sid
