@@ -534,6 +534,35 @@ func (s *Store) ToolEntries(runID string) (string, error) {
 	return v.String, nil
 }
 
+// finishedToolRuns is EachFinishedToolRun's query. idx_jobs_seq bounds it to the newest jobs by
+// number, so a read never costs every job ever kept. Only a finished run has a finished_at.
+const finishedToolRuns = `SELECT agent_key, tool_entries FROM jobs
+	WHERE seq > (SELECT MAX(seq) FROM jobs) - ? AND tool_entries IS NOT NULL
+		AND julianday(finished_at) >= julianday(?) AND COALESCE(purpose, '') = ''
+	ORDER BY seq DESC`
+
+// EachFinishedToolRun calls each with the agent and the stored tool calls of every run that ended
+// at or after since, recorded any and is among the newest limit jobs, newest first. Memory passes
+// are left out: how one went says nothing about the agent's own runs. One row is held at a time.
+func (s *Store) EachFinishedToolRun(since time.Time, limit int, each func(agentKey, entries string)) error {
+	rows, err := s.db.Query(finishedToolRuns, limit, since.UTC().Format(time.RFC3339Nano))
+	if err != nil {
+		return fmt.Errorf("list finished tool runs: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var agent, entries string
+		if err := rows.Scan(&agent, &entries); err != nil {
+			return fmt.Errorf("list finished tool runs: %w", err)
+		}
+		each(agent, entries)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("list finished tool runs: %w", err)
+	}
+	return nil
+}
+
 // SetBudgetExhausted records which run budget was spent. Written before the failing transition,
 // whose finished event reads it.
 func (s *Store) SetBudgetExhausted(runID, budget string) error {

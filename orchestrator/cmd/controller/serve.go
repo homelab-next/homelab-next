@@ -554,7 +554,7 @@ func apiConfig(s *site, st *store.Store, sch *queue.Scheduler, pool *backends.Po
 			return status, err
 		},
 		BackendInFlight: func() any { return pool.InFlightSnapshot() },
-		Metrics:         func(w io.Writer) error { return writeMetrics(w, sch, pool, st, sender) },
+		Metrics:         metricsWriter(sch, pool, st, sender, lg),
 	}
 	// a nil *queue.Fleet must not become a non-nil api.Fleet
 	if f := sch.Fleet(); f != nil {
@@ -610,9 +610,16 @@ func (l *limitedBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// writeMetrics writes GET /metrics: the scheduler's totals, each backend's health and load, and
-// the event outbox.
-func writeMetrics(w io.Writer, sch *queue.Scheduler, pool *backends.Policy, st *store.Store, sender *events.OutboxSender) error {
+// metricsWriter is writeMetrics bound to this controller, with the one tool run cache all its
+// scrapes share.
+func metricsWriter(sch *queue.Scheduler, pool *backends.Policy, st *store.Store, sender *events.OutboxSender, lg *log.Logger) func(io.Writer) error {
+	tools := &toolRuns{read: st.EachFinishedToolRun, now: time.Now, logf: lg.Printf}
+	return func(w io.Writer) error { return writeMetrics(w, sch, pool, st, sender, tools) }
+}
+
+// writeMetrics writes GET /metrics: the scheduler's totals, each backend's health and load, each
+// agent's runs by tool, and the event outbox.
+func writeMetrics(w io.Writer, sch *queue.Scheduler, pool *backends.Policy, st *store.Store, sender *events.OutboxSender, tools *toolRuns) error {
 	m := metrics.NewWriter(w)
 	c := sch.Counters()
 	m.Family(metrics.Name("jobs_admitted_total"), "counter", "Jobs admitted since the controller started.")
@@ -648,6 +655,7 @@ func writeMetrics(w io.Writer, sch *queue.Scheduler, pool *backends.Policy, st *
 		m.Sample(metrics.Name("agent_last_job_failed"), metrics.Bool(l.Failed), metrics.Label{Name: "agent", Value: agent})
 		m.Sample(metrics.Name("agent_last_job_finished_timestamp_seconds"), float64(l.At.Unix()), metrics.Label{Name: "agent", Value: agent})
 	}
+	tools.write(m)
 	m.Family(metrics.Name("memory_index_left_out_total"), "counter", "Dispatches whose profile's memory index was left out since the controller started, by agent and reason.")
 	left := slices.SortedFunc(maps.Keys(c.MemoryIndexLeftOut), func(a, b queue.MemoryLeftOut) int {
 		return cmp.Or(cmp.Compare(a.Agent, b.Agent), cmp.Compare(a.Reason, b.Reason))
