@@ -74,7 +74,7 @@ def ci_pytest_args():
     for flag in ("--shard", "--shard-report", "-n", "--dist"):
         if flag in words:
             del words[words.index(flag) : words.index(flag) + 2]
-    return words
+    return [w for w in words if w != "--no-loadscope-reorder"]
 
 
 def test_make_test_selects_what_the_ci_test_job_selects():
@@ -156,8 +156,8 @@ def _as_make_runs_it(cmd: str) -> str:
     """A CI command less what only CI adds: the base it compares with (``--ci-base``,
     ``--base REV``), the test shard (``--shard``, ``--shard-report``), the coverage floor's part
     (``--part``: CI runs the groups as jobs side by side) and the xdist workers (``-n``,
-    ``--dist``)."""
-    cmd = re.sub(r" --ci-base\b", "", cmd)
+    ``--dist``, ``--no-loadscope-reorder``)."""
+    cmd = re.sub(r" --(?:ci-base|no-loadscope-reorder)\b", "", cmd)
     cmd = re.sub(r' -n (?:"[^"]*"|\S+)', "", cmd)
     return re.sub(r' --(?:base|shard|shard-report|part|dist) (?:"[^"]*"|\S+)', "", cmd)
 

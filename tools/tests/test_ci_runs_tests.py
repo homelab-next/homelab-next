@@ -107,6 +107,9 @@ PAIRS = {
     ("-n", "auto"),
     ("--dist", "loadfile"),
 }
+#: the flags without a value: quiet, and the xdist workers take the files in the order the shard sorted
+#: them (heaviest first, tests/suite_policy.py); neither leaves a test out
+BARE = ("-q", "--no-loadscope-reorder")
 #: the shard flags: which shard (the job's own, of N) and where its report goes
 #: (the count is the lane job's answer: every shard of a full run, fewer of a selected one)
 SHARD = "$SHARD/$SHARDS"
@@ -195,7 +198,8 @@ def trigger_problems(doc) -> list[str]:
 
 def pytest_problems(run: str) -> list[str]:
     """The test job's pytest is ``python -m pytest -q -m SELECT --deselect FLOOR_TEST``,
-    in any order, with optionally ``--shard "$SHARD/$SHARDS" --shard-report FILE`` (checked against
+    in any order, with optionally the other :data:`PAIRS` and :data:`BARE` flags and
+    ``--shard "$SHARD/$SHARDS" --shard-report FILE`` (checked against
     the job by :func:`shard_problems`): an allowlist, so any other flag, value or word
     (``--ignore``, ``-k``, ``-p no:...``, a path, ``|| true``) is a problem."""
     words = shlex.split(run)
@@ -205,7 +209,7 @@ def pytest_problems(run: str) -> list[str]:
     i = 0
     while i < len(rest):
         w = rest[i]
-        if w == "-q":
+        if w in BARE:
             i += 1
         elif (
             (w, *rest[i + 1 : i + 2]) in PAIRS
