@@ -165,6 +165,10 @@ argument_specs:
         type: str
         description: "The lab's site model (site.yml) on the controller, copied to <status_hub_config_dir>/site.yml: the zones the guest pages draw (--guests-site). Needs status_hub_guests_src; empty: none."
         default: ""
+      status_hub_lab_map_src:
+        type: str
+        description: "The layout of the lab map (schemas/status/lab_map) on the controller, copied to <status_hub_config_dir>/lab-map.yml (hnx status serve --lab-map); empty: no page."
+        default: ""
       status_hub_registers_dir:
         type: path
         description: "A directory of register files (kanban.yml, lessons.yml, runbooks.yml, invariants.yml) the hub serves as pages (hnx status serve --registers); empty: none."

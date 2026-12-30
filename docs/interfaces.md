@@ -635,13 +635,14 @@ change until its ADR is accepted):
 | `status/brief` | 1.0 | `schemas/status/brief.schema.json` | draft |
 | `status/file_results` | 1.0 | `schemas/status/file_results.schema.json` | draft |
 | `status/fleet_record` | 1.0 | `schemas/status/fleet_record.schema.json` | draft |
+| `status/lab_map` | 1.0 | `schemas/status/lab_map.schema.json` | draft |
 | `status/last_run` | 1.0 | `schemas/status/last_run.schema.json` | stable |
 | `status/memory_note` | 1.0 | `schemas/status/memory_note.schema.json` | draft |
 | `status/memory_page` | 1.0 | `schemas/status/memory_page.schema.json` | draft |
 | `status/observation` | 1.0 | `schemas/status/observation.schema.json` | stable |
 | `status/orchestration_export` | 1.5 | `schemas/status/orchestration_export.schema.json` | stable |
 | `status/roster` | 1.0 | `schemas/status/roster.schema.json` | stable |
-| `status/views` | 1.29 | `schemas/status/views.schema.json` | stable |
+| `status/views` | 1.30 | `schemas/status/views.schema.json` | stable |
 | `strategy/doctrine` | 1.1 | `schemas/strategy/doctrine.schema.json` | stable |
 | `strategy/measure` | 2.0 | `schemas/strategy/measure.schema.json` | stable |
 | `strategy/objective` | 2.0 | `schemas/strategy/objective.schema.json` | stable |

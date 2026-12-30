@@ -37,6 +37,7 @@ from homelabnext.status.brief import BriefSite
 from homelabnext.status.changes import ChangesSite
 from homelabnext.status.file_results_page import FileResultsSite
 from homelabnext.status.hud import HudSite
+from homelabnext.status.lab_map import LabMapSite
 from homelabnext.status.maps import MapSite, assets
 from homelabnext.status.model import iso
 from homelabnext.status.registers import RegistersSite
@@ -131,6 +132,11 @@ def served(tmp_path, clock):
                 "approved": ApprovedSite(empty, clock=clock),
                 "work": WorkSite(empty, clock=clock),
                 "file_results": FileResultsSite(empty, clock=clock),
+                "lab_map": LabMapSite(
+                    ROOT / "examples" / "status" / "lab_map.yml",
+                    HudSite(views, specs, clock=clock),
+                    registry,
+                ),
             }
 
         def document():

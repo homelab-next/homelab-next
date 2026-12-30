@@ -1,0 +1,1 @@
+{"schema": "homelabnext.status.lab-map/1", "groups": [{"title": "Servers", "machines": [{"name": "node-1", "address": "node-1.example.test"}]}]}

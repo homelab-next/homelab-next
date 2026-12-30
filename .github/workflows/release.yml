@@ -102,7 +102,10 @@ jobs:
             --to "${TAG#v}" --environment github-release --commit "$SHA" --changelog CHANGELOG.md \
             --source svc:release-pipeline --out sbom/deploy-changed.json
       - name: checksums
-        run: sha256sum dist/* sbom/* | tee SHA256SUMS
+        # bare file names: a release page has no folders, so `sha256sum -c` works on a download
+        run: |
+          set -euo pipefail
+          { (cd dist && sha256sum -- *); (cd sbom && sha256sum -- *); } | tee SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: dist

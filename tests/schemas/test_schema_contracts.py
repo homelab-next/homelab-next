@@ -114,6 +114,7 @@ EXPECTED = {
     "status/file_results.schema.json",
     "status/memory_page.schema.json",
     "status/memory_note.schema.json",
+    "status/lab_map.schema.json",
     "status/roster.schema.json",
     "status/last_run.schema.json",
     "status/orchestration_export.schema.json",
