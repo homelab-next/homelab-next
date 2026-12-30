@@ -2,16 +2,17 @@
 # hnx-script:
 #   id: memory-files-cli
 #   kind: tool
-#   purpose: Run the scan, report, copies, screen and marks commands.
+#   purpose: Run the scan, report, copies, screen, marks and page commands.
 #   owner: platform
 #   trigger: [manual]
 #   inputs: the command line
-#   outputs: counts, ids, line ranges and labels
+#   outputs: counts, ids, line ranges and labels; page also the text of entries
 #   exit:
 #     "0": imported
-"""``scan``, ``report``, ``copies``, ``screen`` and ``marks``. Exit 0: done; 2: something cannot be
-read or is misconfigured, or a model call failed. Output is counts, ids, line ranges, sizes and
-labels, never text of a memory."""
+"""``scan``, ``report``, ``copies``, ``screen``, ``marks`` and ``page``. Exit 0: done; 2: something
+cannot be read or is misconfigured, a model call failed, or a request is refused. Output is counts,
+ids, line ranges, sizes and labels. Only ``page`` also prints the text of entries, on standard
+output and nowhere else."""
 
 from __future__ import annotations
 
@@ -32,7 +33,15 @@ from homelabnext.registry.models import Transport
 
 from .config import Config, ConfigError, load_config
 from .index import files_by_id, open_index, scan
-from .screen import NOT_CALIBRATED, PERSON, Settings, load_screen_question, screen
+from .page import BadRequest, page, read_request
+from .screen import (
+    NOT_CALIBRATED,
+    PERSON,
+    Settings,
+    load_screen_question,
+    look_first,
+    screen,
+)
 from .sources import Walk
 from .state import StateError
 
@@ -153,15 +162,7 @@ def _screen(
 def _marks(config: Config, question: Question, as_json: bool) -> int:
     with open_index(config) as index:
         marks, older = index.marks(question.id, question.version)
-    order = [PERSON, *reversed(question.label_ids)]  # what to look at first, "belongs" last
-    marks.sort(
-        key=lambda m: (
-            order.index(m["label"]),
-            not m["always_loaded"],
-            -m["files"],
-            m["entry"],
-        )
-    )
+    marks.sort(key=look_first(question))
     if as_json:
         head = {"note": NOT_CALIBRATED, "question": question.id, "version": question.version}
         print(json.dumps({**head, "other_version": older, "marks": marks}, indent=2))
@@ -179,6 +180,27 @@ def _marks(config: Config, question: Question, as_json: bool) -> int:
         for b in m["blocks"]:
             print(f"  file {b['file']}  block {b['block']}  lines {b['start']}-{b['end']}")
     return 0
+
+
+def _page(config_file: str, question: Question | None) -> int:
+    """For a forced command of SSH: the request is all that is taken from the caller, and a
+    refusal is one fixed line, which quotes no request, file, path or error."""
+    try:
+        want = read_request(sys.stdin.buffer)
+        config = load_config(config_file)
+        sys.stdout.write(page(config, question or load_screen_question(), want))
+        sys.stdout.flush()
+        return 0
+    except BadRequest:
+        why = "the request is not one that is taken"
+    except ConfigError:
+        why = "the configuration cannot be used"
+    except StateError:
+        why = "the index or the state folder cannot be used"
+    except Exception as exc:
+        why = f"failed ({type(exc).__name__})"
+    print(f"memory-files: page: {why}", file=sys.stderr)
+    return 2
 
 
 def _at_least_one(value: str) -> int:
@@ -207,6 +229,7 @@ def main(
         ("copies", "the entries that stand in more than one file, by id"),
         ("screen", "ask a local model about each entry that has no mark"),
         ("marks", "what the screen said, by id"),
+        ("page", "answer one request on standard input with entries and their text"),
     ):
         p = sub.add_parser(name, help=text)
         p.add_argument("--config", required=True, metavar="FILE")
@@ -226,6 +249,8 @@ def main(
                 help="also show which file each id is (off by default: a name can carry a topic)",
             )
     args = parser.parse_args(argv)
+    if args.command == "page":
+        return _page(args.config, question)
     try:
         config = load_config(args.config)
         if args.command == "scan":

@@ -32,6 +32,9 @@ from .sources import DEFAULT_EXCLUDE, KINDS, LOADED, SourceConfig, check_outside
 
 DEFAULT_MAX_FILE_BYTES = 2 * 1024 * 1024
 DEFAULT_CALLS_PER_MINUTE = 20
+DEFAULT_PAGE_MAX_BYTES = 2 * 1024 * 1024
+MIN_PAGE_MAX_BYTES = 4096
+MAX_PAGE_MAX_BYTES = 64 * 1024 * 1024
 MAX_FILE_BYTES = 64 * 1024 * 1024
 _MAX_CONFIG_BYTES = 1024 * 1024
 _SOURCE_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
@@ -43,6 +46,7 @@ _KEYS = {
     "gateway_url",
     "allow_plaintext",
     "calls_per_minute",
+    "page_max_bytes",
     "sources",
 }
 _SOURCE_KEYS = {"id", "kind", "path", "paths", "glob", "loaded", "managed_by", "exclude"}
@@ -66,6 +70,8 @@ class Config:
     allow_plaintext: bool = False
     #: the most requests ``screen`` sends in any 60 seconds
     calls_per_minute: int = DEFAULT_CALLS_PER_MINUTE
+    #: the most bytes ``page`` answers with
+    page_max_bytes: int = DEFAULT_PAGE_MAX_BYTES
 
     @property
     def index_file(self) -> Path:
@@ -171,4 +177,9 @@ def load_config(file: str | Path) -> Config:
     rate = raw.get("calls_per_minute", DEFAULT_CALLS_PER_MINUTE)
     if type(rate) is not int or rate < 1:
         raise ConfigError("calls_per_minute is a whole number from 1")
-    return Config(sources, state_dir, key_file, limit, table, url, plain, rate)
+    most = raw.get("page_max_bytes", DEFAULT_PAGE_MAX_BYTES)
+    if type(most) is not int or not MIN_PAGE_MAX_BYTES <= most <= MAX_PAGE_MAX_BYTES:
+        raise ConfigError(
+            f"page_max_bytes is a number from {MIN_PAGE_MAX_BYTES} to {MAX_PAGE_MAX_BYTES}"
+        )
+    return Config(sources, state_dir, key_file, limit, table, url, plain, rate, most)

@@ -12,7 +12,7 @@ ROLES := $(wildcard ansible/roles/*)
 PLAYBOOKS := $(wildcard ansible/playbooks/*.yml)
 REGISTERS_OUT := build/registers
 
-.PHONY: help check lint fmt test coverage component-tests hermetic-lint schemas gates decide-lint decide-safety models-check models-report models-eval models-canary agent-lint prompts-lint memory-replay injection-check injection-report injection-eval workflows detections registers ids-check conform conform-check spdx leak-scan secret-scan leak-scan-history changelog-check changelog-compile constraints docs-site brand clean lab-up lab-down lab-smoke lab-broker
+.PHONY: help check lint fmt test coverage component-tests hermetic-lint schemas gates decide-lint decide-safety models-check models-report models-eval models-canary agent-lint prompts-lint memory-replay injection-check injection-report injection-eval workflows detections registers ids-check conform conform-check spdx leak-scan secret-scan leak-scan-history changelog-check changelog-cadence changelog-compile constraints docs-site brand clean lab-up lab-down lab-smoke lab-broker
 
 help:
 	@echo "targets: check lint fmt test coverage component-tests hermetic-lint schemas gates decide-lint decide-safety models-check models-report models-canary agent-lint prompts-lint memory-replay injection-check injection-report workflows detections registers ids-check conform conform-check spdx leak-scan secret-scan leak-scan-history changelog-check licence-check docs-site clean"
@@ -582,6 +582,11 @@ leak-scan-history:
 
 changelog-check:
 	$(PY) tools/check_changelog.py
+	$(if $(BASE),$(PY) tools/check_changelog.py --base $(BASE))
+
+# ADR-0046 step 9: nightly only, fails when the newest released section is more than 28 days old
+changelog-cadence:
+	$(PY) tools/check_changelog.py --cadence
 
 # fold changelog.d/ fragments into CHANGELOG.md [Unreleased] and delete them (run when cutting a release)
 changelog-compile:
