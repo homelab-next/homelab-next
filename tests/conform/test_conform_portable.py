@@ -363,11 +363,12 @@ class _Walk:
 
     def __init__(self):
         self.o, self.calls, self.how = PortableOrchestrator(), 0, "succeed"
-        self.gate = threading.Event()
+        self.gate, self.entered = threading.Event(), threading.Event()
         self.o.define("walk", self._body)
 
     def _body(self, params):
         self.calls += 1
+        self.entered.set()
         if self.how == "block":
             self.gate.wait(10)
         if self.how == "fail":
@@ -385,6 +386,9 @@ class _Walk:
         if state == "running":
             self.how = "block"
             assert self.o.wait(run, timeout=0.05).state == "running"
+            # "running" is said before the worker's thread is in the body: without this a slow
+            # machine counts the first execution after ``calls`` was read, as if it were a second
+            assert self.entered.wait(10)
         elif state in ("succeeded", "failed"):
             self.how = "fail" if state == "failed" else "succeed"
             self.gate.set()
