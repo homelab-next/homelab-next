@@ -238,6 +238,9 @@ def screen(
                         allow_plaintext=config.allow_plaintext,
                         fallback_timeout_ms=settings.timeout_ms,
                         transport=pace.send,
+                        skip_count=lambda attempt=attempt: (
+                            pace.status == 429 and attempt < MAX_RETRIES_429
+                        ),
                     )
                     limited = outcome.result != "answered" and pace.status == 429
                     if not limited:
