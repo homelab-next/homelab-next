@@ -2906,13 +2906,13 @@ def _known_user(user: str) -> bool:
 
 def serve_until_stopped(server: ThreadingHTTPServer, settings: Any, label: str) -> int:
     """Answer on ``server`` until stopped."""
-    print(
-        f"{label}: serving {', '.join(settings.paths)} on "
-        f"{settings.listen_host}:{settings.listen_port}",
-        file=sys.stderr,
-    )
     try:
         with sigterm_ends_at_once():
+            print(  # as in _mcp_serve.serve_until_stopped: not before a stop is handled
+                f"{label}: serving {', '.join(settings.paths)} on "
+                f"{settings.listen_host}:{settings.listen_port}",
+                file=sys.stderr,
+            )
             server.serve_forever()
     except KeyboardInterrupt:
         pass

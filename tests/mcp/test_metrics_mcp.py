@@ -261,6 +261,25 @@ def test_settings_load_and_refuse_the_unsafe(tmp_path):
         load_settings(tmp_path / "missing.yml")
 
 
+@pytest.mark.parametrize(
+    "exc, traceback",
+    [(BrokenPipeError(32, "x"), False), (ConnectionResetError(), False), (KeyError("k"), True)],
+)
+def test_a_caller_that_hangs_up_leaves_one_line(store, capsys, exc, traceback):
+    srv = make_server(settings(store))
+    try:
+        try:
+            raise exc
+        except (OSError, KeyError):
+            srv.handle_error(None, (str(ipaddress.IPv4Address(0x7F000001)), 1))
+    finally:
+        srv.server_close()
+    said = capsys.readouterr().err
+    assert ("Traceback" in said) is traceback
+    if not traceback:
+        assert said == f"hnx-metrics-mcp the caller hung up ({type(exc).__name__})\n"
+
+
 def test_check_and_main(store, tmp_path, capsys):
     cfg = write(tmp_path, store_url=store)
     assert metrics_mcp.main(["mcp", "--config", str(cfg), "--check"]) == 0

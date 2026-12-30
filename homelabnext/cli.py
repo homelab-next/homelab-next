@@ -442,6 +442,13 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "file grants are the settings'; --check resolves the ref)",
         lambda a: importlib.import_module("homelabnext.repo_mcp").main(a),
     ),
+    "library": (
+        "mcp (one family library's own stdio MCP server, from a pinned copy, served read-only "
+        "over streamable HTTP: only the tools the settings list, their text answers, no variable "
+        "of the server's environment; the caller is the OS user that owns the connecting socket; "
+        "--check starts the library and lists its tools)",
+        lambda a: importlib.import_module("homelabnext.library_mcp").main(a),
+    ),
     "facts": (
         "mcp (the read-only agent-fleet facts MCP server over streamable HTTP: schedule_facts, "
         "proposal_scorecard, proposal_duplicates, stale_tasking, board_summary, fleet_record from a vault snapshot, a "
