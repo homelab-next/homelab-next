@@ -489,3 +489,13 @@ def test_sigterm_stops_the_child(tmp_path, copy_dir):
         server.stderr.close()
         with contextlib.suppress(OSError):
             os.kill(pids(copy_dir)[0], 9)
+
+
+def test_a_refused_call_also_leaves_the_shared_line(served, capsys):
+    srv = served()
+    assert srv.call(args={"id": "y" * 17000})[0] is True
+    (got,) = [
+        json.loads(ln) for ln in capsys.readouterr().err.splitlines() if ln.startswith('{"event"')
+    ]
+    assert (got["caller"], got["tool"], got["outcome"]) == ("agent-user", "demo_get", "refused")
+    assert got["at"].startswith("library_mcp.py:")

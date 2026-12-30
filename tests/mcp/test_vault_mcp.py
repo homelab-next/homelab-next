@@ -16,6 +16,7 @@ import urllib.error
 import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -966,7 +967,7 @@ def test_md_section_errors_and_cut(vault, served):
     assert rest["content"].startswith("row ")
     assert tool(srv, "md_section", {"path": PLAIN, "heading": "Missing"}) == (
         True,
-        "heading not found (md_find searches for text)",
+        'heading not found (md_find searches for text); its headings: "Big"',
     )
     for bad in ("", "  ", "x" * 201, "a\nb", 5, None):
         assert tool(srv, "md_section", {"path": PLAIN, "heading": bad})[0], bad
@@ -3283,3 +3284,92 @@ def test_no_lane_has_a_record_file_by_default(tmp_path, vault):
             assert lane.record_file is None and "append_records" not in notevault_mcp.tools_for(
                 lane
             )
+
+
+# ---------------------------------------------------------------- headings by their beginning
+
+PREFIXED = (
+    "# Log\n## Each running total\nsums\n## Each run — drive the picture ##\ndrive\n"
+    "## Exact\nthe exact one\n## Exact (old)\nold\n## Two: first\na\n## Two: second\nb\n"
+)
+
+
+def section(srv, heading):
+    return tool(srv, "md_section", {"path": PLAIN, "heading": heading})
+
+
+def test_md_section_takes_the_one_heading_that_begins_with_the_text(vault, served):
+    put(vault, PLAIN, PREFIXED)
+    srv = served()
+    err, a = section(srv, "each   RUN")
+    assert not err and a["content"] == "## Each run — drive the picture ##\ndrive\n"
+    assert a["heading"] == "## Each run — drive the picture ##"
+    assert section(srv, "# Each run")[0] is True  # the level still pins
+    assert section(srv, "Each ru")[0] is True  # the next character is a letter
+    assert section(srv, "Exact")[1]["content"] == "## Exact\nthe exact one\n"
+    assert section(srv, "Two") == (
+        True,
+        'several headings begin with that; name one in full; its headings: "Two: first", '
+        '"Two: second"',
+    )
+
+
+def test_md_section_refusal_names_the_headings_bounded(vault, served):
+    text = "".join(f"## H{i:02d} {'x' * 100}\n" for i in range(23))
+    put(vault, PLAIN, "## bell\x07 and\x1b[0m\n" + text)
+    err, out = section(served(), "nope")
+    assert err and '"bell  and [0m", "H00 ' in out and out.endswith(" and 4 more")
+    assert '"H18 ' in out and "H19" not in out
+    assert "x" * 76 in out and "x" * 77 not in out  # 80 characters of each
+    assert "\x07" not in out and "\x1b" not in out
+
+
+def test_md_section_says_when_a_note_has_no_headings(vault, served):
+    put(vault, PLAIN, "plain text\n")
+    assert section(served(), "x") == (
+        True,
+        "heading not found (md_find searches for text); the file has no headings",
+    )
+
+
+# ---------------------------------------------------------------- the line of a refused call
+
+
+def test_a_refused_call_leaves_one_line_with_nothing_of_the_callers(vault, served, capsys):
+    canary = "canary-7f3a"
+    put(vault, PLAIN, f"## {canary}\n{canary}\n")
+    srv = served()
+    capsys.readouterr()
+    assert section(srv, f"no {canary}")[0] is True
+    assert tool(srv, "read_vault_file", {"path": f"{canary}.md"})[0] is True
+    assert section(srv, "no")[0] is True
+    assert tool(srv, "read_vault_file", {"path": PLAIN})[0] is False  # ends well: no line
+    err = capsys.readouterr().err
+    got = [json.loads(ln) for ln in err.splitlines() if ln.startswith('{"event"')]
+    assert [(g["server"], g["caller"], g["tool"], g["outcome"]) for g in got] == [
+        (notevault_mcp.SERVER_NAME, "example", "md_section", "refused"),
+        (notevault_mcp.SERVER_NAME, "example", "read_vault_file", "refused"),
+        (notevault_mcp.SERVER_NAME, "example", "md_section", "refused"),
+    ]
+    assert canary not in "".join(ln for ln in err.splitlines() if ln.startswith("{"))
+    assert all(g["at"].startswith("notevault_mcp.py:") for g in got)
+
+
+def test_a_write_the_lane_does_not_offer_is_named_in_the_line(served, capsys):
+    res = rpc(served(), "tools/call", {"name": "write_proposal", "arguments": {}}, "/mcp-shadow")
+    assert res["error"]["message"] == "unknown tool"
+    (got,) = [
+        json.loads(ln) for ln in capsys.readouterr().err.splitlines() if ln.startswith('{"event"')
+    ]
+    assert (got["caller"], got["tool"]) == ("example", "write_proposal")
+
+
+def test_the_tool_names_are_every_tool_a_lane_can_be_offered():
+    offered = set()
+    for state_files, verdicts in ((True, True), ("append", False)):
+        lane = SimpleNamespace(
+            writable=("proposed/",), state_files=state_files, verdicts=verdicts, proposals=True,
+            findings_prefix="agents/findings/x/", record_file=SimpleNamespace(path="a.md", max_bytes=1, describe=str, schema=dict),
+        )  # fmt: skip
+        offered |= set(notevault_mcp.tools_for(lane))
+    assert offered == notevault_mcp.TOOL_NAMES

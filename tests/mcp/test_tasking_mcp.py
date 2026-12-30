@@ -579,3 +579,18 @@ def test_cli_registers_the_subcommand():
 
     assert "tasking" in cli.COMMANDS
     assert cli.COMMANDS["tasking"][1](["--help"]) == 0
+
+
+def test_the_tool_names_are_every_tool_and_a_refused_call_is_logged(tmp_path, root, served, capsys):
+    s, _ = make(tmp_path, root)
+    offered = {
+        n for c in s.callers for lane in c.lanes.values() for n in tasking_mcp.tools_for(lane)
+    }
+    assert offered == tasking_mcp.TOOL_NAMES
+    res = rpc(served(uid=READER), "tools/call", {"name": "queue_propose_sweep", "arguments": {}})
+    assert res["error"]["message"] == "unknown tool"
+    (got,) = [
+        json.loads(ln) for ln in capsys.readouterr().err.splitlines() if ln.startswith('{"event"')
+    ]
+    assert (got["server"], got["tool"]) == (tasking_mcp.SERVER_NAME, "queue_propose_sweep")
+    assert got["caller"] == s.callers[1].agent

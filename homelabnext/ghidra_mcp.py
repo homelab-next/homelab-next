@@ -480,6 +480,7 @@ def make_server(settings: Settings, reader: GhidraReader | None = None) -> Threa
             instructions=INSTRUCTIONS,
             tools=TOOLS,
             call=lambda name, args: getattr(reader, name)(caller, args),
+            caller=caller.user,
         )
 
     return make_http_server(

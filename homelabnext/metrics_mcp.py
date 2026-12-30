@@ -41,6 +41,7 @@ import json
 import math
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -50,6 +51,8 @@ from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+
+from homelabnext._mcp_serve import log_refusal
 
 __all__ = [
     "SERVER_NAME",
@@ -366,10 +369,17 @@ def handle_rpc(
     instructions: str,
     tools: Mapping[str, Mapping[str, Any]],
     call: Callable[[str, dict[str, Any]], Any],
+    caller: str | None = None,
+    all_tools: Collection[str] = (),
+    clock: Callable[[], float] = time.monotonic,
 ) -> dict[str, Any] | None:
     """One JSON-RPC message of the stateless MCP subset every read-only server of this package
     speaks (``initialize``, ``ping``, ``tools/list``, ``tools/call``): the response object, or None
-    for a notification. ``call(name, arguments)`` runs a tool and raises :class:`ToolError`."""
+    for a notification. ``call(name, arguments)`` runs a tool and raises :class:`ToolError`.
+
+    With ``caller`` (the name the server itself resolved), a ``tools/call`` that does not end well
+    leaves one line (:func:`homelabnext._mcp_serve.log_refusal`). ``all_tools`` names the tools the
+    server has beyond this caller's ``tools``, so a call of one that is not offered is named."""
     if (
         not isinstance(msg, dict)
         or msg.get("jsonrpc") != "2.0"
@@ -402,19 +412,33 @@ def handle_rpc(
         return {"jsonrpc": "2.0", "id": mid, "result": {"tools": listed}}
     if method == "tools/call":
         name, args = params.get("name"), params.get("arguments") or {}
+        began = clock()
+
+        def note(outcome: str, exc: BaseException | None = None) -> None:
+            if caller is not None:
+                known = isinstance(name, str) and (name in tools or name in all_tools)
+                ms = int((clock() - began) * 1000)
+                log_refusal(server_name, caller, name if known else None, outcome, ms, exc)
+
         if not isinstance(name, str) or name not in tools:
+            note("refused")
             return _rpc_error(mid, -32602, "unknown tool")
         if not isinstance(args, dict) or set(args) - set(tools[name]["inputSchema"]["properties"]):
+            note("refused")
             return {
                 "jsonrpc": "2.0",
                 "id": mid,
                 "result": _text("the arguments are not this tool's", True),
             }
         try:
-            result = call(name, args)
+            answer = _text(call(name, args))
         except ToolError as exc:
+            note("refused", exc)
             return {"jsonrpc": "2.0", "id": mid, "result": _text(str(exc), True)}
-        return {"jsonrpc": "2.0", "id": mid, "result": _text(result)}
+        except Exception as exc:
+            note("failed", exc)
+            raise
+        return {"jsonrpc": "2.0", "id": mid, "result": answer}
     return _rpc_error(mid, -32601, "method not found")
 
 

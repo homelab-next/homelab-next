@@ -9,14 +9,18 @@ import http.client
 import ipaddress
 import json
 import os
+import re
 import subprocess
+import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 
 import pytest
 
 from homelabnext import repo_mcp
+from homelabnext._mcp_serve import log_refusal
 from homelabnext.metrics_mcp import MAX_BODY
 from homelabnext.repo_mcp import RepoReader, SettingsError, load_settings, main, make_server
 
@@ -724,3 +728,162 @@ def test_outside_the_grants_says_the_same_whether_the_file_is_at_the_head(served
     for path in ("secret.md", "never.md"):
         err, out = tool(srv, "show_file_at_commit", {"sha": old, "path": path})
         assert err and out == f"no such file in this caller's scope: {path}"
+
+
+# ---------------------------------------------------------------- headings by their beginning
+
+PREFIXED = (
+    "# Log\n\n## Each running total\n\nsums\n\n## Each run — drive the picture\n\ndrive\n\n"
+    "## Exact\n\nthe exact one\n\n## Exact (old)\n\nold\n\n## Two: first\n\na\n\n## Two: second\n\nb\n"
+)
+
+
+def committed(repo, served, text):
+    (repo / "docs" / "h.md").write_text(text)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "headings")
+    return served()
+
+
+def section(srv, heading):
+    return tool(srv, "md_section", {"path": "docs/h.md", "heading": heading})
+
+
+def test_md_section_takes_the_one_heading_that_begins_with_the_text(repo, served):
+    srv = committed(repo, served, PREFIXED)
+    err, out = section(srv, "each RUN")
+    assert not err and out["heading"] == "Each run — drive the picture"
+    assert out["content"] == "## Each run — drive the picture\n\ndrive\n\n"
+    assert section(srv, "## Each run")[1]["heading"] == "Each run — drive the picture"
+    assert section(srv, "# Each run")[0] is True  # the level still pins
+    assert section(srv, "Each ru")[0] is True  # the next character is a letter
+    err, out = section(srv, "Exact")
+    assert not err and out["content"] == "## Exact\n\nthe exact one\n\n"
+    err, out = section(srv, "Two")
+    assert not err and out["ambiguous"] is True and "content" not in out
+    assert [c["heading"] for c in out["candidates"]] == ["Two: first", "Two: second"]
+
+
+def test_md_section_refusal_names_the_headings_bounded(repo, served):
+    text = "".join(f"## H{i:02d} {'x' * 100}\n\n" for i in range(23))
+    srv = committed(repo, served, "## bell\x07 and\x1b[0m\n\n" + text)
+    err, out = section(srv, "nope")
+    assert err and out.startswith("no heading 'nope' in docs/h.md; its headings: ")
+    assert '"bell  and [0m", "H00 ' in out and out.endswith(" and 4 more")
+    assert '"H18 ' in out and "H19" not in out
+    assert "x" * 76 in out and "x" * 77 not in out  # 80 characters of each
+    assert "\x07" not in out and "\x1b" not in out
+
+
+def test_md_section_says_when_a_file_has_no_headings(repo, served):
+    err, out = section(committed(repo, served, "plain text\n"), "x")
+    assert err and out == "no heading 'x' in docs/h.md; the file has no headings"
+
+
+# ---------------------------------------------------------------- the line of a refused call
+
+CANARY = "canary-7f3a"
+
+
+def lines_of(text):
+    return [json.loads(ln) for ln in text.splitlines() if ln.startswith('{"event"')]
+
+
+def test_a_refused_call_leaves_one_line_with_nothing_of_the_callers(repo, served, capsys):
+    srv = committed(repo, served, f"## {CANARY} heading\n\n{CANARY}\n")
+    capsys.readouterr()
+    assert section(srv, f"no {CANARY}")[0] is True
+    assert tool(srv, "md_section", {"path": f"docs/{CANARY}.md", "heading": CANARY})[0] is True
+    assert tool(srv, "read_repo_file", {"path": "docs/h.md", "offset": CANARY})[0] is True
+    assert tool(srv, "md_section", {"path": "docs/h.md", CANARY: CANARY})[0] is True
+    msg = {"jsonrpc": "2.0", "id": CANARY, "method": "tools/call",
+           "params": {"name": CANARY, "arguments": {CANARY: CANARY}}}  # fmt: skip
+    assert srv.post(msg)[1]["error"]["message"] == "unknown tool"
+    assert tool_is_not_offered(srv, "scope_check")
+    err = capsys.readouterr().err
+    assert CANARY not in "".join(ln for ln in err.splitlines() if ln.startswith("{"))
+    got = lines_of(err)
+    assert [g["tool"] for g in got] == [
+        "md_section", "md_section", "read_repo_file", "md_section", "unknown", "scope_check",
+    ]  # fmt: skip
+    for g in got:
+        assert set(g) == {"event", "server", "caller", "tool", "outcome", "at", "ms"}
+        assert (g["event"], g["server"], g["caller"], g["outcome"]) == (
+            "tool_call_refused",
+            "hnx-repo",
+            "example",
+            "refused",
+        )
+        assert re.fullmatch(r"[a-z_]+\.py:\d+", g["at"]) and type(g["ms"]) is int
+    assert got[0]["at"].startswith("repo_mcp.py:") and got[4]["at"].startswith("metrics_mcp.py:")
+
+
+def tool_is_not_offered(srv, name):
+    msg = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name}}
+    return srv.post(msg)[1]["error"]["message"] == "unknown tool"
+
+
+def test_a_call_that_ends_well_leaves_no_line(served, capsys):
+    srv = served()
+    assert tool(srv, "md_section", {"path": "notes.md", "heading": "Alpha"})[0] is False
+    assert lines_of(capsys.readouterr().err) == []
+
+
+def test_an_unexpected_exception_is_logged_as_failed_and_still_raised(tmp_path, repo, capsys):
+    reader = RepoReader(settings_for(tmp_path, repo))
+
+    def broken(caller, args):
+        raise KeyError(CANARY)
+
+    reader.md_find = broken
+    msg = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+           "params": {"name": "md_find", "arguments": {"path": CANARY}}}  # fmt: skip
+    with pytest.raises(KeyError):
+        repo_mcp.handle_message(reader, reader.s.callers[0], msg)
+    err = capsys.readouterr().err
+    assert CANARY not in err
+    (got,) = lines_of(err)
+    assert (got["tool"], got["outcome"]) == ("md_find", "failed")
+    assert got["at"].startswith("repo_mcp.py:")  # the innermost frame inside the package
+
+
+def test_lines_of_calls_that_end_together_are_whole(capsys, monkeypatch):
+    class Slow:
+        def __init__(self, real):
+            self.real = real
+
+        def write(self, text):
+            for i in range(0, len(text), 20):
+                self.real.write(text[i : i + 20])
+                time.sleep(0.0005)
+
+        def flush(self):
+            self.real.flush()
+
+    monkeypatch.setattr(sys, "stderr", Slow(sys.stderr))
+
+    def many():
+        for _ in range(10):
+            log_refusal("hnx-repo", "example", "md_find", "refused", 1)
+
+    threads = [threading.Thread(target=many) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    out = capsys.readouterr().err.splitlines()
+    assert len(out) == 20 and all(json.loads(ln)["tool"] == "md_find" for ln in out)
+
+
+def test_a_log_that_cannot_be_written_does_not_break_the_call(served, monkeypatch):
+    class Closed:
+        def write(self, text):
+            raise ValueError("closed")
+
+        def flush(self):
+            raise ValueError("closed")
+
+    srv = served()
+    monkeypatch.setattr(sys, "stderr", Closed())
+    err, out = tool(srv, "md_section", {"path": "notes.md", "heading": "nope"})
+    assert err and out.startswith("no heading")

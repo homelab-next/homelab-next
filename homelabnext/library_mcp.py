@@ -525,6 +525,7 @@ def handle_message(library: Library, caller: str, msg: Any) -> dict[str, Any] | 
         ),
         tools=library.tools,
         call=call,
+        caller=caller,
     )
     if response is None:
         return None

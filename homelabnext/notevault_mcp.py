@@ -236,6 +236,14 @@ INSTRUCTIONS = (
 
 
 _SCOPE_SHOWN = 20  # entries named in the answer to a path outside the scope
+_HEADINGS_SHOWN = 20  # headings named when md_section finds none, or several
+_HEADING_SHOWN = 80  # characters of each
+#: every tool of this server; a lane is offered some (:func:`tools_for`)
+TOOL_NAMES = frozenset({
+    "read_vault_file", "md_section", "md_find", "list_vault_files", "list_proposals_waiting",
+    "write_verdict", "write_finding", "write_proposal", "append_state_file", "write_state_file",
+    "append_records",
+})  # fmt: skip
 
 
 class SettingsError(ValueError):
@@ -1234,6 +1242,27 @@ def _headings(lines: Sequence[bytes]) -> list[tuple[int, str, int]]:
     return out
 
 
+def begins_heading(heading: str, want: str) -> bool:
+    """``heading`` begins with ``want`` and goes on with something that is no letter or digit (so
+    "each run" begins "each run — drive" and not "each running"); both case-folded by the caller."""
+    return (
+        bool(want)
+        and len(heading) > len(want)
+        and heading.startswith(want)
+        and not heading[len(want)].isalnum()
+    )
+
+
+def name_headings(texts: Sequence[str]) -> str:
+    """The headings a refusal names, so that the next call can be right: bounded, and without
+    control characters (a file's text stays data)."""
+    if not texts:
+        return "the file has no headings"
+    names = [f'"{_NO_CTRL.sub(" ", t)[:_HEADING_SHOWN]}"' for t in texts[:_HEADINGS_SHOWN]]
+    more = len(texts) - len(names)
+    return "its headings: " + ", ".join(names) + (f" and {more} more" if more else "")
+
+
 def _heading_query(heading: str) -> tuple[int, str]:
     """``(level, text)`` of what ``heading`` asks for: ``## Name`` pins level 2, ``Name`` any."""
     m = re.fullmatch(r"\s*(#{1,6})\s+(.*)", heading)
@@ -1472,7 +1501,8 @@ def tools_for(
             "description": (
                 "One Markdown section of a note: from the ATX heading to the next heading of the "
                 "same or a higher level (headings in code fences are ignored). heading is its "
-                "text, case-insensitive, or '## Text' to pin the level. At most read_max_bytes; "
+                "text, case-insensitive, or '## Text' to pin the level; with no such heading, the "
+                "one heading that begins with it is taken. At most read_max_bytes; "
                 "a cut answer gives next_offset, a line to continue with read_vault_file "
                 "unit=lines. Same scope as read_vault_file."
             ),
@@ -2016,9 +2046,21 @@ class Vault(CallerAuth):
         lines = _split_lines(data)
         found = _headings(lines)
         want_level, want_text = _heading_query(heading)
-        hits = [h for h in found if h[1] == want_text and want_level in (0, h[0])]
+        at_level = [h for h in found if want_level in (0, h[0])]
+        hits = [h for h in at_level if h[1] == want_text]
         if not hits:
-            raise ToolError("heading not found (md_find searches for text)")
+            hits = [h for h in at_level if begins_heading(h[1], want_text)]
+
+            def shown(some: Sequence[tuple[int, str, int]]) -> str:
+                raw = (lines[i].decode("utf-8", "replace").strip() for _, _, i in some)
+                return name_headings([_HEADING.fullmatch(r).group(2) or "" for r in raw])
+
+            if not hits:
+                raise ToolError(f"heading not found (md_find searches for text); {shown(found)}")
+            if len(hits) > 1:
+                raise ToolError(
+                    f"several headings begin with that; name one in full; {shown(hits)}"
+                )
         level, _text, first = hits[0]
         end = len(lines)
         for lv, _t, ln in found:
@@ -2855,6 +2897,8 @@ def handle_message(vault: Vault, scope: Scope, msg: Any) -> dict[str, Any] | Non
         instructions=INSTRUCTIONS,
         tools=tools_for(scope.lane_scope, vault.s.contracts.get(scope.agent)),
         call=lambda name, args: getattr(vault, name)(scope, args),
+        caller=scope.agent,
+        all_tools=TOOL_NAMES,
     )
 
 

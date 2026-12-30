@@ -5,12 +5,17 @@ opener, the serve loop and the ``mcp --config FILE [--check]`` command line.
 Private to the package. Each server keeps its own settings, its own tools and its own wording of
 errors; only code that must be identical in every server (so that one fix reaches them all) lives
 here.
+
+:func:`log_refusal` writes the one journal line of a tool call that did not end well. It takes
+nothing a caller or a file wrote: the server's and the caller's names as the server holds them, a
+tool name the server has, the outcome, the source line that refused, and the time taken.
 """
 
 from __future__ import annotations
 
 import contextlib
 import ipaddress
+import json
 import os
 import pwd
 import signal
@@ -22,13 +27,16 @@ import urllib.request
 from collections.abc import Callable, Iterator, Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import FrameType
 from typing import Any
 
 from homelabnext._http import _NoRedirect
 
 __all__ = [
     "PROC_TABLES",
+    "REFUSAL_EVENT",
     "command_line",
+    "log_refusal",
     "peer_uid",
     "read_token_file",
     "serve_until_stopped",
@@ -40,6 +48,48 @@ __all__ = [
 
 PROC_TABLES = ("/proc/net/tcp", "/proc/net/tcp6")
 _ESTABLISHED = "01"
+REFUSAL_EVENT = "tool_call_refused"
+_PACKAGE = os.path.dirname(os.path.abspath(__file__)) + os.sep
+_WRITING = threading.Lock()  # calls end in different threads: one whole line at a time
+
+
+def _raised_at(exc: BaseException | None, here: FrameType) -> str:
+    """``file.py:line`` of the innermost frame inside this package that ``exc`` went through; with
+    no exception, of ``here``."""
+    at = (here.f_code.co_filename, here.f_lineno)
+    tb = exc.__traceback__ if exc is not None else None
+    while tb is not None:
+        name = tb.tb_frame.f_code.co_filename
+        if name.startswith(_PACKAGE):
+            at = (name, tb.tb_lineno)
+        tb = tb.tb_next
+    return f"{os.path.basename(at[0])}:{at[1]}"
+
+
+def log_refusal(
+    server: str,
+    caller: str | None,
+    tool: str | None,
+    outcome: str,
+    ms: int,
+    exc: BaseException | None = None,
+) -> None:
+    """Write the line to stderr. ``outcome`` is ``refused`` or ``failed``; ``exc`` gives only the
+    source line (without it, the line that called this). No message, argument or value is taken.
+    It never raises: a log that cannot be written costs the line, not the call."""
+    with contextlib.suppress(Exception):
+        line = {
+            "event": REFUSAL_EVENT,
+            "server": server,
+            "caller": caller or "unknown",
+            "tool": tool or "unknown",
+            "outcome": outcome,
+            "at": _raised_at(exc, sys._getframe(1)),
+            "ms": ms,
+        }
+        with _WRITING:
+            sys.stderr.write(json.dumps(line, separators=(",", ":")) + "\n")  # ASCII: one line
+            sys.stderr.flush()
 
 
 def read_token_file(path: str, error_cls: type[Exception]) -> str:
