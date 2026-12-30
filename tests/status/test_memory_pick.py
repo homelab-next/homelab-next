@@ -393,10 +393,6 @@ def test_serve_takes_the_switch_and_says_when_it_cannot(capsys):
 
 
 # ---------------------------------------------------------------- the script
-@pytest.mark.skipif(
-    _jsdom_dir() is None,
-    reason="jsdom is not installed (set HNX_JSDOM_DIR to a node_modules that has it)",
-)
 def test_a_press_leads_back_to_its_tab(hub, reader):
     base, _ = hub(reader.path)
     form = fields(get(base, "/memory?tab=all")[1])
@@ -404,6 +400,10 @@ def test_a_press_leads_back_to_its_tab(hub, reader):
     assert post(base, form)[1]["Location"] == "/memory?tab=all&said=made&n=2"
 
 
+@pytest.mark.skipif(
+    _jsdom_dir() is None,
+    reason="jsdom is not installed (set HNX_JSDOM_DIR to a node_modules that has it)",
+)
 def test_ticking_in_the_browser(hub, reader):
     base, _ = hub(reader.path)
     run = subprocess.run(
