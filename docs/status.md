@@ -1254,7 +1254,46 @@ readings are on machines and how many under "Whole lab". `?readings=all` lists e
 
 The list says "... was sent" only when the ledger of "Send an agent" (below) shows a job for that
 failure, and "No agent on record there" otherwise. It never says that something was repaired. Agents
-started any other way are not seen.
+started any other way are not seen (the cards below show the agents that report to the hub).
+
+**The scheduled agents (`agent_cards`, `agent_tools`).** With `agent_cards` in the layout the page shows the scheduled agents beside the map (under it on a
+phone). Without the key the page is the one described above, byte for byte: removing it and
+restarting the hub switches this part off and leaves the lights as they are.
+
+```yaml
+agent_cards:
+  - id: health
+    title: Health watch
+    colour: teal          # teal, tan, green, purple, blue or violet: red and yellow are the lights'
+    icon: pulse           # pulse, shield, clipboard or globe
+    agents:
+      - {name: example-watcher, job: "Are the services up?"}   # at most 70 characters
+agent_tools:              # tool server, or <server>/<tool> for one tool of it (which wins)
+  metrics-read: {program: Prometheus, machine: app-01}
+```
+
+**Nothing new is collected.** The agents are those of the hub's own agent list: the same activity
+store, the same derivation of sessions, thresholds and clock. The page reads the summary tier, plus
+the one line an agent gives of what it is doing where the store keeps it (`ActivityStore.doing`); no
+prompt, command, tool input or output is read.
+
+- A card has two places. Working agents come first, the newest first, then the most recently active.
+  Working agents that do not fit are counted ("3 working, 1 not shown"). A place says the agent's
+  job, what it is doing, the machine and program of its latest tool call, and its name. An agent that
+  is not working is dimmed and its step is marked "Last" (with "failed", "stuck" or "waiting" where
+  its session is in that state). An agent that never reported says "What it's doing isn't recorded".
+- The doing line is the agent's own words for exactly the call it is making, when there are any; else
+  "Using <program>, reason not recorded". A tool that is not in `agent_tools` says "machine not
+  known" and gets no badge.
+- A working agent puts a badge in its card's colour at the machine of its tool, with a line from the
+  card; several of one card at one machine are one badge with a number. The middle of the circle says
+  "N of M working".
+- An agent that reports and stands on no card is counted and named at the foot of the page.
+- An alert's agent line says "On this alert" only where the hub knows it: the agent was sent to it
+  ("Send an agent") and is at it, or its own words for its current call name the firing alert rule
+  as a whole word. Any other agent working with a program of that machine is "Here for other work".
+
+If the activity store cannot be read the cards say so and the lights go on.
 
 ### Baselines page
 
