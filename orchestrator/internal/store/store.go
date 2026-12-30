@@ -563,6 +563,35 @@ func (s *Store) EachFinishedToolRun(since time.Time, limit int, each func(agentK
 	return nil
 }
 
+// largestPrompts is LargestPrompts' query, bounded by idx_jobs_seq like finishedToolRuns.
+const largestPrompts = `SELECT agent_key, MAX(max_call_prompt_tokens) FROM jobs
+	WHERE seq > (SELECT MAX(seq) FROM jobs) - ? AND max_call_prompt_tokens > 0
+		AND julianday(finished_at) >= julianday(?) AND COALESCE(purpose, '') = ''
+	GROUP BY agent_key`
+
+// LargestPrompts returns, per agent, the largest prompt of one model call in the runs that ended at
+// or after since and are among the newest limit jobs. An agent whose runs recorded none is absent.
+func (s *Store) LargestPrompts(since time.Time, limit int) (map[string]int, error) {
+	rows, err := s.db.Query(largestPrompts, limit, since.UTC().Format(time.RFC3339Nano))
+	if err != nil {
+		return nil, fmt.Errorf("list the largest prompts: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var agent string
+		var n int
+		if err := rows.Scan(&agent, &n); err != nil {
+			return nil, fmt.Errorf("list the largest prompts: %w", err)
+		}
+		out[agent] = n
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list the largest prompts: %w", err)
+	}
+	return out, nil
+}
+
 // SetBudgetExhausted records which run budget was spent. Written before the failing transition,
 // whose finished event reads it.
 func (s *Store) SetBudgetExhausted(runID, budget string) error {

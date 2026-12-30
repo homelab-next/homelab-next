@@ -5,6 +5,7 @@ package main
 import (
 	"cmp"
 	"encoding/json"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -33,14 +34,17 @@ type toolCount struct {
 // of it did not end ok. It counts from the store, so a restart keeps the numbers.
 type toolRuns struct {
 	read func(since time.Time, limit int, each func(agent, entries string)) error
-	now  func() time.Time
-	logf func(format string, a ...any)
+	// prompts gives each agent's largest prompt of one model call; nil: not written
+	prompts func(since time.Time, limit int) (map[string]int, error)
+	now     func() time.Time
+	logf    func(format string, a ...any)
 
 	mu      sync.Mutex
 	at      time.Time // of the last read; zero before the first
 	counts  []toolCount
 	leftOut int
-	failed  string // the last read's error, "" when it worked
+	largest map[string]int // by agent
+	failed  string         // the last read's error, "" when it worked
 }
 
 func (t *toolRuns) write(m *metrics.Writer) {
@@ -50,7 +54,7 @@ func (t *toolRuns) write(m *metrics.Writer) {
 		t.at = now
 		t.refresh(now)
 	}
-	m.Family(metrics.Name("agent_tool_runs_read_ok"), "gauge", "Whether the last read of the runs' tool calls from the store worked (1) or not (0); at 0 the agent_tool_runs gauges are not written.")
+	m.Family(metrics.Name("agent_tool_runs_read_ok"), "gauge", "Whether the last read of the runs' tool calls and prompt sizes from the store worked (1) or not (0); at 0 the agent_tool_runs and agent_prompt_tokens_max gauges are not written.")
 	m.Sample(metrics.Name("agent_tool_runs_read_ok"), metrics.Bool(t.failed == ""))
 	if t.failed != "" {
 		return
@@ -68,6 +72,10 @@ func (t *toolRuns) write(m *metrics.Writer) {
 	}
 	m.Family(metrics.Name("agent_tool_runs_left_out"), "gauge", "Label sets of agent_tool_runs not written because there were more than 2000; those with the fewest errors are left out.")
 	m.Sample(metrics.Name("agent_tool_runs_left_out"), float64(t.leftOut))
+	m.Family(metrics.Name("agent_prompt_tokens_max"), "gauge", "The largest prompt of one model call, cached input included, in the agent's finished runs of the last 72 hours (among the newest 5000 jobs of all agents). A run in which a call reported no size is left out.")
+	for _, agent := range slices.Sorted(maps.Keys(t.largest)) {
+		m.Sample(metrics.Name("agent_prompt_tokens_max"), float64(t.largest[agent]), metrics.Label{Name: "agent", Value: agent})
+	}
 }
 
 // refresh reads the store and replaces the counts. A run whose entries were partly left out or
@@ -96,11 +104,15 @@ func (t *toolRuns) refresh(now time.Time) {
 			}
 		}
 	})
+	var largest map[string]int
+	if err == nil && t.prompts != nil {
+		largest, err = t.prompts(now.Add(-toolRunsWindow), toolRunsMaxJobs)
+	}
 	if err != nil {
 		if err.Error() != t.failed {
 			t.logf("controller: metrics: cannot read the runs' tool calls: %v", err)
 		}
-		t.failed, t.counts, t.leftOut = err.Error(), nil, 0
+		t.failed, t.counts, t.leftOut, t.largest = err.Error(), nil, 0, nil
 		return
 	}
 	counts := make([]toolCount, 0, len(sets))
@@ -112,5 +124,5 @@ func (t *toolRuns) refresh(now time.Time) {
 			cmp.Compare(a.agent, b.agent), cmp.Compare(a.server, b.server), cmp.Compare(a.tool, b.tool))
 	})
 	t.failed, t.leftOut = "", max(0, len(counts)-toolRunsMaxSets)
-	t.counts = counts[:len(counts)-t.leftOut]
+	t.counts, t.largest = counts[:len(counts)-t.leftOut], largest
 }
