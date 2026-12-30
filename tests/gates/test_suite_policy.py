@@ -515,6 +515,25 @@ def test_the_real_tool_checks_go_through_the_required_tools():
         assert f"${var}" in run["run"] and var in run["env"], var
 
 
+def test_the_go_suite_stops_a_hanging_test_before_gos_own_ten_minutes():
+    """A failed assertion can leave a stalled test server waiting: go stops the package at -timeout and
+    prints which test it was."""
+    import yaml
+
+    ci = yaml.safe_load((Path(ROOT) / ".github" / "workflows" / "ci.yml").read_text())
+    runs = [
+        line
+        for job in ci["jobs"].values()
+        for step in job.get("steps", [])
+        for line in step.get("run", "").splitlines()
+        if re.search(r"\bgo test\b.*\./\.\.\.", line) and not line.lstrip().startswith("#")
+    ]
+    assert runs, "the step that runs the whole Go suite is not found: this test reads nothing"
+    for line in runs:
+        limit = re.search(r" -timeout=([1-9])m ", line)
+        assert limit, line.strip()
+
+
 def test_a_required_nft_that_cannot_check_fails_instead_of_skipping(monkeypatch):
     """nft is on PATH but the user and network namespace cannot be made (the runner's AppArmor
     restriction): a skip by default, a failure where HNX_REQUIRE_TOOLS names unshare."""
