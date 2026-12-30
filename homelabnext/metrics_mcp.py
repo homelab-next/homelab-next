@@ -271,7 +271,10 @@ class MetricsStore:
                 f"the metrics store could not be reached: {type(exc).__name__}"
             ) from None
         if len(raw) > self.s.max_bytes:
-            raise ToolError(f"the answer is over {self.s.max_bytes} bytes: narrow the query")
+            raise ToolError(
+                f"the answer is over {self.s.max_bytes} bytes: narrow the query with "
+                "labels, or aggregate it (count, sum by, topk)"
+            )
         try:
             doc = json.loads(raw)
         except (ValueError, RecursionError):
@@ -425,11 +428,9 @@ def handle_rpc(
             return _rpc_error(mid, -32602, "unknown tool")
         if not isinstance(args, dict) or set(args) - set(tools[name]["inputSchema"]["properties"]):
             note("refused")
-            return {
-                "jsonrpc": "2.0",
-                "id": mid,
-                "result": _text("the arguments are not this tool's", True),
-            }
+            takes = ", ".join(tools[name]["inputSchema"]["properties"]) or "none"
+            refusal = f"the arguments are not this tool's; it takes: {takes}"
+            return {"jsonrpc": "2.0", "id": mid, "result": _text(refusal, True)}
         try:
             answer = _text(call(name, args))
         except ToolError as exc:

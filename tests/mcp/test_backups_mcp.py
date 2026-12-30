@@ -271,7 +271,7 @@ def ep(tmp_path, port, name, tok):
 def svc(tmp_path, pve_port=None, pbs_port=None, **kw):
     nodes = (ep(tmp_path, pve_port, "alpha", PVE_TOK),) if pve_port else ()
     pbss = (ep(tmp_path, pbs_port, "vault", PBS_TOK),) if pbs_port else ()
-    s = Settings(nodes, pbss, LOOP, 9300, **kw)
+    s = Settings(nodes, pbss, LOOP, 0, **kw)
     return BackupOutcomes(s, now=lambda: NOW), s
 
 

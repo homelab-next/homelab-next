@@ -189,6 +189,11 @@ def test_a_long_query_and_extra_arguments_are_refused(store):
     assert FakeStore.seen == []
 
 
+def test_a_wrong_argument_name_is_answered_with_the_right_ones_and_never_repeated(store):
+    err, text = call(store, "query", {"secret-in-a-name": "up"})
+    assert err and text == "the arguments are not this tool's; it takes: promql, time"
+
+
 def test_the_server_speaks_json_rpc_over_post_and_nothing_else(store):
     srv = make_server(settings(store))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
