@@ -3,7 +3,7 @@
 
 A person runs it over folders of markdown memory (session memory, per-agent notes, instruction
 files, skills). It counts entries, finds those that stand in several files, and can mark those a
-person should look at. Only `take-out` and `put-back` change a file there, and only for an approved
+person should look at. Only `take-out`, `send` and `put-back` change a file there, and only for an approved
 note; only `page` prints text of a memory. Off until a site selects it; no guest, no service, no
 timer.
 
@@ -17,6 +17,7 @@ python -m hnx_modules.memory_files marks  --config FILE [--json]  # what screen 
 python -m hnx_modules.memory_files page   --config FILE           # request in, entries with text out
 python -m hnx_modules.memory_files note   --config FILE --entry ID --reason WORD  # a proposal note
 python -m hnx_modules.memory_files take-out --config FILE --note NAME  # removes an approved block
+python -m hnx_modules.memory_files send   --config FILE --note NAME  # moves it to another source
 python -m hnx_modules.memory_files put-back --config FILE --note NAME  # returns it
 python -m hnx_modules.memory_files taken  --config FILE [--json]  # what is out, by id
 ```
@@ -41,7 +42,7 @@ Exit 0: done. Exit 2: misconfigured, something cannot be read, or a model call f
 A source may set `loaded` (`always`, `on_demand`, `never`), `exclude`, `managed_by` (deployed copy).
 
 **Take out** ([detail](docs/take-out.md)). An approved note removes a block; its text goes to a
-private store and `put-back` returns it. A person runs both.
+private store and `put-back` returns it. `send` moves it to a source with `receives`. A person runs each.
 
 **What it keeps.** The state folder is 0700 and its files 0600, outside everything scanned, or the
 run is refused. The index holds ids, hashes, kinds, line ranges, sizes and marks: no text, title or path. The store

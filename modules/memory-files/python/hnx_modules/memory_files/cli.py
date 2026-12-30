@@ -10,10 +10,10 @@
 #   exit:
 #     "0": imported
 """``scan``, ``report``, ``copies``, ``screen``, ``marks``, ``page``, ``note``, ``take-out``,
-``put-back`` and ``taken``. Exit 0: done; 2: something cannot be read or is misconfigured, a model
+``send``, ``put-back`` and ``taken``. Exit 0: done; 2: something cannot be read or is misconfigured, a model
 call failed, or a request or an action is refused. Output is counts, ids, line ranges, sizes,
 labels and notes of those. Only ``page`` also prints the text of entries, on standard output and
-nowhere else. Only ``take-out`` and ``put-back`` change a source."""
+nowhere else. Only ``take-out``, ``send`` and ``put-back`` change a source."""
 
 from __future__ import annotations
 
@@ -46,7 +46,8 @@ from .screen import (
 )
 from .sources import Walk
 from .state import StateError
-from .takeout import Done, Step, put_back, take_out, taken
+from .store import spans
+from .takeout import Done, Step, put_back, send, take_out, taken
 
 PROG = "python -m hnx_modules.memory_files"
 
@@ -208,13 +209,17 @@ def _page(config_file: str, question: Question | None) -> int:
 
 def _note(config: Config, args: argparse.Namespace) -> int:
     if args.put_back is None:
-        made = propose(config, args.entry or [], args.reason, args.all)
-    elif args.entry or args.all:
-        raise TakeError("--put-back names a note: it takes no --entry and no --all")
+        made = propose(config, args.entry or [], args.reason, args.all, args.send_to)
+    elif args.entry or args.all or args.send_to is not None:
+        raise TakeError("--put-back names a note: it takes no --entry, --all or --send-to")
     elif not NOTE_NAME.fullmatch(args.put_back) or not REASON.fullmatch(args.reason):
         raise TakeError("--put-back takes a note's file name, --reason one lower-case word")
     else:
-        made = put_back_note({"note": args.put_back, "reason": args.reason})
+        data = {"note": args.put_back, "reason": args.reason}
+        for row in spans(config):
+            if row.note == args.put_back and "sent" in row.record:
+                data["sent_to"] = row.record["source"]
+        made = put_back_note(data)
     print(json.dumps(made, indent=2))
     return 0
 
@@ -222,6 +227,8 @@ def _note(config: Config, args: argparse.Namespace) -> int:
 def _changed(done: Done, what: str) -> int:
     """The completion note on standard output, the counts beside it."""
     print(json.dumps(done.note, indent=2))
+    for line in done.said:
+        print(f"memory-files: {line}", file=sys.stderr)
     print(
         f"memory-files: {what}: {done.entries} entries, {done.files} files; run scan",
         file=sys.stderr,
@@ -242,7 +249,9 @@ def _taken(config: Config, as_json: bool) -> int:
     for item in found:
         state = "" if item["finished"] else "  (stopped half way: run its command again)"
         grew = "  IT GREW BACK" if item["grew_back"] else ""
-        print(f"entry {item['entry']}: since {item['since']}, note {item['note']}{state}{grew}")
+        sent = f", sent to {item['sent_to']}" if "sent_to" in item else ""
+        head = f"entry {item['entry']}: since {item['since']}{sent}, note {item['note']}"
+        print(f"{head}{state}{grew}")
         for p in item["places"]:
             print(f"  source {p['source']}  file {p['file_id']}  lines {p['start']}-{p['end']}")
     return 0
@@ -279,6 +288,7 @@ def main(
         ("page", "answer one request on standard input with entries and their text"),
         ("note", "print a proposal note to take entries out, or put them back"),
         ("take-out", "take out what an approved note says"),
+        ("send", "move what an approved note says to another source's file"),
         ("put-back", "put back what a note took out"),
         ("taken", "what is out, by id"),
     ):
@@ -291,7 +301,8 @@ def main(
             p.add_argument("--reason", required=True, metavar="WORD")
             p.add_argument("--all", action="store_true", help="take every copy, keep none")
             p.add_argument("--put-back", metavar="NAME", help="the note that took them out")
-        if name in ("take-out", "put-back"):
+            p.add_argument("--send-to", metavar="SOURCE", help="a source with receives")
+        if name in ("take-out", "send", "put-back"):
             p.add_argument("--note", required=True, metavar="NAME", help="an approved note")
         if name == "screen":
             p.add_argument("--metrics", required=True, metavar="FILE", help="counts (.prom)")
@@ -322,6 +333,8 @@ def main(
         if args.command == "take-out":
             done = take_out(config, args.note, now or datetime.now(UTC), step)
             return _changed(done, "taken out")
+        if args.command == "send":
+            return _changed(send(config, args.note, now or datetime.now(UTC), step), "sent")
         if args.command == "put-back":
             return _changed(put_back(config, args.note, step), "put back")
         if args.command == "taken":

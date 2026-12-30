@@ -17,7 +17,7 @@ echo '{"want": "marked"}' | python -m hnx_modules.memory_files page --config FIL
 |---|---|
 | `marked` | those the screen marked other than `belongs` |
 | `all` | every entry: headings and entries under 20 characters are none |
-| `taken-out` | those [taken out](take-out.md), from the store, each with `taken` (since, note) |
+| `taken-out` | those [taken out](take-out.md), from the store, each with `taken` (since, note; `sent_to` if sent) |
 
 **Answer.** One line of JSON on standard output, in ASCII: other characters, control and unseen
 ones included, are JSON escapes. Its form is
@@ -32,7 +32,7 @@ ones included, are JSON escapes. Its form is
   fit are left out from the end and counted in `cut`.
 
 **It writes nothing**: no state, key, folder or log. A store left mid-write by a killed run is
-refused until `take-out` or `put-back` has run again. It needs the index of an earlier `scan` and a
+refused until `take-out`, `send` or `put-back` has run again. It needs the index of an earlier `scan` and a
 state folder that is private.
 
 **Refusals** exit 2, print nothing on standard output and one fixed line on standard error: the

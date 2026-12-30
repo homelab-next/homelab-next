@@ -10,11 +10,11 @@
 #   outputs: the changed files, rows in the private store, ids
 #   exit:
 #     "0": imported
-"""``take-out``, ``put-back`` and ``taken`` (``docs/take-out.md``). The only code of the module
+"""``take-out``, ``send``, ``put-back`` and ``taken`` (``docs/take-out.md``). The only code of the module
 that writes into a source, and only for an approved note.
 
 Order: the note, then every check of every place, then the store (text on disk), then the files,
-each replaced whole. A run that is stopped anywhere is run again with the same note: it finds each
+each replaced whole; a send writes its target before the files it takes from. A run that is stopped anywhere is run again with the same note: it finds each
 file either as it was or finished, and the text is in the store either way."""
 
 from __future__ import annotations
@@ -34,9 +34,9 @@ from homelabnext.state.store import StateLockBusy, directory_lock
 from .blocks import Block, split_blocks
 from .config import Config
 from .index import Skip, files_by_id, public_hash, read_file
-from .proposal import TakeError, approved_note, completion, held
+from .proposal import Approved, TakeError, approved_note, completion, held, target_of
 from .sources import MemoryFile, Walk
-from .splice import cut, insert, restore_exact
+from .splice import cut, insert, restore_exact, signature
 from .state import load_key
 from .store import Span, make_store, save, spans
 
@@ -161,12 +161,125 @@ def _level(mf: MemoryFile, block: Block) -> str:
     return mf.loaded
 
 
-# ---------------------------------------------------------------- take out
+def _name(mf: MemoryFile) -> str:
+    name = mf.path.relative_to(mf.root).as_posix() if mf.root is not None else mf.path.name
+    return name.encode("utf-8", "replace").decode("utf-8")
+
+
+# ---------------------------------------------------------------- the target of a send
+def _is_target(span: Span) -> bool:
+    """The one row of a send that says what went into its target file; it takes nothing out."""
+    return "sent" in span.record
+
+
+def _anchor(key: bytes, blocks: list[Block], n: int, ours: set[str]) -> str | None:
+    """The entry that stands before block ``n``, those that the send added not counted."""
+    for block in reversed(blocks[:n]):
+        eid = public_hash(key, block.hash)
+        if eid not in ours:
+            return eid
+    return None
+
+
+def _arrive(
+    config: Config,
+    key: bytes,
+    files: dict[str, MemoryFile],
+    note: Approved,
+    rows: list[Span],
+    before: Span | None,
+    now: datetime,
+) -> tuple[Span, _File, bytes | None]:
+    """The target's row, the file and its new bytes (None: it holds every entry already).
+    ``rows`` hold the texts; ``before`` is the row of a run that was stopped."""
+    to = note.data["to"]
+    fid, mf, senders = target_of(config, key, files, to["source"])
+    if fid != to["file"] or (mf.loaded == "always") != to["always"]:
+        raise TakeError(f"source {to['source']}: receives not as the note says: make a new note")
+    if any(p["source"] not in senders for e in note.data["entries"] for p in e["out"]):
+        raise TakeError(f"source {to['source']}: no longer receives from a source of the note")
+    file = _read(config, fid, mf)
+    texts = {e["entry"]: e["text"] for s in rows for e in s.record["entries"]}
+    held_here = _hashes(key, split_blocks(file.text))
+    old = before.record["sent"] if before else {}
+    sent: dict[str, dict[str, Any]] = {}
+    new: list[str] = []
+    text = file.text
+    eol = "\r\n" if "\r\n" in text else "\n"
+    for entry in note.data["entries"]:
+        eid = entry["entry"]
+        if held_here[eid]:
+            sent[eid] = old.get(eid, {"added": False, "anchor": None})
+            continue
+        core = eol.join(x.removesuffix("\r") for x in texts[eid].split("\n"))
+        sig = signature(split_blocks(core))
+        record = {"sig": sig, "removed": core + eol, "attach": "next"}
+        placed = insert(text, {**record, "prev": None, "next": None, "section": None})
+        if len(sig) != 1 or placed is None or public_hash(key, sig[0][1]) != eid:
+            raise TakeError(f"file {fid}: entry {eid} would not read the same there, or would join")
+        text = placed
+        new.append(eid)
+        sent[eid] = {"added": True, "anchor": None}
+    data = file.bom + text.encode("utf-8")
+    if new and len(data) > config.max_file_bytes:
+        raise TakeError(f"file {fid}: would be too large: nothing was written")
+    blocks = split_blocks(text)
+    ours = {i for i, v in sent.items() if v["added"]}
+    for n, block in enumerate(blocks):
+        eid = public_hash(key, block.hash)
+        if eid in new:
+            sent[eid]["anchor"] = _anchor(key, blocks, n, ours)
+    record = {"source": mf.source.id, "file": _name(mf), "entries": [], "sent": sent}
+    if before is not None and not new:
+        record = {**before.record, "sent": sent}
+    elif new and not ours - set(new):
+        # all that was added is at the end: taking that end off gives the old bytes
+        record["added"] = text[len(file.text) :]
+        record["before_sha"], record["after_sha"] = _sha(file.data), _sha(data)
+    span = Span(None, note.name, note.digest, fid, "taking", now.isoformat(), None, record)
+    return span, file, data if new else None
+
+
+def _depart(
+    config: Config, key: bytes, files: dict[str, MemoryFile], span: Span
+) -> tuple[_File | None, bytes | None, list[str]]:
+    """What a put-back removes from the target: the file and its new bytes, and the entries
+    that stay there because they are not as the send put them."""
+    record, sent = span.record, span.record["sent"]
+    ours = {i for i, v in sent.items() if v["added"]}
+    if not ours:
+        return None, None, []
+    mf = files.get(span.file_id)
+    if mf is None or mf.source.id != record["source"] or mf.source.managed_by is not None:
+        return None, None, sorted(ours)
+    file = _read(config, span.file_id, mf)
+    sha = _sha(file.data)
+    if sha == record.get("restore_sha"):
+        return None, None, record["kept"]
+    if sha == record.get("before_sha"):
+        return None, None, []  # the send stopped before it wrote here
+    if sha == record.get("after_sha"):
+        return file, file.bom + file.text.removesuffix(record["added"]).encode("utf-8"), []
+    blocks = split_blocks(file.text)
+    chosen: dict[str, int] = {}
+    for n, block in enumerate(blocks):
+        eid = public_hash(key, block.hash)
+        if eid in ours and _anchor(key, blocks, n, ours) == sent[eid]["anchor"]:
+            chosen.setdefault(eid, n)
+    result = cut(file.text, set(chosen.values())) if chosen else None
+    if result is None:
+        return None, None, sorted(ours)
+    return file, file.bom + result[0].encode("utf-8"), sorted(ours - set(chosen))
+
+
+# ---------------------------------------------------------------- take out and send
 @dataclass
 class Done:
     note: dict[str, Any]
     entries: int
     files: int
+    #: what a person should know beside the counts; ids only
+    said: tuple[str, ...] = ()
 
 
 def _finished(config: Config, key: bytes, files: dict[str, MemoryFile], span: Span) -> bool:
@@ -185,6 +298,19 @@ def take_out(config: Config, name: str, now: datetime, step: Step = _no_step) ->
     note = approved_note(config, name)
     if note.action != "take-out":
         raise TakeError(f"note {name} is not a note to take out")
+    return _remove(config, note, now, step)
+
+
+def send(config: Config, name: str, now: datetime, step: Step = _no_step) -> Done:
+    """Send what the approved note ``name`` says: into its target first, then out."""
+    note = approved_note(config, name)
+    if note.action != "send":
+        raise TakeError(f"note {name} is not a note to send")
+    return _remove(config, note, now, step)
+
+
+def _remove(config: Config, note: Approved, now: datetime, step: Step) -> Done:
+    name, sending = note.name, note.action == "send"
     key = load_key(config.key_file)
     with _locked(config):
         mine = [s for s in spans(config) if s.note == name]
@@ -194,7 +320,10 @@ def take_out(config: Config, name: str, now: datetime, step: Step = _no_step) ->
             raise TakeError(f"what note {name} took out was put back: that needs a new note")
         files = dict(files_by_id(config, key, Walk()))
         done, stale = [], []
+        target = next((s for s in mine if _is_target(s)), None)
         for span in mine:
+            if _is_target(span):
+                continue
             if span.state == "out":
                 done.append(span)
             elif _finished(config, key, files, span):
@@ -266,15 +395,7 @@ def take_out(config: Config, name: str, now: datetime, step: Step = _no_step) ->
             for record in records:
                 members = [chosen[ords.pop(0)] for _ in record["sig"]]
                 record["after_sha"] = _sha(data)
-                record["file"] = (
-                    (
-                        file.mf.path.relative_to(file.mf.root).as_posix()
-                        if file.mf.root is not None
-                        else file.mf.path.name
-                    )
-                    .encode("utf-8", "replace")
-                    .decode("utf-8")
-                )
+                record["file"] = _name(file.mf)
                 record["source"] = file.mf.source.id
                 record["entries"] = [
                     {
@@ -297,9 +418,19 @@ def take_out(config: Config, name: str, now: datetime, step: Step = _no_step) ->
             rows += mine_here
             changes.append((file, data, mine_here))
 
+        arrival = None
+        if sending and (wanted or target is None or target.state != "out"):
+            span, file, data = _arrive(config, key, files, note, done + rows, target, now)
+            span.state = "taking" if data is not None else "out"
+            if target is not None:
+                stale.append(target)
+            arrival, target = (file, data, span), span
+
         step("checked")
-        save(config, rows + done, drop=stale)
+        save(config, rows + done + ([arrival[2]] if arrival else []), drop=stale)
         step("stored")
+        if arrival and arrival[1] is not None:  # the target first: the text is never nowhere
+            changes.insert(0, (arrival[0], arrival[1], [arrival[2]]))
         for file, data, mine_here in changes:
             _replace(file, data, step)
             step("replaced")
@@ -307,22 +438,38 @@ def take_out(config: Config, name: str, now: datetime, step: Step = _no_step) ->
                 span.state = "out"
             save(config, mine_here)
             step("recorded")
-    every = done + rows
-    return _done(name, "take-out", every)
+    every = done + rows + ([target] if target is not None else [])
+    return _done(name, note.action, every)
 
 
 def _done(name: str, action: str, rows: list[Span]) -> Done:
     ids = sorted({e["entry"] for s in rows for e in s.record["entries"]})
     files = sorted({s.file_id for s in rows})
-    word = "Taken out" if action == "take-out" else "Put back"
+    word = {"take-out": "Taken out", "send": "Sent", "put-back": "Put back"}[action]
+    said = []
+    for s in filter(_is_target, rows):
+        where = f"file {s.file_id} of source {s.record['source']}"
+        if action == "send":
+            said += [
+                f"entry {i}: {where} held it already: nothing was added"
+                for i, v in sorted(s.record["sent"].items())
+                if not v["added"]
+            ]
+        else:
+            said += [
+                f"entry {i}: {where} does not hold it as it was put there: left as it is"
+                for i in s.record.get("kept", [])
+            ]
     lines = [
         f"{word} by `{action}`.",
         "",
         *(f"- entry {i}" for i in ids),
         *(f"- file {f}" for f in files),
+        *(f"- {line}" for line in said),
     ]
     title = f"{word}: {len(ids)} memory {'entry' if len(ids) == 1 else 'entries'}"
-    return Done(completion(name, title, lines, f"memory-{action}-done"), len(ids), len(files))
+    note = completion(name, title, lines, f"memory-{action}-done")
+    return Done(note, len(ids), len(files), tuple(said))
 
 
 # ---------------------------------------------------------------- put back
@@ -341,12 +488,16 @@ def put_back(config: Config, name: str, step: Step = _no_step) -> Done:
         mine = [s for s in stored if s.note == taker]
         if not mine:
             raise TakeError(f"note {taker} took nothing out")
-        if note.action == "take-out" and any(s.digest != note.digest for s in mine):
+        if note.action != "put-back" and any(s.digest != note.digest for s in mine):
             raise TakeError(f"note {name} is not the one that was used before")
         if taker != name and held(config, taker):
             raise TakeError(f"a hold names note {taker}")
-        todo = [s for s in mine if s.state != "back"]
-        if not todo:
+        target = next((s for s in mine if _is_target(s)), None)
+        sent_to = target.record["source"] if target else None
+        if note.action == "put-back" and note.data.get("sent_to") != sent_to:
+            raise TakeError(f"note {name} does not say where {taker} sent: make it again")
+        todo = [s for s in mine if s.state != "back" and not _is_target(s)]
+        if not todo and (target is None or target.state == "back"):
             # an earlier run finished: say so again, change nothing
             return _done(name, "put-back", mine)
         files = dict(files_by_id(config, key, Walk()))
@@ -364,7 +515,7 @@ def put_back(config: Config, name: str, step: Step = _no_step) -> Done:
                 changes.append((file, None, here))
                 continue
             text = file.text
-            whole = [s for s in mine if s.file_id == fid and s.note == taker]
+            whole = [s for s in mine if s.file_id == fid and not _is_target(s)]
             if sha == here[0].record["after_sha"] and len(whole) == len(here):
                 text = restore_exact(text, [s.record for s in here])
             else:
@@ -380,6 +531,14 @@ def put_back(config: Config, name: str, step: Step = _no_step) -> Done:
             data = file.bom + text.encode("utf-8")
             changes.append((file, None if data == file.data else data, here))
 
+        leaving, without = None, None
+        if target is not None and target.state != "back":
+            leaving, without, kept = _depart(config, key, files, target)
+            target.state, target.back_note = "returning", name
+            target.record["kept"] = kept
+            if without is not None:
+                target.record["restore_sha"] = _sha(without)
+
         step("checked")
         for _, data, here in changes:
             for span in here:
@@ -387,20 +546,34 @@ def put_back(config: Config, name: str, step: Step = _no_step) -> Done:
                 span.back_note = name
                 if data is not None:
                     span.record["restore_sha"] = _sha(data)
-        save(config, todo)
+        save(config, todo + ([target] if target is not None else []))
         step("stored")
         for file, data, here in changes:
             if data is not None:
                 _replace(file, data, step)
                 step("replaced")
-            for span in here:
-                span.state = "back"
-                span.record["removed"] = ""  # the file holds it again
-                for entry in span.record["entries"]:
-                    entry["text"] = ""
-            save(config, here)
+            if target is None:
+                _emptied(here)
+                save(config, here)
+                step("recorded")
+        if target is not None:
+            # only now, with the old files whole again, does the copy in the target go
+            if leaving is not None and without is not None:
+                _replace(leaving, without, step)
+                step("replaced")
+            _emptied(todo)
+            target.state, target.record["added"] = "back", ""
+            save(config, [*todo, target])
             step("recorded")
     return _done(name, "put-back", mine)
+
+
+def _emptied(rows: list[Span]) -> None:
+    for span in rows:
+        span.state = "back"
+        span.record["removed"] = ""  # the file holds it again
+        for entry in span.record["entries"]:
+            entry["text"] = ""
 
 
 # ---------------------------------------------------------------- what is out
@@ -411,6 +584,10 @@ def taken(config: Config) -> list[dict[str, Any]]:
     if not rows:
         return []
     now = _everywhere(config, load_key(config.key_file))
+    targets = [s for s in rows if _is_target(s)]
+    sent_to = {(s.note, i): s.record["source"] for s in targets for i in s.record["sent"]}
+    # the copy in a target is where it was sent to, not one that grew back
+    there = {(i, s.file_id) for s in targets for i in s.record["sent"]}
     out: dict[tuple[str, str], dict[str, Any]] = {}
     for span in rows:
         for e in span.record["entries"]:
@@ -426,10 +603,14 @@ def taken(config: Config) -> list[dict[str, Any]]:
                     "places": [],
                     "text": e["text"],
                     "grew_back": any(
-                        c[e["entry"]] > e["left"].get(fid, 0) for fid, c in now.items()
+                        c[e["entry"]] > e["left"].get(fid, 0)
+                        for fid, c in now.items()
+                        if (e["entry"], fid) not in there
                     ),
                 },
             )
+            if (span.note, e["entry"]) in sent_to:
+                item["sent_to"] = sent_to[span.note, e["entry"]]
             item["finished"] = item["finished"] and span.state == "out"
             item["always_loaded"] = item["always_loaded"] or e["always_loaded"]
             item["places"].append(

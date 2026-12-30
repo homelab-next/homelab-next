@@ -33,7 +33,7 @@ from homelabnext.records.notes import NoteError, parse_note
 
 from .blocks import Block
 from .config import Config
-from .index import blocks_now, files_by_id, open_index, public_hash
+from .index import blocks_now, file_id, files_by_id, open_index, public_hash
 from .sources import MemoryFile, Walk
 
 NOTE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,200}\.md")
@@ -48,6 +48,7 @@ RULES = {
     "deployed-copy": "a copy that a deploy writes stays anyway, so no other copy is kept",
     "first": "no copy is loaded at every start: the first by the order of the sources stays",
     "all": "every copy that can be taken out goes",
+    "send": "every copy goes: one that stayed would defeat the send",
 }
 AT_SOURCE = "not taken out here, change it at its source"
 #: the front matter a filing adds (the broker stamps it)
@@ -98,6 +99,40 @@ def take_out_note(data: Mapping[str, Any]) -> dict[str, Any]:
     return {"note": front, "body": "\n".join(body) + "\n", "slug": slug}
 
 
+def send_note(data: Mapping[str, Any]) -> dict[str, Any]:
+    """``{note, body, slug}`` of ``proposal.file`` for the data of a send."""
+    n, to = len(data["entries"]), data["to"]
+    front = {
+        "type": "proposal",
+        "title": f"Send {n} memory {'entry' if n == 1 else 'entries'} to source {to['source']}",
+        "risk": "medium",  # another agent will read it
+        "rollback": "put-back with this note returns each block and removes the copy it added.",
+        "modifies_access": "yes",
+        "deletes_existing": "yes",
+        "affects_other_systems": "yes",
+        "memory_send": data,
+    }
+    body = [
+        "Approving lets a person run `send` with this note: it adds each entry to the end of",
+        "the target file and then removes the blocks marked goes from their files. Whoever reads",
+        "the target gets the text. The text is not here: read it on the memory page.",
+        "",
+        f"- reason: {data['reason']}",
+        f"- to: source {to['source']}, file {to['file']}, loaded at every start there:"
+        f" {'yes' if to['always'] else 'no'}, gains {to['chars']} characters",
+    ]
+    for e in data["entries"]:
+        body.append(
+            f"- entry {e['entry']}: {e['kind']}, {e['chars']} characters, {e['copies']}"
+            f" {'copy' if e['copies'] == 1 else 'copies'}; {RULES['send']}"
+        )
+        body += [_place_line("goes", p) for p in e["out"]]
+        body += [_place_line("already in the target", p) for p in e["stays"]]
+        body += [_place_line(AT_SOURCE, p) for p in e["at_source"]]
+    slug = f"memory-send-{data['entries'][0]['entry'][:12]}"
+    return {"note": front, "body": "\n".join(body) + "\n", "slug": slug}
+
+
 def put_back_note(data: Mapping[str, Any]) -> dict[str, Any]:
     front = {
         "type": "proposal",
@@ -110,11 +145,17 @@ def put_back_note(data: Mapping[str, Any]) -> dict[str, Any]:
         "related": [f"decided/approved/{data['note']}"],
         "memory_put_back": data,
     }
+    sent = data.get("sent_to")
+    if sent is not None:  # it also removes a copy that another reader has had
+        for answer in ("modifies_access", "deletes_existing", "affects_other_systems"):
+            front[answer] = "yes"
     body = (
         "Approving lets a person run `put-back` with this note: it returns the blocks that the\n"
         "note below took out, as they were. New wording is not taken.\n\n"
         f"- taken out by: {data['note']}\n- reason: {data['reason']}\n"
     )
+    if sent is not None:
+        body += f"- it was sent to source {sent}: the copy that was added there is removed\n"
     slug = f"memory-put-back-{hashlib.sha256(data['note'].encode()).hexdigest()[:12]}"
     return {"note": front, "body": body, "slug": slug}
 
@@ -132,8 +173,28 @@ def _choose(places: list[dict[str, Any]], every: bool) -> tuple[list, list, list
     return [p for p in free if p is not keep], stays, at_source, rule
 
 
-def propose(config: Config, ids: Iterable[str], reason: str, every: bool) -> dict[str, Any]:
-    """The take-out note for these entries, from the index and the files as they are now."""
+def target_of(
+    config: Config, key: bytes, files: Mapping[str, MemoryFile], source: str
+) -> tuple[str, MemoryFile, tuple[str, ...]]:
+    """(file id, file, who may send) of the source that is to receive."""
+    src = next((s for s in config.sources if s.id == source), None)
+    if src is None or src.receives is None:
+        raise TakeError("--send-to names no source with receives in the configuration")
+    fid = file_id(key, Path(src.receives))
+    mf = files.get(fid)
+    if mf is None or mf.source.id != src.id:
+        raise TakeError(
+            f"source {src.id}: its receiving file is not one the source reads"
+            " (it must exist; it is never created)"
+        )
+    return fid, mf, src.receives_from
+
+
+def propose(
+    config: Config, ids: Iterable[str], reason: str, every: bool, send_to: str | None = None
+) -> dict[str, Any]:
+    """The take-out note for these entries, or with ``send_to`` the note to send them there,
+    from the index and the files as they are now."""
     if not REASON.fullmatch(reason):
         raise TakeError("--reason is one word: lower-case letters, digits and - (at most 32)")
     ids = list(dict.fromkeys(ids))
@@ -146,6 +207,9 @@ def propose(config: Config, ids: Iterable[str], reason: str, every: bool) -> dic
     files: dict[str, MemoryFile] = dict(files_by_id(config, key, Walk()))
     order = {fid: n for n, fid in enumerate(files)}
     read: dict[str, dict[tuple[str, int], Block]] = {}
+    target, senders, gains = None, (), 0
+    if send_to is not None:
+        target, target_file, senders = target_of(config, key, files, send_to)
     listed = []
     for eid in ids:
         if eid not in known:
@@ -162,6 +226,14 @@ def propose(config: Config, ids: Iterable[str], reason: str, every: bool) -> dic
             level = mf.loaded
             if block.kind == "frontmatter" and mf.frontmatter_loaded:
                 level = mf.frontmatter_loaded
+            if target is not None:
+                if block.kind == "frontmatter":
+                    raise TakeError(f"entry {eid}: front matter means nothing in another file")
+                if fid != target and mf.source.id not in senders:
+                    raise TakeError(
+                        f"entry {eid}: stands in source {mf.source.id}, which source"
+                        f" {send_to} does not receive from"
+                    )
             places.append(
                 {
                     "source": mf.source.id,
@@ -175,7 +247,16 @@ def propose(config: Config, ids: Iterable[str], reason: str, every: bool) -> dic
                 }
             )
         places.sort(key=lambda p: p["order"])
-        out, stays, at_source, rule = _choose(places, every)
+        if target is None:
+            out, stays, at_source, rule = _choose(places, every)
+        else:
+            stays = [p for p in places if p["file"] == target]
+            at_source = [p for p in places if p["deployed"]]
+            out = [p for p in places if not p["deployed"] and p["file"] != target]
+            rule = "send"
+            if not out and not at_source:
+                raise TakeError(f"entry {eid}: stands in the target file only")
+            gains += 0 if stays else known[eid]["chars"]
         if not out:
             where_ = ", ".join(sorted({p["source"] for p in at_source}))
             raise TakeError(f"entry {eid}: {AT_SOURCE} (source {where_})")
@@ -198,7 +279,11 @@ def propose(config: Config, ids: Iterable[str], reason: str, every: bool) -> dic
         )
     if not listed:
         raise TakeError("no --entry named")
-    return take_out_note({"reason": reason, "entries": listed})
+    if target is None:
+        return take_out_note({"reason": reason, "entries": listed})
+    always = target_file.loaded == "always"
+    to = {"source": send_to, "file": target, "always": always, "chars": gains}
+    return send_note({"reason": reason, "to": to, "entries": listed})
 
 
 # ---------------------------------------------------------------- reading a decided note
@@ -220,7 +305,7 @@ def _number(value: Any) -> int:
     return value
 
 
-def _take_out_data(data: Any) -> dict[str, Any]:
+def _take_out_data(data: Any, send: bool = False) -> dict[str, Any]:
     _only(data, ("reason", "entries"))
     _is(data["reason"], REASON)
     seen_entries: set[str] = set()
@@ -230,7 +315,10 @@ def _take_out_data(data: Any) -> dict[str, Any]:
     for e in data["entries"]:
         _only(e, ("entry", "kind", "chars", "copies", "rule", "out", "stays", "at_source"))
         eid = _is(e["entry"], _ENTRY)
-        if eid in seen_entries or e["kind"] not in _KINDS or e["rule"] not in RULES:
+        kinds = _KINDS[1:] if send else _KINDS  # front matter is never sent
+        if eid in seen_entries or e["kind"] not in kinds or e["rule"] not in RULES:
+            raise ValueError
+        if (e["rule"] == "send") != send:
             raise ValueError
         seen_entries.add(eid)
         _number(e["chars"])
@@ -256,8 +344,28 @@ def _take_out_data(data: Any) -> dict[str, Any]:
     return data
 
 
+def _send_data(data: Any) -> dict[str, Any]:
+    _only(data, ("reason", "to", "entries"))
+    to = _only(data["to"], ("source", "file", "always", "chars"))
+    _is(to["source"], _SOURCE)
+    _is(to["file"], _FILE)
+    if type(to["always"]) is not bool or type(to["chars"]) is not int or to["chars"] < 0:
+        raise ValueError
+    _take_out_data({"reason": data["reason"], "entries": data["entries"]}, send=True)
+    for e in data["entries"]:
+        if any(p["file"] == to["file"] for p in e["out"]):
+            raise ValueError
+        if any(p["file"] != to["file"] for p in e["stays"]):
+            raise ValueError
+    return data
+
+
 def _put_back_data(data: Any) -> dict[str, Any]:
-    _only(data, ("note", "reason"))
+    if isinstance(data, dict) and "sent_to" in data:
+        _only(data, ("note", "reason", "sent_to"))
+        _is(data["sent_to"], _SOURCE)
+    else:
+        _only(data, ("note", "reason"))
     _is(data["note"], NOTE_NAME)
     _is(data["reason"], REASON)
     return data
@@ -267,7 +375,7 @@ def _put_back_data(data: Any) -> dict[str, Any]:
 class Approved:
     name: str
     digest: str
-    #: ``take-out`` or ``put-back``
+    #: ``take-out``, ``send`` or ``put-back``
     action: str
     data: Mapping[str, Any]
 
@@ -335,6 +443,9 @@ def approved_note(config: Config, name: str) -> Approved:
         if "memory_take_out" in front:
             action, told = "take-out", _take_out_data(front["memory_take_out"])
             want = take_out_note(told)
+        elif "memory_send" in front:
+            action, told = "send", _send_data(front["memory_send"])
+            want = send_note(told)
         else:
             action, told = "put-back", _put_back_data(front.get("memory_put_back"))
             want = put_back_note(told)

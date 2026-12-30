@@ -345,7 +345,8 @@ def _out_row(entry: Mapping[str, Any]) -> str:
     taken = entry.get("taken") or {}
     said = []
     if taken:
-        said.append(f"Taken out {_when(taken['since'])} by note {one_line(taken['note'])}")
+        how = f"Sent to {_e(taken['sent_to'])}" if "sent_to" in taken else "Taken out"
+        said.append(f"{how} {_when(taken['since'])} by note {one_line(taken['note'])}")
         if not taken["finished"]:
             said.append("Stopped half way: run its command again")
         if taken["grew_back"]:

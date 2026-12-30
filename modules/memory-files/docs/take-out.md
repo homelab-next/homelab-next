@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# `take-out` and `put-back`
+# `take-out`, `send` and `put-back`
 
 Part of [memory-files](../README.md)
 ([ADR-0070](../../../docs/adr/0070-memory-kept-as-markdown-files-is-read-and-tidied-by-a-person.md),
-decisions 8 to 10). They are the only commands that change a file of a source, and only for a note a
+decisions 8 to 10 and 13). They are the only commands that change a file of a source, and only for a note a
 person approved. A person runs them by hand: no unit, no timer, nothing is filed.
 
 ```sh
@@ -74,6 +74,53 @@ it), else next to its old neighbours, else to the end of its section, else to th
 If approving the completion note moves the take-out note out of `approved/`, use a
 `note --put-back` note. A block that stands there again is not put twice. A take-out note whose blocks were put back cannot
 take them out again.
+
+## Send
+
+`send` moves entries from one source to a file of another one on the same machine: one approved
+note, one command. A source takes entries only if it says so:
+
+```yaml
+  - id: notes
+    kind: markdown_dir
+    path: /home/example/notes
+    receives: {file: inbox.md, from: [session, agents]}
+```
+
+`file` is below `path` (kind `files`: one of its `paths`, with no wildcard), is a file the source
+reads, and must exist: it is never created. `managed_by` with `receives`, or an unknown or own id
+in `from`, is a configuration error.
+
+```sh
+python -m hnx_modules.memory_files note --config FILE --entry ID [--entry ID] --send-to notes --reason WORD
+python -m hnx_modules.memory_files send --config FILE --note NAME
+```
+
+**The note** is refused for an entry that stands in a source not named in `from` (the target file
+itself aside), for front matter, for an entry that only deployed copies hold, and for one that
+only the target holds. Every copy outside the target goes, since one that stayed would defeat the
+send; only deployed copies are left, and are listed. `--all` changes nothing. The note names the
+target by source id and file id, says whether that file is loaded at every start and how many
+characters it gains, and answers `deletes_existing`, `modifies_access` (another reader gets the
+text) and `affects_other_systems` with yes.
+
+**In order:** all checks of a take-out; the target too (a plain file of the user's, the size limit
+after the insert, each entry at its end reading as the same entry and joining nothing); the store,
+on disk; **the target**; then the old files. The text is never missing from both. A target that
+holds an entry already gets nothing added, and the command says so.
+
+**Stopped half way:** before the target is written, only the store has a new row. Between the
+target and the old files, the text stands in both. Run `send` again: it finishes, and the entry
+stands in the target once. `put-back` also works then.
+
+**Put back** of a send returns the old files first, then removes the copy in the target, only if
+this send added it and it still reads the same there, after the same entry. A copy that was
+changed or moved, or has other words before it now, stays; the command names it by id, and the
+text then stands in both places. A separate note (`note --put-back`) answers yes three times and
+must be made after the send.
+
+`taken` and the *Taken out* tab say "sent to SOURCE". The copy in the target does not count as
+grown back.
 
 ## What is out
 

@@ -126,7 +126,9 @@ def _taken(item: dict[str, Any]) -> dict[str, Any]:
         "always_loaded": item["always_loaded"],
         "places": [{k: p[k] for k in ("source", "file", "start", "end")} for p in item["places"]],
         "text": item["text"],
-        "taken": {k: item[k] for k in ("since", "note", "finished", "grew_back")},
+        "taken": {
+            k: item[k] for k in ("since", "note", "finished", "grew_back", "sent_to") if k in item
+        },
     }
 
 

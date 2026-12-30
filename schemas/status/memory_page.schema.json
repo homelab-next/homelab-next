@@ -60,7 +60,8 @@
             "since": {"type": "string", "format": "date-time"},
             "note": {"type": "string", "maxLength": 210, "description": "The name of the approved note."},
             "finished": {"type": "boolean", "description": "false: a take-out or put-back stopped half way."},
-            "grew_back": {"type": "boolean", "description": "The same words stand in a source again."}
+            "grew_back": {"type": "boolean", "description": "The same words stand in a source again."},
+            "sent_to": {"$ref": "#/$defs/source", "description": "Only for an entry that was sent: the source whose file got it."}
           }
         }
       }

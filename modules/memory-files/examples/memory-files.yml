@@ -33,4 +33,6 @@ sources:
     kind: markdown_dir
     path: /home/example/notes
     glob: "**/*.md"
+    # what may be sent here (docs/take-out.md, "Send"); the file must exist
+    receives: {file: inbox.md, from: [session, agents]}
     exclude: ["*.archive-*.md", "*/.trash/*"]

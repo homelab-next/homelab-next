@@ -2,8 +2,8 @@
 summary: A feature module copied in part from AMNESIA reads memory kept as markdown files; it only marks, and a person approves every take-out.
 summary_of: outline:sha256:070a326b7b19b71f
 build: partly
-build_done: 6
-build_total: 10
+build_done: 7
+build_total: 11
 ---
 # ADR-0070: Memory kept as markdown files is read and tidied by a person
 
@@ -110,7 +110,7 @@ local, mode 0700, and never shipped.
 
 ### Status of the build (2026-12-29)
 
-One pull request per step; step 4 has three. Each is useful alone. Steps 1 to 5 are the small release; steps 6 to 8
+One pull request per step; step 4 has three. Each is useful alone. Steps 1 to 5 are the small release; steps 6 to 9
 are growth. "Operator" marks what a step needs from the operator first.
 
 | Step | State | What shows it works | Operator |
@@ -125,6 +125,7 @@ are growth. "Operator" marks what a step needs from the operator first.
 | 6. The broker's memory lane as a second source | Not built | refuses to run as an agent's user | the right to read it |
 | 7. Tracing a block to where it came from | Not built | tracing tests on made-up logs | may session logs be read, and kept how long |
 | 8. Calibration from real decisions; the question goes live only past its bar | Not built | a passed eval report | |
+| 9. Send to another source on the same machine | Built: [take-out](../../modules/memory-files/docs/take-out.md#send), command `send` and `note --send-to`; notes are printed, not filed; no real folder | tests on the made-up tree: refused without an approved note; the text is never missing from both files; put back restores both byte for byte | which sources may receive, and the first approval |
 
 ## Consequences
 
