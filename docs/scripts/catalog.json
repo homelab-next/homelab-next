@@ -160,6 +160,23 @@
     },
     {
       "exit": {
+        "0": "not run as a program; the usage plugin imports it"
+      },
+      "id": "agent-runtime-hermes-doing",
+      "inputs": "a model request's tool schemas and a call's arguments, handed over by the usage plugin",
+      "kind": "job",
+      "language": "python",
+      "outputs": "changed copies of both, and the words, returned to the plugin; nothing on stdout",
+      "owner": "platform",
+      "path": "modules/agent-runtime-hermes/runtime/plugin/hnx-usage/doing.py",
+      "purpose": "Give the tool schemas a model sees one optional argument, what the call is for in its own words, and take it out again before anything runs or judges the call.",
+      "status": "active",
+      "trigger": [
+        "script:agent-runtime-hermes-usage-plugin"
+      ]
+    },
+    {
+      "exit": {
         "0": "the release is installed and holds to the pins",
         "1": "a part did not match its pin, the bundle holds something it may not, or the release is not what its record says",
         "2": "usage error"

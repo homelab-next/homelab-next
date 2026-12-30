@@ -89,7 +89,7 @@ from . import appshell, webapp
 from .agents import boardpage
 from .release import ReleaseError
 from .render import render_html, shell_html, style_hash
-from .tls import CONNECTION_DEADLINE_S, HANDSHAKE_TIMEOUT_S, TLSSettings
+from .tls import CONNECTION_DEADLINE_S, HANDSHAKE_TIMEOUT_S, ServerTLSSettings, TLSSettings
 from .views import dumps, public_status, route_ceiling, withheld_route
 
 LOOPBACK = "127.0.0.1"  # no-raw-endpoint: allow the read-only console binds loopback by default
@@ -268,7 +268,7 @@ class BoundedHTTPServer(ThreadingHTTPServer):
         max_connections: int = DEFAULT_MAX_CONNECTIONS,
         max_per_client: int | None = None,
         deadline_s: float | None = None,
-        tls: TLSSettings | None = None,
+        tls: TLSSettings | ServerTLSSettings | None = None,
         clock: Callable[[], float] = time.monotonic,
     ):
         if max_connections < 1:
@@ -580,6 +580,8 @@ def make_server(
             f"refusing to bind {host}: the status console is loopback-only unless allow_remote "
             "is set (put the forward-auth proxy in front of it)"
         )
+    if isinstance(tls, ServerTLSSettings):
+        raise ValueError("the console needs client certificates: server-only TLS is the ingest's")
     if tls is not None and plain_http:
         raise ValueError("plain_http and tls are exclusive: choose one listener")
     if tls is None and not is_loopback(host) and not plain_http:

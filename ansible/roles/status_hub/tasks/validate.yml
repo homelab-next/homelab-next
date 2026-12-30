@@ -124,6 +124,13 @@
       - status_hub_ingest_senders | map(attribute='token_ref', default='') | unique | list | length == status_hub_ingest_senders | length
       - status_hub_ingest_senders | map(attribute='runtimes', default=[]) | flatten | map('string') | select('match', '^[a-z][a-z0-9-]{0,31}\Z') | list | length == status_hub_ingest_senders | map(attribute='runtimes', default=[]) | flatten | list | length
       - status_hub_ingest_senders | map('dict2items') | flatten | map(attribute='key') | difference(['name', 'token_ref', 'runtimes', 'detail']) | list | length == 0
+      - >-
+        status_hub_ingest_senders | map(attribute='detail', default=false) | map('string') | map('lower')
+        | reject('in', ['true', 'false', 'doing', 'yes', 'no']) | list | length == 0
+      # doing is a private text: it is kept only with the detail tier on
+      - >-
+        status_hub_ingest_senders | map(attribute='detail', default=false) | map('string')
+        | select('equalto', 'doing') | list | length == 0 or status_hub_detail | bool
       - status_hub_ingest_port | int > 1023 and status_hub_ingest_port | int < 65536
       - status_hub_ingest_bind_address is match('^[0-9a-f.:]+\Z') or status_hub_ingest_bind_address == 'localhost'
       - status_hub_ingest_bind_address not in ['0.0.0.0', '::']  # no-raw-endpoint: allow refused wildcards
@@ -131,12 +138,16 @@
       - status_hub_ingest_rate_per_min | int > 0
       - status_hub_ingest_bind_address in status_hub_loopback or status_hub_ingest_allowed_hosts | length > 0
       - status_hub_ingest_bind_address in status_hub_loopback or status_hub_tls | bool or status_hub_ingest_plain_http | bool
+      - status_hub_ingest_tls in ['', 'server']
+      - status_hub_ingest_tls != 'server' or (status_hub_tls | bool and not status_hub_ingest_plain_http | bool)
     fail_msg: >-
       status_hub: each push ingest sender needs a lower-case name (once), a token_ref that is also
-      listed in status_hub_secret_refs (and nobody else's), optional runtimes and detail; the port is
+      listed in status_hub_secret_refs (and nobody else's), optional runtimes and detail (true, false or "doing", which needs
+      status_hub_detail); the port is
       unprivileged, the bind address no wildcard, and off loopback the listener names the hosts senders
       address it by (status_hub_ingest_allowed_hosts) and serves TLS (the hub's
-      certificates) or the explicit opt-in status_hub_ingest_plain_http
+      certificates) or the explicit opt-in status_hub_ingest_plain_http. status_hub_ingest_tls is empty
+      or "server"; "server" needs the hub's certificate references and excludes status_hub_ingest_plain_http
   when: status_hub_ingest_senders | length > 0
 
 # The identity headers are trusted only from these hosts: never empty, never a wildcard or a range,

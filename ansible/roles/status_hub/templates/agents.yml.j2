@@ -4,7 +4,7 @@
 # private.trusted_proxies: status_hub_trusted_proxies, each resolved to its registry host name.
 {% set _senders = [] %}
 {% for s in status_hub_ingest_senders %}
-{% set _ = _senders.append({'name': s.name, 'token': s.token_ref, 'detail': s.detail | default(false) | bool}
+{% set _ = _senders.append({'name': s.name, 'token': s.token_ref, 'detail': 'doing' if s.detail | default(false) == 'doing' else s.detail | default(false) | bool}
                            | combine({'runtimes': s.runtimes} if s.runtimes | default([]) | length > 0 else {})) %}
 {% endfor %}
 {{ ({'agents_version': 1,

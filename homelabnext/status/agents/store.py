@@ -29,9 +29,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import threading
 import time
+import unicodedata
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
@@ -44,6 +46,7 @@ from homelabnext.agent.screen import Screener
 from ..model import parse_iso
 from .model import (
     DETAIL_TEXT,
+    DOING_MAX,
     Thresholds,
     derive_sessions,
     detail_problems,
@@ -104,6 +107,41 @@ class AddResult:
     accepted: list[dict[str, Any]] = field(default_factory=list)
 
 
+# ``doing`` is a short line in the model's own words, where a credential can stand with no key and
+# separator before it.  These run after the screener, on that line only; they may take more than
+# a secret, which costs a few words of a reason.
+_SPOKEN = tuple(
+    re.compile(p, re.A)
+    for p in (
+        # "with password Hunter2x", "the pass is correct-horse", "api key 9f86...": a value that is
+        # not a plain word (a plain word, or a CamelCase alert name, stays)
+        r"(?i:\b(?:password|passwd|pwd|passphrase|pass|pw|secret|token|key)(?:\s+is)?\s+)"
+        r"(?P<v>(?=[A-Za-z]*[^A-Za-z\s\[\]])[^\s\[\]]*[^\s\[\].,;:])",
+        r"(?<![\w-])-p\s*(?P<v>(?=\S*[A-Za-z])(?=\S*[^A-Za-z\s])[^\s\[\]]{4,})",
+        r"(?<![\w-])(?:-u|--user)[\s=]+[^\s:]+:(?P<v>[^\s\[\]]+)",
+        # "admin/<password>": the word after a login name, when it is more than letters
+        r"(?i:(?<![\w/.-])(?:admin|root|user))/"
+        r"(?P<v>(?=[^\s/]*[0-9!@#$%^&*])(?=[^\s/]*[A-Za-z])[^\s/\[\]]{6,})",
+        r"(?P<v>(?<![0-9A-Fa-f])[0-9A-Fa-f]{32,}(?![0-9A-Fa-f]))",
+        # base64-like: upper, lower and digit in one run of 20 or more
+        r"(?<![A-Za-z0-9+/_=-])(?=[A-Za-z0-9+/_=-]*?[a-z])(?=[A-Za-z0-9+/_=-]*?[A-Z])"
+        r"(?=[A-Za-z0-9+/_=-]*?[0-9])(?P<v>[A-Za-z0-9+/_=-]{20,})",
+    )
+)
+
+
+def _one_line(text: str) -> str:
+    """One line with no control or format characters, NFKC: what the screen reads is what shows."""
+    kept = []
+    for c in text:
+        kind = unicodedata.category(c)
+        if kind in ("Cc", "Zl", "Zp"):
+            kept.append(" ")
+        elif not kind.startswith("C"):
+            kept.append(c)
+    return " ".join(unicodedata.normalize("NFKC", "".join(kept)).split())
+
+
 class Redactor:
     """The screener settings of one store: secrets always, personal data on request."""
 
@@ -128,9 +166,21 @@ class Redactor:
                 text = text[:cap]
             return text
 
+        spoken = 0
         for k in DETAIL_TEXT:
             if isinstance(out.get(k), str):
                 out[k] = clean(out[k], k, k)
+        if isinstance(out.get("doing"), str):
+            text = self._screen(screener, _one_line(out["doing"]))
+            for rx in _SPOKEN:
+                text, n = rx.subn(
+                    lambda m: m.group(0)[: m.start("v") - m.start()] + "[REDACTED]", text
+                )
+                spoken += n
+            if len(text) > DOING_MAX:
+                truncated.append("doing")
+                text = text[:DOING_MAX]
+            out["doing"] = text
         if isinstance(out.get("approval"), Mapping):
             appr = dict(out["approval"])
             if isinstance(appr.get("payload"), str):
@@ -138,7 +188,10 @@ class Redactor:
             out["approval"] = appr
         if truncated:
             out["truncated"] = truncated
-        out["redactions"] = dict(sorted(screener.redactions.items()))
+        counts = dict(screener.redactions)
+        if spoken:
+            counts["secret"] = counts.get("secret", 0) + spoken
+        out["redactions"] = dict(sorted(counts.items()))
         return out
 
     def summary(self, doc: Mapping[str, Any]) -> dict[str, Any]:
@@ -467,6 +520,24 @@ class ActivityStore:
         with self._reading() as db:
             rows = db.execute(f"SELECT event_id, doc FROM detail WHERE event_id IN ({marks})", ids)
             return {r[0]: json.loads(r[1]) for r in rows}
+
+    def doing(self, session_ids: Iterable[str]) -> dict[str, str]:
+        """event_id -> what the agent said it was doing with that call, for these sessions (the
+        screened text and no other detail field; callers: the signed-in private view only)."""
+        ids = sorted(set(session_ids))
+        out: dict[str, str] = {}
+        with self._reading() as db:
+            for i in range(0, len(ids), 500):
+                chunk = ids[i : i + 500]
+                marks = ",".join("?" * len(chunk))
+                rows = db.execute(
+                    f"SELECT event_id, doc FROM detail WHERE session_id IN ({marks})", chunk
+                )
+                for event_id, doc in rows:
+                    text = json.loads(doc).get("doing")
+                    if isinstance(text, str) and text:
+                        out[event_id] = text
+        return out
 
     def details(self, session: str) -> dict[str, dict[str, Any]]:
         """event_id -> detail for one session (callers: the authorized private view only)."""
