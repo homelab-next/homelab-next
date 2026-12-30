@@ -170,6 +170,36 @@ def test_the_package_is_installed_without_recommends():
     assert all(a.get("install_recommends") is False for a in apt)
 
 
+@pytest.mark.static
+def test_a_start_that_fails_before_the_host_has_its_address_is_tried_again():
+    """The package's unit gives up after five starts within a second; an address on a wireless link comes later."""
+    import configparser
+    import pathlib
+
+    import yaml
+
+    role = pathlib.Path(__file__).resolve().parents[2] / "ansible/roles/node_exporter"
+    tasks = yaml.safe_load((role / "tasks/main.yml").read_text())
+    names = [next((m for m in t if m.startswith("ansible.builtin.")), "") for t in tasks]
+    drop = next(
+        t["ansible.builtin.copy"]
+        for t in tasks
+        if t.get("ansible.builtin.copy", {})
+        .get("dest", "")
+        .endswith(".service.d/10-hnx-retry.conf")
+    )
+    unit = configparser.ConfigParser()
+    unit.optionxform = str
+    unit.read_string(drop["content"])
+    assert (
+        unit["Unit"]["StartLimitIntervalSec"] == "0"
+    )  # never "start request repeated too quickly"
+    assert unit["Service"]["Restart"] == "on-failure" and int(unit["Service"]["RestartSec"]) >= 1
+    # in place before the package starts the service, and read before the role starts it
+    assert names.index("ansible.builtin.copy") < names.index("ansible.builtin.apt")
+    assert tasks[-1]["ansible.builtin.systemd_service"]["daemon_reload"] is True
+
+
 def test_a_textfile_directory_turns_the_collector_on_and_empty_keeps_it_off(tmp_path):
     v = _vars(tmp_path, node_exporter_textfile_dir=str(tmp_path / "tf"))
     r = run_role(tmp_path, "node_exporter", "config", v)
