@@ -82,6 +82,11 @@ or changes the run. ``--activity-allow-plain-http`` opts in to an ``http://`` UR
 the hub's certificate and name are always checked, against the machine's trust store or, with
 ``--activity-ca-file FILE``, against that CA alone.
 
+``--activity-doing-agents NAME[,NAME...]`` (default none) lists the agents (profile keys) whose
+model may say in one optional ``doing`` argument what it is doing with a tool call (the usage
+plugin, ``plugin/hnx-usage/doing.py``). The text goes to the hub's private detail tier and only
+over ``https://``. For every other agent the model's requests are unchanged.
+
 ``--no-usage-plugin`` runs the runtime as upstream ships it. Its only usage report is one total
 per run, written by a one-shot mode that takes the prompt in argv, which the contract forbids; so
 the stream then holds no call record and no typed ending at all. The module's conformance run
@@ -238,6 +243,12 @@ def start_activity(argv: list[str], plugin_dir: str, spec: dict[str, Any], run_d
         return sender
     except Exception:
         return None
+
+
+def doing_on(agents: str | None, spec: dict[str, Any]) -> bool:
+    """Whether this run's agent is one of those the deploy named for ``doing``."""
+    key = spec.get("agent_key")
+    return bool(key) and key in [a.strip() for a in (agents or "").split(",")]
 
 
 def refuse(why: str) -> int:
@@ -619,6 +630,8 @@ def main(argv: list[str]) -> int:
         sender = start_activity(argv, plugin_dir, spec, run_dir)
         if sender is not None and use_plugin:
             env["HNX_ACTIVITY_SPOOL"] = "1"
+            if doing_on(opt("--activity-doing-agents"), spec):
+                env["HNX_ACTIVITY_DOING"] = "1"
         # how the plugin turns the runtime's name for a tool back into (server id, tool)
         with open(tool_map, "w", encoding="utf-8") as f:
             json.dump({tool_prefix(s): s for s in wanted}, f)
@@ -691,7 +704,12 @@ def main(argv: list[str]) -> int:
                 sender.close()
                 print(
                     f"activity: sent {sender.sent}, dropped {sender.dropped}, "
-                    f"failed posts {sender.failed_posts}",
+                    f"failed posts {sender.failed_posts}"
+                    + (
+                        f", doing withheld (not https) {sender.doing_withheld}"
+                        if sender.doing_withheld
+                        else ""
+                    ),
                     file=sys.stderr,
                 )
         _stop_gateway(home)

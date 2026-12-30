@@ -594,7 +594,7 @@ decision: ADR-0013 "Stage 1b".
 | Tier | Schema | Holds | Where it goes |
 |---|---|---|---|
 | summary | `schemas/status/agent_activity.schema.json` | `event_id`, `session_id`, `parent_session_id`, `runtime`, `surface` (local, cloud), `host`, `project`, `model`, `agent`, `engine` (claude, local, codex), `workflow` (`run`, `lane`, `role`, `lens`, `phase`), `time`, `kind`, `tool` (name only), `outcome`, `tokens_in`, `tokens_out`, `cost_usd`, `has_detail` | stored at `red`; the hub pages, `status.json` (`agents`) and CSV/JSONL export show only what their release transforms keep (`host`, `project`, `model`, `engine` and `workflow` are withdrawn: [TLP ceilings and release transforms](#tlp-ceilings-and-release-transforms)); the bus (`homelabnext.agent.activity`) carries all of it, unreleased, so the bus is a `red` reader until its egress check exists ([modules](modules/egress.md#egress-points-adr-0033-decision-13)) |
-| detail | `schemas/status/agent_activity_detail.schema.json` | `prompt`, `command`, `tool_input`, `tool_output`, `error`, `approval` (`decision`, `payload`), plus `truncated` and `redactions` set by the hub | the activity store and the private pages; never the bus, never `status.json` |
+| detail | `schemas/status/agent_activity_detail.schema.json` | `prompt`, `command`, `tool_input`, `tool_output`, `error`, `approval` (`decision`, `payload`), `doing` (one line, 80 characters), plus `truncated` and `redactions` set by the hub | the activity store and the private pages; never the bus, never `status.json` |
 
 Both schemas are closed: a summary event that carries a detail field is refused everywhere
 (ingest, spool, store, bus).
@@ -657,7 +657,8 @@ sender's `runtimes`, a session another sender or a local source started, an even
 stored for another session or sender: what is stored decides ownership), 409 a second, different
 detail for an event (a detail is written once; the same one again is a retry), 200 `{added,
 duplicates, details, detail_dropped}`. A sender with `detail: false` has its details dropped and
-its summaries' `has_detail` cleared. Before any of that the listener bounds its peers: each read
+its summaries' `has_detail` cleared. A sender with `detail: doing` may send `doing` in a detail record
+and nothing else: a batch with any other key in one is refused whole (422) and counted. Before any of that the listener bounds its peers: each read
 must complete within 30 s (as the console's), and so must the whole request -- a deadline that
 shuts the socket however slowly the peer drips headers in -- and at most 32 connections are
 served at once (the console: 64), at most 4 from one client address (`--max-per-client`; behind a
@@ -674,7 +675,7 @@ only).
 
 Every run of the agent runner (`modules/agent-runtime-hermes`, started per job by the orchestration
 controller) can report itself to this ingest, so the Agents page shows each running agent with its state
-and current step. It is **summary tier only** (`detail: false` on its sender): names, kinds, outcomes and
+and current step. It is **summary tier only** (`detail: false` on its sender, or `doing`, below): names, kinds, outcomes and
 token counts, never a prompt, a tool's input or output.
 
 | Who | Sends |
@@ -718,6 +719,25 @@ hub and the body's URL together: a report sent in between is dropped and counted
 off loopback the ingest serves TLS with client certificates when the hub has them, or plain HTTP by the
 explicit opt-in `status_hub_ingest_plain_http` (and then `--activity-allow-plain-http` on the body: the
 token crosses the network in clear).
+
+**What an agent says it is doing** (off by default). With `--activity-doing-agents NAME[,NAME...]`
+(agent keys), a named agent's model is offered one optional argument on each tool call, `doing`:
+at most 80 characters on what the call is for. The runner takes it out before the tool, its
+approval check and the loop guard see the arguments, so the tool gets what it would have got.
+Every other agent's requests are unchanged. A tool that has a `doing` of its own, or whose
+arguments are not a closed set of named properties, is not offered one.
+
+The line goes to the hub as a detail record, on an `https` `--activity-url` only; over plain http
+it is left out and counted on the runner's last line. It needs `detail: true` on the hub and
+`detail: doing` on the sender. The hub screens it for passwords and keys and cuts it before it is
+stored. It is in no export, `status.json` or bus event and on no agent page;
+`ActivityStore.doing(session_ids)` is the one way to read it. The screen reads patterns: a
+password that is a plain word with no label before it is not caught.
+
+The line is also in two places on the runner's host, unscreened: the run directory's
+`activity.jsonl`, and the run's own conversation (which the model sees again, and which goes to
+the gateway with every later request; the runtime's temporary home is removed at the run's end).
+Usage records and the trace export hold no arguments.
 
 ### The Claude Code hook
 

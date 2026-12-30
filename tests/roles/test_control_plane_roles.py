@@ -832,6 +832,20 @@ def test_status_hub_refuses_a_systemd_that_would_ignore_the_process_view(tmp_pat
     assert not (tmp_path / "etc").exists()
 
 
+def test_status_hub_sender_may_be_limited_to_the_words_of_a_tool_call(tmp_path):
+    one = INGEST["status_hub_ingest_senders"][0]
+    words = {**INGEST, "status_hub_detail": True,
+             "status_hub_ingest_senders": [{**one, "detail": "doing"}]}  # fmt: skip
+    agents = yaml.safe_load(_render(tmp_path, "status_hub", words)["agents.yml"])
+    assert agents["ingest"]["senders"][0]["detail"] == "doing" and agents["detail"] is True
+    for bad in (
+        {**words, "status_hub_detail": False},
+        {**words, "status_hub_ingest_senders": [{**one, "detail": "all"}]},
+    ):
+        r = run_role(tmp_path, "status_hub", "validate", bad)
+        assert r.returncode != 0, r.stdout
+
+
 def test_status_hub_push_ingest_refuses_bad_inputs(tmp_path):
     ok = INGEST["status_hub_ingest_senders"][0]
     _refusals(tmp_path, "status_hub", INGEST, [

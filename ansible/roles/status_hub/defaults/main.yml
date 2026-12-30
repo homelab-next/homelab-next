@@ -52,7 +52,8 @@ status_hub_health_client_name: ""
 status_hub_secret_refs: []
 # The push ingest (docs/status.md "Push ingest"): a second listener, `hnx status ingest`, on which agents
 # that are not on the hub's host report their sessions. Off while status_hub_ingest_senders is empty.
-# Each sender: {name, token_ref, runtimes (optional), detail (default false: summary tier only)}; the
+# Each sender: {name, token_ref, runtimes (optional), detail (default false: summary tier only; "doing": also the agent's own short words for a tool call and
+# no other detail, which needs status_hub_detail: true)}; the
 # token_ref is a secret: reference that must also be in status_hub_secret_refs (the unit reads it at run
 # time). The listener binds status_hub_ingest_bind_address (default: the hub's) and serves plain HTTP only
 # with the explicit opt-in status_hub_ingest_plain_http (the sender's bearer token then crosses the network in

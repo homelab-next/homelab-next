@@ -38,6 +38,12 @@ so a peer that only connects, or drips, cannot pin the hub's threads or descript
 every slot.  Behind a proxy every request arrives from the proxy's address: raise
 ``max_per_client`` to the proxy's own connection limit, or set it to ``max_connections``.
 
+A sender configured with ``detail: doing`` may send one private text and nothing else: a detail
+record with any key besides ``event_id``, ``session_id``, ``time`` and ``doing`` (a prompt, a
+command, a tool's input or output, an error, an approval) has the whole request refused (``422``),
+counted in the server's ``detail_refused`` and logged by count, never by content.  Its summaries'
+``has_detail`` is cleared: the text is no event detail for the console's pages.
+
 Accepted records go through :meth:`ActivityStore.add` (redact, cap, store) with
 ``via = push:<sender>``.  A sender configured with ``detail: false`` has its detail records
 dropped (counted) and its summaries' ``has_detail`` cleared.  ``publish`` (optional) receives
@@ -62,6 +68,7 @@ from homelabnext._http import content_length, is_loopback
 from ..serve import LOOPBACK, LOOPBACK_NAMES, BoundedHTTPServer, host_allowed
 from ..tls import ServerTLSSettings, TLSSettings
 from .config import IngestSettings, Sender
+from .model import DOING_KEYS
 from .store import ActivityError, ActivityOwnershipError, ActivityStore
 
 PATH = "/ingest/agent-activity"
@@ -111,6 +118,15 @@ def sender_for(authorization: str | None, senders: Iterable[Sender]) -> Sender |
         if hmac.compare_digest(token, s.token.encode()) and token:
             found = s
     return found
+
+
+def beyond_doing(body: Any, sender: Sender) -> int:
+    """How many detail records of ``body`` hold something a ``detail: doing`` sender may not send
+    (0 for any other sender; a body of another shape is :func:`check_batch`'s to refuse)."""
+    detail = body.get("detail") if isinstance(body, Mapping) else None
+    if sender.detail != "doing" or not isinstance(detail, list):
+        return 0
+    return sum(1 for d in detail if not (isinstance(d, Mapping) and set(d) == DOING_KEYS))
 
 
 def check_batch(
@@ -270,6 +286,7 @@ def make_ingest_server(
             "tokens and detail cross the network in clear"
         )
     allowed = LOOPBACK_NAMES | extra
+    counting = threading.Lock()
     limiter = RateLimiter(settings.rate_per_min, clock)
 
     class Handler(BaseHTTPRequestHandler):
@@ -325,12 +342,23 @@ def make_ingest_server(
                 body = json.loads(raw.decode("utf-8"))
             except (UnicodeDecodeError, ValueError):
                 return self._deny(400, "body is not JSON")
+            refused = beyond_doing(body, sender)
+            if refused:
+                with counting:
+                    self.server.detail_refused += refused
+                _log.warning(
+                    "agent ingest refused sender %s: %d detail record(s) with more than doing",
+                    sender.name,
+                    refused,
+                )
+                return self._deny(422, "refused", ["this sender's detail records hold doing only"])
             code, problems = check_batch(body, store, settings, sender)
             if code != 200:
                 return self._deny(code, "refused", problems)
             summaries = body.get("summary", [])
             details = body.get("detail", []) if sender.detail else []
-            if not sender.detail:  # its details are dropped here, so none exists for these
+            # its details are dropped here, or are no event detail: none to link to
+            if sender.detail in (False, "doing"):
                 summaries = [{**s, "has_detail": False} if s.get("has_detail") else s
                              for s in summaries]  # fmt: skip
             try:  # ownership again, inside the write: a racing batch cannot take a session
@@ -363,7 +391,7 @@ def make_ingest_server(
         def log_message(self, *a: Any) -> None:
             pass
 
-    return BoundedHTTPServer(
+    server = BoundedHTTPServer(
         (host, port),
         Handler,
         max_connections=max_connections,
@@ -371,3 +399,5 @@ def make_ingest_server(
         deadline_s=timeout_s,
         tls=tls,
     )
+    server.detail_refused = 0  # records a ``detail: doing`` sender may not send
+    return server

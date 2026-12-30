@@ -233,7 +233,7 @@ argument_specs:
       status_hub_ingest_senders: &ingsenders
         type: list
         elements: dict
-        description: "The push ingest's senders (agents that report from other hosts): each {name, token_ref (a secret: reference also in status_hub_secret_refs), runtimes (optional), detail (default false: summary tier only)}. Empty: no ingest listener."
+        description: "The push ingest's senders (agents that report from other hosts): each {name, token_ref (a secret: reference also in status_hub_secret_refs), runtimes (optional), detail (default false: summary tier only; \"doing\": also the agent's own words for a tool call and no other detail, with status_hub_detail on)}. Empty: no ingest listener."
         default: []
       status_hub_ingest_port: &ingport
         type: int
