@@ -1343,12 +1343,14 @@ jobs:
           /usr/bin/sudo /usr/bin/python3 -I "$pol/go_test_policy.py" \
             --declared-tests "$res/go-test-files.txt" | /usr/bin/sudo tee "$res/go-tested.txt" > /dev/null
           status=0
+          # -timeout is per package (the whole run takes under 3 minutes): a test that hangs, like one whose failed
+          # assertion left its stalled server waiting, is stopped and named after 5 minutes, not after go's own 10
           # root opens the stream file, then drops to the runner user, which cannot sudo from there
           /usr/bin/sudo env "PATH=$PATH" "HOME=$HOME" \
             "GOFLAGS=$GOFLAGS" "GOTOOLCHAIN=$GOTOOLCHAIN" "GOWORK=$GOWORK" \
             unshare --net -- \
             sh -c 'ip link set lo up && exec setpriv --no-new-privs --reuid="$1" --regid="$2" \
-              --clear-groups -- go test -race -shuffle=on -count=1 -json ./... > "$3"' \
+              --clear-groups -- go test -race -shuffle=on -count=1 -timeout=5m -json ./... > "$3"' \
             sh "$(id -u)" "$(id -g)" "$out" || status=$?
           # go test exits 1 on a quarantined failure too: the policy tool judges the stream and
           # go's own exit status together (any other status, or a 1 the stream does not explain,
