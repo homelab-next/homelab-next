@@ -1304,7 +1304,7 @@ The list says "... was sent" only when the ledger of "Send an agent" (below) sho
 failure, and "No agent on record there" otherwise. It never says that something was repaired. Agents
 started any other way are not seen (the cards below show the agents that report to the hub).
 
-**The scheduled agents (`agent_cards`, `agent_tools`).** With `agent_cards` in the layout the page shows the scheduled agents beside the map (under it on a
+**The scheduled agents (`agent_cards`, `agent_tools`, `agent_tool_words`).** With `agent_cards` in the layout the page shows the scheduled agents beside the map (under it on a
 phone). Without the key the page is the one described above, byte for byte: removing it and
 restarting the hub switches this part off and leaves the lights as they are.
 
@@ -1318,6 +1318,8 @@ agent_cards:
       - {name: example-watcher, job: "Are the services up?"}   # at most 70 characters
 agent_tools:              # tool server, or <server>/<tool> for one tool of it (which wins)
   metrics-read: {program: Prometheus, machine: app-01}
+agent_tool_words:         # plain words for what a tool does, keyed as agent_tools
+  metrics-read/query: Reading the metrics   # one line, at most 70 characters
 ```
 
 **Nothing new is collected.** The agents are those of the hub's own agent list: the same activity
@@ -1328,11 +1330,15 @@ prompt, command, tool input or output is read.
 - A card has two places. Working agents come first, the newest first, then the most recently active.
   Working agents that do not fit are counted ("3 working, 1 not shown"). A place says the agent's
   job, what it is doing, the machine and program of its latest tool call, and its name. An agent that
-  is not working is dimmed and its step is marked "Last" (with "failed", "stuck" or "waiting" where
-  its session is in that state). An agent that never reported says "What it's doing isn't recorded".
+  is not working is dimmed. One that is stuck or waiting keeps its step, marked "Last, stuck" or
+  "Last, waiting". Any other says when its session was last heard from instead of a step: "Finished
+  12 min ago", or "Failed 12 min ago" where it ended in an error ("just now" under a minute, then
+  minutes, hours and, from two days, days). An agent that never reported says "What it's doing isn't
+  recorded".
 - The doing line is the agent's own words for exactly the call it is making, when there are any; else
-  "Using <program>, reason not recorded". A tool that is not in `agent_tools` says "machine not
-  known" and gets no badge.
+  the words `agent_tool_words` has for that call's tool (`<server>/<tool>` before `<server>`); else
+  "Using <program>, reason not recorded". The words are looked up by the tool's name alone: no
+  argument is read. A tool that is not in `agent_tools` says "machine not known" and gets no badge.
 - A working agent puts a badge in its card's colour at the machine of its tool, with a line from the
   card; several of one card at one machine are one badge with a number. The middle of the circle says
   "N of M working".

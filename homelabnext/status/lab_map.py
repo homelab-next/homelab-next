@@ -103,6 +103,7 @@ class Layout:
     notes: tuple[Mapping[str, str], ...] = ()
     cards: tuple[AG.Card, ...] = ()  # none: no scheduled agents on the page
     tools: Mapping[str, AG.Tool] = field(default_factory=dict)
+    tool_words: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def machines(self) -> list[Machine]:
@@ -150,9 +151,10 @@ def load_layout(path: str | Path) -> Layout:
     )
     try:
         cards, tools = AG.cards_of(doc, [m.name for m in layout.machines])
+        tool_words = AG.words_of(doc)
     except ValueError as exc:
         raise LayoutError(str(exc)) from None
-    layout = replace(layout, cards=cards, tools=tools)
+    layout = replace(layout, cards=cards, tools=tools, tool_words=tool_words)
     names = [m.name for m in layout.machines]
     if twice := sorted({n for n in names if names.count(n) > 1}):
         raise LayoutError(f"a machine is in it more than once: {', '.join(twice)}")
@@ -351,7 +353,12 @@ class LabMapSite:
             if token != self._events[0]:  # read again only after a write, or a minute on
                 self._events = (token, store.events(limit=None))
             return AG.read(
-                store, self._events[1], self.agents.clock(), self.layout.cards, self.layout.tools
+                store,
+                self._events[1],
+                self.agents.clock(),
+                self.layout.cards,
+                self.layout.tools,
+                self.layout.tool_words,
             )
         except Exception as exc:
             print(
