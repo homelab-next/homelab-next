@@ -2,8 +2,9 @@
 # `page`: entries and their text, for one request
 
 The one command of [memory-files](../README.md) that prints the text of memory. It is made to be
-the forced command of one SSH key, so that a status hub can ask for a page of entries. No hub page
-reads it yet, and the operator has not decided that one will
+the forced command of one SSH key, so that a status hub can ask for a page of entries. The hub has
+[a page](../../../docs/status.md#the-memory-page) for such an answer, off by default; the helper that
+would ask over SSH is not built, and the operator has not decided to switch it on
 ([ADR-0070](../../../docs/adr/0070-memory-kept-as-markdown-files-is-read-and-tidied-by-a-person.md)).
 
 ```sh

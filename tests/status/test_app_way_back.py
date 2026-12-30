@@ -28,6 +28,7 @@ from homelabnext.status.lab_map import CSP as LAB_MAP_CSP
 from homelabnext.status.lab_map import LabMapSite
 from homelabnext.status.maps import MapSite
 from homelabnext.status.maps.pages import MAP_ROUTES
+from homelabnext.status.memory_page import MemorySite
 from homelabnext.status.model import sources_from_registry
 from homelabnext.status.person_store import PersonStore
 from homelabnext.status.render import render_html, style_hash, write
@@ -100,6 +101,7 @@ def _rig(tmp_path_factory, **kw):
             settings=SettingsSite(
                 approvals, PersonStore(tmp / "p.sqlite", clock=clock), views, mode="off"
             ),
+            memory=MemorySite(approvals, tmp / "no-reader.sock"),
             **sites,
         )
 

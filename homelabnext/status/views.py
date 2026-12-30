@@ -202,9 +202,9 @@ AGENT_ROUTES = ("/agents", "/agents/session", "/activity", "/activity.csv", "/ac
 #: pages.  Their ceiling is :data:`PUBLIC_CEILING`, for every viewer
 RELEASED_ROUTES = ("/", "/index.html", "/status.json", *AGENT_ROUTES)
 #: the private tier (the detail pages and the access log) and the broker Approvals page with its
-#: one ``POST``, and the message settings with theirs: served only through the trusted front door;
-#: this route or below it
-PRIVATE_ROUTES = ("/private", "/approvals", "/settings")
+#: one ``POST``, the message settings with theirs, and the memory page (approver group, no
+#: ``POST``): served only through the trusted front door; this route or below it
+PRIVATE_ROUTES = ("/private", "/approvals", "/settings", "/memory")
 
 
 def route_ceiling(route: str) -> tlp.Label | None:
