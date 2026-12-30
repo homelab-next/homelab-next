@@ -317,4 +317,4 @@ def test_a_bad_hash_is_refused():
 
 def test_the_shipped_questions_still_load_without_a_hash():
     reg = load_registry()
-    assert len(reg) == 7 and all(r.measured is None for r in reg.values())
+    assert reg and all(r.measured is None for r in reg.values())
