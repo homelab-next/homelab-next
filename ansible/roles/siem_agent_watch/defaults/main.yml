@@ -5,7 +5,9 @@
 # real-time watches on what an intruder edits to stay (ssh, pam, sudo, audit rules, cron) and
 # scheduled watches on locally installed code. /etc/default is in real time for the variables a service is started with (a
 # library path there changes what the service loads).
-siem_agent_watch_fim_realtime_paths: [/etc/ssh, /etc/pam.d, /etc/sudoers.d, /etc/audit/rules.d, /etc/cron.d, /etc/systemd/system, /etc/profile.d, /var/spool/cron/crontabs, /etc/default]
+# /etc/udev/rules.d (a rule there can start a program when a device appears) and /etc/modules-load.d (kernel modules loaded at
+# boot) are in real time too: both outlive a restart, and a file put there and taken away again is never seen by a scheduled scan.
+siem_agent_watch_fim_realtime_paths: [/etc/ssh, /etc/pam.d, /etc/sudoers.d, /etc/audit/rules.d, /etc/cron.d, /etc/systemd/system, /etc/profile.d, /var/spool/cron/crontabs, /etc/default, /etc/udev/rules.d, /etc/modules-load.d]
 # Folders one host or group adds to the list above (a list variable replaces the default, so adding one folder there would
 # mean repeating them all): the upload folder of a web application, for example.
 siem_agent_watch_fim_realtime_extra_paths: []

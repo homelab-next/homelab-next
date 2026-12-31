@@ -93,6 +93,8 @@ def test_fim_paths_and_the_audit_log_are_written_once(tmp_path):
         "/etc/profile.d",
         "/var/spool/cron/crontabs",
         "/etc/default",
+        "/etc/udev/rules.d",
+        "/etc/modules-load.d",
     ]
     assert [i.text for i in root.iter("ignore")] == IGNORED
     assert all(i.get("type") == "sregex" for i in root.iter("ignore"))
@@ -136,7 +138,12 @@ def test_a_host_adds_a_folder_without_repeating_the_defaults(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     root = managed(Path(v["siem_agent_watch_config_file"]))
     real = [d.text for d in root.iter("directories") if d.get("realtime") == "yes"]
-    assert real[-1] == "/srv/app/uploads" and "/etc/ssh" in real and len(real) == 12
+    d = yaml.safe_load((ROLES / ROLE / "defaults" / "main.yml").read_text())
+    usual = len(d["siem_agent_watch_fim_realtime_paths"]) + len(
+        d["siem_agent_watch_fim_account_roots"]
+    )
+    assert real[-1] == "/srv/app/uploads" and "/etc/ssh" in real
+    assert len(real) == usual + 1
 
 
 def test_only_the_named_account_files_are_watched_under_the_homes(tmp_path):
