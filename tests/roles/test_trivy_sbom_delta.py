@@ -185,5 +185,11 @@ def test_the_scan_script_says_when_it_could_not_ask_the_engine(tmp_path, engine_
         (fakes / engine).write_text(f"#!/bin/sh\nexit {engine_rc}\n")
         (fakes / engine).chmod(0o755)
     env = {"PATH": f"{fakes}:/usr/bin:/bin"}
-    subprocess.run([str(tmp_path / "bin" / "scan")], env=env, check=True)
-    assert (tmp_path / "state" / "images" / "unlisted").exists() is not listed
+    done = subprocess.run(
+        [str(tmp_path / "bin" / "scan")], env=env, check=True, capture_output=True, text=True
+    )
+    state = tmp_path / "state"
+    assert (state / "images" / "unlisted").exists() is not listed
+    # the service fails the job on a last-run that is not 0: images nobody looked at are no good scan
+    assert (state / "last-run").read_text().strip() == ("0" if listed else "1")
+    assert ("docker could not list its containers" in done.stderr) is not listed

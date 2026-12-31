@@ -81,8 +81,12 @@ scan_machine $OPTS --format cyclonedx --output "$STATE/sbom.cdx.json" || rc=$?
 {% if trivy_scan_containers | bool %}
 for engine in docker podman; do
   command -v "$engine" > /dev/null 2>&1 || continue
-  # an engine that cannot be asked is not "no images run": say so, the package comparison then keeps its lists
-  running=$("$engine" ps --format '{% raw %}{{.Image}}{% endraw %}' 2>/dev/null) || { echo "$engine" >> "$STATE/images/unlisted"; continue; }
+  # an engine that cannot be asked is not "no images run": the job fails, the sender names it, the package comparison keeps its lists
+  running=$("$engine" ps --format '{% raw %}{{.Image}}{% endraw %}') || {
+    echo "trivy-scan: $engine could not list its containers: their images were not scanned" >&2
+    echo "$engine" >> "$STATE/images/unlisted"
+    continue
+  }
   printf '%s\n' "$running" | sort -u | while read -r image; do
     [ -n "$image" ] || continue
     out="$STATE/images/$(printf '%s' "$image" | tr -c 'A-Za-z0-9._-' '_').json"
@@ -90,7 +94,7 @@ for engine in docker podman; do
     {{ trivy_cli | quote }} image $OPTS --scanners vuln --format json --output "$out" "$image" || echo "$image" >> "$STATE/images/failed"
   done
 done
-[ -e "$STATE/images/failed" ] && rc=1
+[ -e "$STATE/images/failed" ] || [ -e "$STATE/images/unlisted" ] && rc=1
 {% endif %}
 # a last-run that could not be written (a full disk) would leave yesterday's 0 for the service to read
 echo "$rc" > "$STATE/last-run.tmp" && mv "$STATE/last-run.tmp" "$STATE/last-run" || exit 1
