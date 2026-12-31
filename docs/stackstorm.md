@@ -1,6 +1,6 @@
 ---
 summary: 'StackStorm decides when workflow packs run: ownership, pack mapping, lookup tables, automations, approved requests, CTI schedules and watches, shadow, secrets.'
-summary_of: outline:sha256:41b0d0910bc48a1b
+summary_of: outline:sha256:c6486275dd5f89b1
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # StackStorm: when workflow packs run
@@ -199,6 +199,7 @@ keep (too many of this caller wait already) ends `denied` with that reason.
 | D05 | `alert-case` | `homelabnext.ops.alert.firing` from `svc:metrics` with severity `critical` | `case.open` with the alert's reference and severity: the handler asks the metrics service whether that alert fires and opens one alert in the case store while none is open for it ([broker](broker.md#opening-a-case-from-a-metrics-alert-caseopen)); pinned, and bound by the site, in shadow first, with `coalesce: {key: $event.data.alert_ref, window_s: 600}` (never longer than 900: the alert can be closed after that) | a person remembering an alert that rang and stopped |
 | D06 | `alert-case-follow-up` | `homelabnext.schedule.fired`, schedule `alert-case-follow-up`, `*/15 * * * *` (UTC) | `case.open` with `follow_up: true` and nothing else: the handler closes the alerts D05 opened that have stopped firing, each only when its name is on the site's list (`self_ending`) and no other account has touched it ([broker](broker.md#opening-a-case-from-a-metrics-alert-caseopen)). D05 goes live only together with it | nothing |
 | D07 | `patch-report-followup` | `homelabnext.agent.job.accepted` from the controller (the same sources as N02) with `agent_key` = `j66-patch-manager`, real lane only, verdict `no-page` | `agent.job.submit` of one `pm-agent` job at priority 80, the event id as idempotency key, with a fixed task: read the newest patch report and file at most one proposal; one job per 20 hours | a person reading the report and putting its proposals on the board |
+| D08 | `act-finding-request` | `homelabnext.agent.job.accepted` from the controller (the same sources as N02) with `agent_key` = `alert-triage`, real lane only, verdict `page` | `agent.job.submit` of one `host-health` job at priority 60, the event id as idempotency key, with a fixed task: read the newest alert finding and file at most one repair request; one job per hour | a person reading the finding and writing the request |
 
 **Acceptance packs (N02, N04).** The orchestration controller's acceptance verifier
 (`docs/orchestration-controller.md`, "Acceptance") publishes `homelabnext.agent.job.accepted` or
@@ -453,6 +454,31 @@ rule goes live.
 `st2-agent-job-accepted`, the same one as N02's and D04's.
 
 It ships in shadow (`mode: shadow`, rule D07 in `workflows/stackstorm.yml`).
+
+## From a finding that says act to one request (D08)
+
+An `alert-triage` finding whose verdict is `page` tells a person to act, and then only sits in its
+folder. D08 (`act-finding-request`) queues one `host-health` job after such an accepted real-lane run,
+which files at most one request in the records' `proposed/` lane. A person approves or denies it; the
+rule repairs nothing.
+
+The acceptance event names the run and never the finding, so the task, a fixed text in the pack, names
+the folder (`agents/findings/alerts/`) and takes the newest file there. It files nothing when that
+file is old or does not escalate, when the same thing already waits, was approved or was denied, when
+a lesson says it stays as it is, when the alert is gone, or when the repair is the owner's own step.
+Those refusals are the agent's, not the engine's. The engine records a redelivered event as
+`duplicate` and a second page inside an hour as `coalesced`: that second finding gets no job of its
+own. The follow-up's run is of `host-health`, so it cannot start the rule again.
+
+The task replaces the profile's standing task for that run and writes one finding titled
+`act request ...`, which a standing task that reads that agent's newest finding must skip. The event
+can arrive before the records server shows the new finding; measure that before the rule goes live.
+
+**What a site declares**: the two profiles, an acceptance contract for `alert-triage`, a
+`host-health` that may read the alert findings, the proposal titles and the runbooks, file a proposal
+and write a finding, and the durable `st2-agent-job-accepted`, the same one as N02's.
+
+It ships in shadow (`mode: shadow`, rule D08 in `workflows/stackstorm.yml`).
 
 ## Running an approved request (A03)
 

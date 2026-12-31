@@ -5,6 +5,7 @@
     {
       "durable": "st2-agent-job-accepted",
       "rules": [
+        "homelabnext.on_act_finding_request",
         "homelabnext.on_actor_update_detect",
         "homelabnext.on_agent_accepted_page",
         "homelabnext.on_patch_report_followup"

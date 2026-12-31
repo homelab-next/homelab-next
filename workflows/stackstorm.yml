@@ -66,6 +66,13 @@ rules:
     id: D07
     mode: shadow
     coalesce: {key: $event.data.agent_key, window_s: 72000}
+  # D08: an accepted real-lane alert finding whose verdict is page queues one host-health job that files
+  # at most one repair request a person approves; the job reads the finding itself (docs/stackstorm.md
+  # "From a finding that says act to one request").  One job an hour
+  - pack: act-finding-request
+    id: D08
+    mode: shadow
+    coalesce: {key: $event.data.agent_key, window_s: 3600}
   # N05: a request the broker holds for a person pages that a decision waits, in fixed words; one
   # page per half hour for all agents together, since every one would read the same (normally one:
   # two requests in the same moment may give two)

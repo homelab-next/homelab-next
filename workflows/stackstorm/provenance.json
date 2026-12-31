@@ -1,6 +1,10 @@
 {
-  "binding": "sha256:4622569b6812f0c9c9de2d297d1d4ddcf969031270b85c4e72f80c3edfd6c520",
+  "binding": "sha256:5172fec4eeefda32f030c58fc102d18b3006c637ff4e4507dccdec695ba53a1d",
   "packs": {
+    "act-finding-request": {
+      "digest": "sha256:707b880e6d59c314b3271b47875020780d7eaf5f150e12a1580bec2f78fbdaea",
+      "mode": "shadow"
+    },
     "actor-update-detect": {
       "digest": "sha256:ddd3a9621903fdae6701d375a6b5ca3e3e658c3f6c75ab2cc98f1e67dca7f7ed",
       "mode": "shadow"
