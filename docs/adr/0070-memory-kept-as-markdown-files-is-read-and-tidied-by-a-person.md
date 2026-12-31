@@ -1,6 +1,6 @@
 ---
 summary: A feature module copied in part from AMNESIA reads memory kept as markdown files; it only marks, and a person approves every take-out.
-summary_of: outline:sha256:070a326b7b19b71f
+summary_of: outline:sha256:ec54f181f1eddf27
 build: partly
 build_done: 9
 build_total: 13
@@ -116,7 +116,7 @@ These points come from the design of the page. They extend decisions 3, 5, 8 and
 The screen's evaluation samples would hold judged text in clear. For this question that folder is
 local, mode 0700, and never shipped.
 
-### Status of the build (2026-12-29)
+### Status of the build (2026-12-31)
 
 One pull request per step; step 4 has three, step 10 two. Each is useful alone. Steps 1 to 5 are the small release; steps 6 to 10
 are growth. "Operator" marks what a step needs from the operator first.
@@ -124,11 +124,11 @@ are growth. "Operator" marks what a step needs from the operator first.
 | Step | State | What shows it works | Operator |
 |---|---|---|---|
 | 1. This record | Not built: proposed | the record's checks pass | accepts it |
-| 2. Blocks and index, read-only; a command prints counts and copies by id | Built: [module memory-files](../../modules/memory-files/README.md); no real folder read yet | tests on the made-up tree; no output line holds its text | the right to read one folder |
-| 3. The screen as one `decide` question, in draft | Built: question `memory-entry-fit`, commands `screen` and `marks`; not run on a real folder yet | its eval on 65 invented entries (2026-12-29, `main-reasoner`): 63 right, all 13 `instruction` found, 2 false marks; shown as not calibrated | |
-| 4a. The command `page`: a request in, entries and their text out | Built: [page](../../modules/memory-files/docs/page.md); not run on a real folder yet | tests on the made-up tree; the text is on standard output only; nothing is written | |
-| 4b. The helper on the hub that asks over SSH, off by default | Built: [the memory reader](../status.md#the-memory-reader); tests with a stand-in for `ssh`; not run against a real machine | only the hub's user is answered; no file or log holds text | the key and its right |
-| 4c. The page on the hub, read-only | Built: [the memory page](../status.md#the-memory-page), off unless its socket is named; not switched on anywhere | tests with invented notes; text only for the approver group | the drawing, then the switch |
+| 2. Blocks and index, read-only; a command prints counts and copies by id | Built: [module memory-files](../../modules/memory-files/README.md); one real folder read on a site since 2026-12-29 | tests on the made-up tree; no output line holds its text | the right to read one folder |
+| 3. The screen as one `decide` question, in draft | Built: question `memory-entry-fit`, commands `screen` and `marks`; run once on that folder, no entry changed | its eval on 65 invented entries (2026-12-29, `main-reasoner`): 63 right, all 13 `instruction` found, 2 false marks; shown as not calibrated | |
+| 4a. The command `page`: a request in, entries and their text out | Built: [page](../../modules/memory-files/docs/page.md); in use on a site | tests on the made-up tree; the text is on standard output only; nothing is written | |
+| 4b. The helper on the hub that asks over SSH, off by default | Built: [the memory reader](../status.md#the-memory-reader); tests with a stand-in for `ssh`; in use on a site | only the hub's user is answered; no file or log holds text | the key and its right |
+| 4c. The page on the hub, read-only | Built: [the memory page](../status.md#the-memory-page), off unless its socket is named; switched on at one site, read only | tests with invented notes; text only for the approver group | the drawing, then the switch |
 | 5. Take out and put back | Built: [take-out](../../modules/memory-files/docs/take-out.md), commands `note`, `take-out`, `put-back`, `taken`; notes are printed, not filed; no real folder | tests on the made-up tree: refused without an approved note; put back restores byte for byte | the first approval, and who runs it |
 | 6. The broker's memory lane as a second source | Not built | refuses to run as an agent's user | the right to read it |
 | 7. Tracing a block to where it came from | Not built | tracing tests on made-up logs | may session logs be read, and kept how long |
