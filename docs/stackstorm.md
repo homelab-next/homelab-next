@@ -464,8 +464,11 @@ rule repairs nothing.
 
 The acceptance event names the run and never the finding, so the task, a fixed text in the pack, names
 the folder (`agents/findings/alerts/`) and takes the newest file there. It files nothing when that
-file is old or does not escalate, when the same thing already waits, was approved or was denied, when
-a lesson says it stays as it is, when the alert is gone, or when the repair is the owner's own step.
+file is old or does not escalate, when a lesson says it stays as it is, when the alert is gone, or
+when the repair is the owner's own step. Whether the same thing already waits, was approved or was
+denied is not looked up by the agent: the records server searches the older notes when the request is
+filed and refuses it (`docs/mcp.md`, "Older notes about the same thing"), and the task takes that as
+the answer.
 Those refusals are the agent's, not the engine's. The engine records a redelivered event as
 `duplicate` and a second page inside an hour as `coalesced`: that second finding gets no job of its
 own. The follow-up's run is of `host-health`, so it cannot start the rule again.
@@ -475,8 +478,9 @@ The task replaces the profile's standing task for that run and writes one findin
 can arrive before the records server shows the new finding; measure that before the rule goes live.
 
 **What a site declares**: the two profiles, an acceptance contract for `alert-triage`, a
-`host-health` that may read the alert findings, the proposal titles and the runbooks, file a proposal
-and write a finding, and the durable `st2-agent-job-accepted`, the same one as N02's.
+`host-health` that may read the alert findings and the runbooks, file a proposal and write a finding,
+a proposal form in the mode `require` with `alike` set (in the mode `report` the server files a
+repeated request and only says so), and the durable `st2-agent-job-accepted`, the same one as N02's.
 
 It ships in shadow (`mode: shadow`, rule D08 in `workflows/stackstorm.yml`).
 
