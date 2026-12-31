@@ -49,7 +49,9 @@
             user: "{{ lakekeeper_uid | int }}:{{ lakekeeper_gid | int }}"
             depends_on: [postgres]
             environment: "{{ lakekeeper_environment }}"
-            ports: ["{{ lakekeeper_bind }}:{{ lakekeeper_port | int }}:{{ lakekeeper_container_port }}"]
+            ports: >-
+              {{ [lakekeeper_bind ~ ':' ~ (lakekeeper_port | int) ~ ':' ~ lakekeeper_container_port]
+                 if lakekeeper_plain_published | bool else [] }}
             mem_limit: "{{ lakekeeper_mem_limit }}"
             healthcheck:
               test: [CMD, "{{ lakekeeper_binary }}", healthcheck]
@@ -57,4 +59,35 @@
               timeout: 5s
               retries: 10
               start_period: 20s
+  tags: [health, backup, restore, export, upgrade]
+
+# https only: one more container in the same project. It reads the certificate and key from the project
+# directory (not the data root, so no backup holds them) and keeps no state.
+- name: Add the https front to the spec
+  ansible.builtin.set_fact:
+    lakekeeper_app: "{{ lakekeeper_app | combine({'compose_app_spec': {'services': {'tls': lakekeeper_tls_service}}}, recursive=true) }}"
+  vars:
+    lakekeeper_tls_service:
+      image: "{{ lakekeeper_tls_repository }}"
+      tag: "{{ lakekeeper_tls_tag }}"
+      digest: "{{ lakekeeper_tls_digest }}"
+      user: "{{ lakekeeper_tls_uid | int }}:{{ lakekeeper_tls_gid | int }}"
+      read_only: true
+      depends_on: [lakekeeper]
+      ports: ["{{ lakekeeper_bind }}:{{ lakekeeper_tls_port | int }}:{{ lakekeeper_container_tls_port }}"]
+      volumes:
+        - "{{ lakekeeper_dir }}/tls-front.conf:/etc/nginx/conf.d/default.conf:ro"
+        - "{{ lakekeeper_dir }}/tls:/etc/nginx/tls:ro"
+      # nginx's pid and scratch files
+      tmpfs: [{target: /tmp, size_bytes: 16777216, mode: "1777"}]
+      mem_limit: "{{ lakekeeper_tls_mem_limit }}"
+      healthcheck:
+        # the TLS port listens (20FB = 8443). Not a call through to the catalog: a restore stops the
+        # catalog, and the health check right after it must not meet a front still marked unhealthy
+        test: [CMD-SHELL, "grep -qiE ':20FB [0-9A-F]+:0000 0A' /proc/net/tcp"]
+        interval: 15s
+        timeout: 5s
+        retries: 5
+        start_period: 10s
+  when: lakekeeper_tls_on | bool
   tags: [health, backup, restore, export, upgrade]

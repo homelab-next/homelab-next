@@ -6,7 +6,8 @@
 # root, so the object store key must be able to write there. Nothing here reads or writes a table.
 - name: The catalog answers its health check
   ansible.builtin.uri:
-    url: "http://{{ lakekeeper_bind }}:{{ lakekeeper_port | int }}/health"
+    ca_path: "{{ lakekeeper_api_ca_path }}"
+    url: "{{ lakekeeper_api_url }}/health"
     status_code: 200
     timeout: "{{ lakekeeper_health_timeout | int }}"
   register: lakekeeper_up
@@ -22,7 +23,8 @@
   ansible.builtin.uri:
     headers: "{{ lakekeeper_auth_headers }}"
     use_proxy: false
-    url: "http://{{ lakekeeper_bind }}:{{ lakekeeper_port | int }}/management/v1/info"
+    ca_path: "{{ lakekeeper_api_ca_path }}"
+    url: "{{ lakekeeper_api_url }}/management/v1/info"
     return_content: true
     timeout: "{{ lakekeeper_health_timeout | int }}"
   register: lakekeeper_info
@@ -37,7 +39,8 @@
   ansible.builtin.uri:
     headers: "{{ lakekeeper_auth_headers }}"
     use_proxy: false
-    url: "http://{{ lakekeeper_bind }}:{{ lakekeeper_port | int }}/management/v1/bootstrap"
+    ca_path: "{{ lakekeeper_api_ca_path }}"
+    url: "{{ lakekeeper_api_url }}/management/v1/bootstrap"
     method: POST
     body_format: json
     body: {accept-terms-of-use: true}
@@ -50,7 +53,8 @@
   ansible.builtin.uri:
     headers: "{{ lakekeeper_auth_headers }}"
     use_proxy: false
-    url: "http://{{ lakekeeper_bind }}:{{ lakekeeper_port | int }}/management/v1/warehouse"
+    ca_path: "{{ lakekeeper_api_ca_path }}"
+    url: "{{ lakekeeper_api_url }}/management/v1/warehouse"
     return_content: true
     timeout: "{{ lakekeeper_health_timeout | int }}"
   register: lakekeeper_warehouses
@@ -65,7 +69,8 @@
   ansible.builtin.uri:
     headers: "{{ lakekeeper_auth_headers }}"
     use_proxy: false
-    url: "http://{{ lakekeeper_bind }}:{{ lakekeeper_port | int }}/management/v1/warehouse"
+    ca_path: "{{ lakekeeper_api_ca_path }}"
+    url: "{{ lakekeeper_api_url }}/management/v1/warehouse"
     method: POST
     body_format: json
     body:
@@ -96,7 +101,8 @@
   ansible.builtin.uri:
     headers: "{{ lakekeeper_auth_headers }}"
     use_proxy: false
-    url: "http://{{ lakekeeper_bind }}:{{ lakekeeper_port | int }}/management/v1/warehouse"
+    ca_path: "{{ lakekeeper_api_ca_path }}"
+    url: "{{ lakekeeper_api_url }}/management/v1/warehouse"
     return_content: true
     timeout: "{{ lakekeeper_health_timeout | int }}"
   register: lakekeeper_warehouses

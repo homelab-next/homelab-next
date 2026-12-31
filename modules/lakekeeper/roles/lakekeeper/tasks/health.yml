@@ -23,7 +23,8 @@
       changed_when: false
     - name: The catalog reports its health
       ansible.builtin.uri:
-        url: "http://{{ lakekeeper_bind }}:{{ lakekeeper_port | int }}/health"
+        ca_path: "{{ lakekeeper_api_ca_path }}"
+        url: "{{ lakekeeper_api_url }}/health"
         return_content: true
         timeout: "{{ lakekeeper_health_timeout | int }}"
       register: lakekeeper_health
@@ -36,10 +37,21 @@
           - lakekeeper_health.json.services.catalog | map(attribute='status') | unique | list == ['ok']
           - lakekeeper_health.json.services.secrets | map(attribute='status') | unique | list == ['ok']
         fail_msg: "lakekeeper: unhealthy: {{ lakekeeper_health.json | to_json | truncate(500) }}"
+    - name: The catalog answers over https, verified against the CA
+      ansible.builtin.uri:
+        url: "{{ lakekeeper_tls_endpoint }}/health"
+        ca_path: "{{ lakekeeper_tls_ca_path }}"
+        use_proxy: false
+        follow_redirects: none
+        status_code: 200
+        timeout: "{{ lakekeeper_health_timeout | int }}"
+      changed_when: false
+      when: lakekeeper_tls_on | bool
     # a catalog that is meant to have a sign-in and answers a stranger is not healthy
     - name: Ask without a token (with an OpenID provider)
       ansible.builtin.uri:
-        url: "http://{{ lakekeeper_bind }}:{{ lakekeeper_port | int }}{{ item }}"
+        ca_path: "{{ lakekeeper_api_ca_path }}"
+        url: "{{ lakekeeper_api_url }}{{ item }}"
         use_proxy: false
         follow_redirects: none
         status_code: 401
@@ -65,7 +77,8 @@
       ansible.builtin.uri:
         headers: "{{ lakekeeper_auth_headers }}"
         use_proxy: false
-        url: "http://{{ lakekeeper_bind }}:{{ lakekeeper_port | int }}{{ item }}"
+        ca_path: "{{ lakekeeper_api_ca_path }}"
+        url: "{{ lakekeeper_api_url }}{{ item }}"
         return_content: true
         timeout: "{{ lakekeeper_health_timeout | int }}"
       loop: [/management/v1/info, /management/v1/warehouse]

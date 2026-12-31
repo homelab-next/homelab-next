@@ -112,8 +112,7 @@ What sign-in alone does **not** give:
   reader that cannot delete, or a writer that cannot drop, needs OpenFGA, which this module does not
   set up.
 - **No encryption.** The catalog speaks plain http. A token sent to it over the network can be read on
-  the way, and the lake writer therefore sends its token over https only: it needs TLS in front of the
-  catalog (not part of this module).
+  the way, and the lake writer therefore sends its token over https only: turn on [https](#https) first.
 
 **The provider must answer when the catalog starts**: with the provider down, a restarted catalog stays
 down, and the lake with it. The catalog's container and every client must reach it and trust its
@@ -145,6 +144,37 @@ file, the novelty tool's `--catalog-credential`) need one fetched by hand, and i
 | lake-table checks of [`lab-checks`](../lab-checks/README.md) | `lab_checks_catalog_*` | https to the catalog |
 
 Anything else that reads the catalog is refused until it can sign in.
+
+## https
+
+Off by default. With both references set, one more container (unprivileged nginx, read-only, no
+capabilities) listens on `lakekeeper_tls_port` (8444), ends TLS 1.2 or 1.3 and passes every call to the
+catalog: any size of body, `Authorization` and `Host` as sent, and `X-Forwarded-*` headers that say https,
+so the addresses the catalog answers with (the request signer's) fit what the caller used. It keeps no
+access log.
+
+```yaml
+lakekeeper_tls_cert_ref: secret:lakekeeper/tls-cert   # PEM chain
+lakekeeper_tls_key_ref: secret:lakekeeper/tls-key     # PEM key
+lakekeeper_tls_ca_ref: secret:lakekeeper/tls-ca       # empty: the guest trusts the issuer already
+lakekeeper_tls_url: https://<name>:8444               # the name on the certificate
+```
+
+Without `lakekeeper_tls_url` the certificate must name the guest's address. In order:
+
+1. Put the certificate and key in the secret store; admit port 8444 in the guest's firewall.
+2. Set the references and converge: both ports answer. `health` also asks over https with the CA.
+3. Move every caller to `https://<host>:8444/catalog`; each must trust the issuer.
+4. Set `lakekeeper_plain_published: false` and converge. The role's own calls then use https.
+
+A changed certificate, converged, restarts only that container. The files are in `lakekeeper_dir` (not the
+data root, so backups do not hold the key); `remove` deletes the key. Turning https off again removes the
+container and leaves the files. A new image: set `lakekeeper_tls_image` and converge (`upgrade` does not
+take it).
+The registry row names the plain port, and the lab's row must equal the module's
+([registry rows](../../docs/modules/registry-rows.md)). So a caller gets the https address from its own
+setting (`lake_writer_lake_catalog_url`, `trino_catalog_url`), not from the row. Before step 4, look for
+what still resolves the catalog from the registry, a probe for example: it finds a closed port.
 
 ## Taking over a lake that already has tables
 

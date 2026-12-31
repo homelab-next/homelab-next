@@ -43,3 +43,26 @@
       client id and a secret: reference for the client's secret, four distinct secret: references, absolute canonical directories and
       memory limits like 512m
   tags: [health, backup, restore, export, upgrade]
+
+- name: Validate the https settings
+  ansible.builtin.assert:
+    that:
+      - (lakekeeper_tls_cert_ref == '') == (lakekeeper_tls_key_ref == '')
+      - lakekeeper_plain_published | bool or lakekeeper_tls_cert_ref != ''
+      - lakekeeper_tls_cert_ref == '' or lakekeeper_tls_cert_ref is match(lakekeeper_ref_pattern)
+      - lakekeeper_tls_key_ref == '' or lakekeeper_tls_key_ref is match(lakekeeper_ref_pattern)
+      - lakekeeper_tls_ca_ref == '' or lakekeeper_tls_ca_ref is match(lakekeeper_ref_pattern)
+      - lakekeeper_tls_cert_ref == '' or lakekeeper_tls_cert_ref != lakekeeper_tls_key_ref
+      - lakekeeper_tls_port | int >= 1 and lakekeeper_tls_port | int <= 65535
+      - lakekeeper_tls_cert_ref == '' or lakekeeper_tls_port | int != lakekeeper_port | int
+      - lakekeeper_tls_url == '' or lakekeeper_tls_url is match(lakekeeper_tls_url_pattern)
+      - lakekeeper_tls_image is match(lakekeeper_pinned_ref_pattern)
+      - lakekeeper_tls_uid | int >= 1000 and lakekeeper_tls_gid | int >= 1000
+      - lakekeeper_tls_mem_limit is match('^[1-9][0-9]{0,5}[kmg]\Z')
+    fail_msg: >-
+      lakekeeper: https takes both lakekeeper_tls_cert_ref and lakekeeper_tls_key_ref (two different
+      secret: references) or neither; lakekeeper_plain_published false needs them; lakekeeper_tls_port is
+      a port other than lakekeeper_port; lakekeeper_tls_url is https://host[:port];
+      lakekeeper_tls_image is pinned by tag and digest, its uid and gid are 1000 or more and its
+      memory limit is like 64m
+  tags: [health, backup, restore, export, upgrade]

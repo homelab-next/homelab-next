@@ -83,6 +83,17 @@ def test_both_images_are_pinned_by_digest_and_the_catalog_is_the_product_version
 
 
 @pytest.mark.static
+def test_https_is_off_by_default_and_its_front_is_the_pin_the_repository_already_runs():
+    d = defaults()
+    assert d["lakekeeper_tls_cert_ref"] == d["lakekeeper_tls_key_ref"] == ""
+    assert d["lakekeeper_plain_published"] is True
+    other = ld.load_yaml(
+        ROOT / "modules/vulnerability-scanner/roles/vulnerability_scanner/defaults/main.yml"
+    )
+    assert d["lakekeeper_tls_image"] == other["vulnerability_scanner_nginx_image"]
+
+
+@pytest.mark.static
 def test_the_warehouse_names_agree_with_the_object_store_and_its_base_is_the_bucket_root():
     g, d = base.defaults("garage"), defaults()
     assert d["lakekeeper_bucket"] == g["garage_bucket"] == "iceberg-warehouse"

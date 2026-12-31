@@ -49,6 +49,24 @@ lakekeeper_token_url: ""
 lakekeeper_client_id: ""
 lakekeeper_client_secret_ref: ""
 lakekeeper_client_scope: ""
+# https in front of the catalog: OFF while the two references are empty. With both set, one more
+# container ends TLS on lakekeeper_tls_port and passes every call to the catalog. README, "https".
+lakekeeper_tls_cert_ref: ""
+lakekeeper_tls_key_ref: ""
+# the CA that issued the certificate, for the role's own https calls; empty: the guest's trust store
+lakekeeper_tls_ca_ref: ""
+lakekeeper_tls_port: 8444
+# the address the role asks over https (the name on the certificate); empty: https://<bind>:<tls port>
+lakekeeper_tls_url: ""
+# false takes the plain port off the network (only with a certificate)
+lakekeeper_plain_published: true
+# the same pin as vulnerability_scanner_nginx_image
+lakekeeper_tls_image: "docker.io/nginxinc/nginx-unprivileged:1.30.6-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03"
+# the front container's user: an id no account on the host has
+lakekeeper_tls_uid: 61062
+lakekeeper_tls_gid: 61062
+# 64m: with the two others it stays under the role's footprint (MemoryHigh)
+lakekeeper_tls_mem_limit: 64m
 lakekeeper_mem_limit: 512m
 lakekeeper_db_mem_limit: 768m
 lakekeeper_start: true
