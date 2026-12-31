@@ -1,0 +1,31 @@
+{
+  "schema": "homelabnext.answers/1",
+  "written": "2026-09-21T14:03:20Z",
+  "checked": "2026-09-21T14:03:20Z",
+  "left_out": 0,
+  "questions": [
+    {
+      "question": "Q-101",
+      "answer": {
+        "seq": 2,
+        "at": "2026-09-21T14:03:20Z",
+        "by": "operator",
+        "question": "Q-101",
+        "digest": "0000000000000000000000000000000000000000000000000000000000000000",
+        "mode": "answer",
+        "options": [
+          "Saturday"
+        ],
+        "hard": false,
+        "text": "After the backup.",
+        "then": "open",
+        "not_before": "2026-09-21T14:03:20Z"
+      },
+      "earlier": [
+        1
+      ],
+      "messages": [],
+      "changed": false
+    }
+  ]
+}

@@ -624,6 +624,7 @@ change until its ADR is accepted):
 | `status/agent_activity_detail` | 1.1 | `schemas/status/agent_activity_detail.schema.json` | stable |
 | `status/agent_answers` | 1.0 | `schemas/status/agent_answers.schema.json` | draft |
 | `status/agents` | 1.6 | `schemas/status/agents.schema.json` | stable |
+| `status/answers` | 1.0 | `schemas/status/answers.schema.json` | draft |
 | `status/app_brief` | 1.0 | `schemas/status/app_brief.schema.json` | draft |
 | `status/app_home` | 1.0 | `schemas/status/app_home.schema.json` | draft |
 | `status/app_projects` | 1.0 | `schemas/status/app_projects.schema.json` | draft |

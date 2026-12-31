@@ -103,6 +103,7 @@ def _question(d: Any) -> dict[str, Any] | None:
         "how": how,
         "state": state,
         "answer": _text(d.get("answer")) or None,
+        "answer_seq": seq if type(seq := d.get("answer_seq")) is int and seq > 0 else None,
         "result": _text(d.get("result")) or None,
         "partly_unread": not (whole and all_how and kind),
     }
@@ -275,8 +276,9 @@ def section_html(board: Board, unread: int, cards: Sequence[Mapping[str, Any]]) 
     return "".join(out)
 
 
-def question_html(board: Board, qid: str) -> str:
-    """The page of one question, top to bottom as the app has it.  No form."""
+def question_html(board: Board, qid: str, *, foot: str | None = None) -> str:
+    """The page of one question, top to bottom as the app has it.  ``foot``: what a hub that takes
+    answers puts below it (:mod:`.answers`); without it, no form."""
     back = '<p><a href="/kanban">Back to the board</a></p>'
     q = next((q for q in board.all if q["id"] == qid), None)
     if q is None:
@@ -315,6 +317,8 @@ def question_html(board: Board, qid: str) -> str:
     for label, value in (("Answer", q["answer"]), ("Result", q["result"])):
         if value:
             out.append(f"<h4>{label}</h4><p>{_e(value)}</p>")
-    if q["state"] == "open":
+    if foot is not None:
+        out.append(foot)
+    elif q["state"] == "open":
         out.append(f'<p class="muted">{_e(ANSWER_LATER)}</p>')
     return "".join(out)

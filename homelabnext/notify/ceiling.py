@@ -60,7 +60,7 @@ class CeilingSender:
     def __repr__(self) -> str:
         return f"CeilingSender({self.inner!r}, ceiling={self.ceiling})"
 
-    def send(self, message: Message) -> None:
+    def _check(self, message: Message):
         body = [
             message.title,
             message.body,
@@ -69,7 +69,14 @@ class CeilingSender:
             message.topic or "",
             message.email or "",
         ]
-        decision = egress_check(self.ceiling, message.tlp, recorded=NO_RECORD, body=body)
+        return egress_check(self.ceiling, message.tlp, recorded=NO_RECORD, body=body)
+
+    def admits(self, message: Message) -> bool:
+        """Whether :meth:`send` would send ``message`` as written, not the withheld notice."""
+        return self._check(message).allowed
+
+    def send(self, message: Message) -> None:
+        decision = self._check(message)
         if decision.allowed:
             self.inner.send(message)
             return

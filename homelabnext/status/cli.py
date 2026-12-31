@@ -335,6 +335,13 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         "--messages-shadow", metavar="FILE", help="the file --messages shadow appends to"
     )
     p.add_argument(
+        "--answers",
+        metavar="FILE",
+        help="with serve's --answers: make FILE (answers.json) anew when what it says changed, so "
+        "that it says when a question changed after its answer (needs --person-store, --registers)",
+    )
+    p.add_argument("--answers-wait-minutes", type=int, default=10, help="as serve's")
+    p.add_argument(
         "--person-store", metavar="FILE", help="the settings persons saved on serve's /settings"
     )
     p.add_argument(
@@ -416,6 +423,44 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         "POST /item/dispatch (needs approvals: in --agents, --views and --sender-ledger)",
     )
     p.add_argument("--sender-ledger", help="the sender's ledger, read to say what was sent")
+    p.add_argument(
+        "--answers",
+        metavar="FILE",
+        help="take answers to the written questions (POST /question/answer), keep them in the "
+        "--person-store file and write FILE (answers.json) for the lab (needs --person-store, "
+        "--registers and approvals: in --agents)",
+    )
+    p.add_argument(
+        "--answers-wait-minutes",
+        type=int,
+        default=10,
+        help="how long a hard-to-undo answer is not to be picked up (default 10)",
+    )
+    p.add_argument(
+        "--answers-per-question",
+        type=_positive_int,
+        default=20,
+        help="answers one question takes (default 20)",
+    )
+    p.add_argument(
+        "--answers-per-day",
+        type=_positive_int,
+        default=200,
+        help="answers one person may give in 24 hours (default 200)",
+    )
+    p.add_argument(
+        "--answers-late-hours",
+        type=_positive_int,
+        default=4,
+        help="after this an answer nobody picked up says so (default 4)",
+    )
+    p.add_argument(
+        "--notify-ceiling",
+        type=ceiling_arg,
+        metavar="LABEL",
+        help="with --answers: the channel's TLP ceiling, as collect takes it; where it would "
+        "withhold the message, options that are hard to undo are not taken",
+    )
     p.add_argument(
         "--memory-reader-socket",
         help="the socket of the memory reader: serve the read-only page /memory to the approver "
@@ -922,6 +967,7 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
             settings=settings,
             sender=sender,
             memory=_memory_site(args, approvals),
+            answers=_answer_site(args, registers, approvals, clock, views, reg),
             maps=maps,
             hud=hud,
             lab_map=_lab_map_site(args, hud, reg, site),
@@ -1229,6 +1275,55 @@ def _settings_site(args, views, approvals, clock: Callable[[], float]):
 
     store = PersonStore(args.person_store, clock=clock)
     return SettingsSite(approvals, store, views, mode=args.messages)
+
+
+def _answer_site(args, registers, approvals, clock: Callable[[], float], views=None, reg=None):
+    """Answers to the written questions, with ``--answers``; without the Approvals page's door, the
+    person store or the registers there are none, and that is said."""
+    if not args.answers:
+        return None
+    if approvals is None or registers is None or not args.person_store:
+        print(
+            "hnx status serve: --answers: nothing can be answered without --person-store, "
+            "--registers and approvals: in --agents",
+            file=sys.stderr,
+        )
+        return None
+    # an option that is hard to undo is taken only where its message reaches somebody
+    hard_ok = args.messages == "on" and bool(views and views.get("messages"))
+    hard_ok = hard_ok and _ceiling_admits(args.notify_ceiling, reg)
+    if not hard_ok:
+        print(
+            "hnx status serve: --answers without messages on and a channel ceiling that admits "
+            "them: options that are hard to undo are not taken here",
+            file=sys.stderr,
+        )
+    from .answers import AnswerSite, AnswerStore, Limits
+
+    limits = Limits(
+        per_question=args.answers_per_question,
+        per_day=args.answers_per_day,
+        wait_s=max(0, args.answers_wait_minutes) * 60,
+        late_s=args.answers_late_hours * 3600,
+    )
+    store = AnswerStore(args.person_store, clock=clock)
+    site = AnswerSite(approvals, registers, store, args.answers, limits=limits, hard_ok=hard_ok)
+    site.start()
+    return site
+
+
+def _ceiling_admits(declared, reg) -> bool:
+    """Whether the channel's ceiling lets the message about an answer go as written (it claims no
+    label, as the hub's messages do not): else only the withheld notice would arrive."""
+    from homelabnext.notify import CeilingSender, Message
+    from homelabnext.notify.ceiling import channel_ceiling
+
+    try:
+        ceiling = channel_ceiling(declared, reg)
+    except ValueError as exc:
+        print(f"hnx status serve: --answers: {exc}", file=sys.stderr)
+        return False
+    return CeilingSender(None, ceiling).admits(Message(key="answer", title="answer", body=""))
 
 
 def _send_site(args, specs, views, approvals, orchestration, agents, dismissals=None):
@@ -1702,8 +1797,13 @@ def _messages(
         except Exception as exc:  # what is dismissed is unknown: everything is sent
             print(f"hnx status collect: item store: {type(exc).__name__}: {exc}", file=sys.stderr)
             code = 1
+    from .answers import AnswerStore, announce
+
+    said = AnswerStore(args.person_store, clock=clock) if args.person_store else None
     # each on its own: a change that cannot be told or marked told never holds back an alert
     for part in (
+        # only where it reaches somebody: a shadow line must not mark an answer as told
+        lambda: announce(said, views, sender) if said is not None and live else 0,
         lambda: messages.announce(store, views, sender) if store is not None else 0,
         lambda: len(messages.send(hub, views, notifier, people, muted=quiet, read=read())),
     ):
@@ -1788,5 +1888,12 @@ def _collect(args, reg, specs, clock: Callable[[], float], store=None) -> int:
     if args.messages != "off":
         code = _messages(args, reg, specs, hub, clock, mute=not swept, read=read)
     code |= swept
+    if args.answers and args.person_store:
+        from .answers import AnswerStore, refresh
+
+        store_ = AnswerStore(args.person_store, clock=clock)
+        wait_s = max(0, args.answers_wait_minutes) * 60
+        if not refresh(_registers_site(args, clock), store_, args.answers, wait_s=wait_s):
+            code |= 1
     print(f"collected {len(results)} source(s) into {args.state}")
     return code

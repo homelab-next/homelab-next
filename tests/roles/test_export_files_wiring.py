@@ -89,13 +89,15 @@ def test_the_status_hub_schedules_its_state_through_the_same_timer_when_the_lab_
     env = jinja2.Environment(autoescape=True)
     env.filters["bool"] = bool
     state, store = "/var/lib/hub", "/var/lib/hub/person.sqlite"
-    for on in (False, True):
+    for items, answers in ((False, False), (True, False), (False, True)):
         files = env.compile_expression(task["vars"]["compose_app_export_files"].strip()[2:-2])(
-            status_hub_state_dir=state, status_hub_person_store=store, status_hub_item_store=on
-        )
+            status_hub_state_dir=state, status_hub_person_store=store,
+            status_hub_item_store=items, status_hub_answers=answers,
+        )  # fmt: skip
+        on = items or answers
         assert {f["kind"] for f in files} == {"sqlite", "tree"}
         (tree,) = [f for f in files if f["kind"] == "tree"]
-        # with the item store its file goes through SQLite, and the tree leaves it out
+        # with the item store or the answers on, their file goes through SQLite, not with the tree
         assert (store in [f.get("glob") for f in files]) is on
         assert ("person.sqlite*" in tree["exclude"]) is on
     assert task["vars"]["compose_app_export_dir"] == "{{ status_hub_export_dir }}"
