@@ -8,6 +8,10 @@
 - name: Create the data directories
   ansible.builtin.include_tasks: dirs.yml
 
+- name: Write the https front's configuration, certificate and key
+  ansible.builtin.include_tasks: tls.yml
+  when: lakekeeper_tls_on | bool
+
 # The secrets reach only the env_files (0600). POSTGRES_PASSWORD sets the role's password when the
 # cluster is first created and is ignored afterwards. The encryption key protects the warehouse's stored
 # credential: it is create-only and must never change (README, "Secrets").
@@ -86,5 +90,12 @@
         compose_app_secret_env: "{{ lakekeeper_secret_env }}"
         compose_app_bind_roots: ["{{ lakekeeper_dir }}", "{{ lakekeeper_data_root }}"]
       no_log: true
+    - name: Restart the https front to read a changed certificate or configuration (only it)
+      ansible.builtin.command:
+        argv: [docker, compose, -f, "{{ lakekeeper_dir }}/docker-compose.yml", restart, tls]
+      changed_when: true
+      when: >-
+        lakekeeper_tls_on | bool and not ansible_check_mode
+        and (lakekeeper_tls_files is changed or lakekeeper_tls_conf is changed)
     - name: Bootstrap the catalog and create the warehouse
       ansible.builtin.include_tasks: converge.yml

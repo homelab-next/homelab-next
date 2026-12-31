@@ -231,6 +231,11 @@ SOURCES: dict[str, tuple[str, str]] = {
         "the Docker official image (docker.io/library/postgres): compare its tags with the "
         "PostgreSQL release page by hand, within the pinned major version",
     ),
+    "role:lakekeeper/lakekeeper_tls_image": (
+        "none",
+        "the unprivileged nginx image (docker.io/nginxinc/nginx-unprivileged), the same pin as "
+        "vulnerability_scanner_nginx_image: move the two together",
+    ),
     "role:media/media_image": ("github", "jellyfin/jellyfin"),
     "role:velociraptor_server/velociraptor_server_image": ("github", "Velocidex/velociraptor"),
     "role:velociraptor_client/velociraptor_client_version": ("github", "Velocidex/velociraptor"),

@@ -1,6 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 # Fixed, not settings: role vars outrank inventory, so a deployment cannot loosen them.
 lakekeeper_container_port: 8181
+lakekeeper_container_tls_port: 8443
+lakekeeper_tls_on: "{{ lakekeeper_tls_cert_ref != '' }}"
+lakekeeper_tls_endpoint: >-
+  {{ lakekeeper_tls_url if lakekeeper_tls_url != ''
+     else 'https://' ~ lakekeeper_bind ~ ':' ~ (lakekeeper_tls_port | int) }}
+# where the role's own calls go: the plain port while it is published, else https
+lakekeeper_api_url: >-
+  {{ 'http://' ~ lakekeeper_bind ~ ':' ~ (lakekeeper_port | int) if lakekeeper_plain_published | bool
+     else lakekeeper_tls_endpoint }}
+# the CA file of an https call; left out without one (the guest's trust store)
+lakekeeper_tls_ca_path: "{{ lakekeeper_dir ~ '/tls/ca.pem' if lakekeeper_tls_ca_ref != '' else omit }}"
+lakekeeper_api_ca_path: "{{ omit if lakekeeper_plain_published | bool else lakekeeper_tls_ca_path }}"
+lakekeeper_tls_url_pattern: '^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?\Z'
 # PostgreSQL 17 keeps its cluster at the data directory (the same pin as the other database-backed
 # modules). The export is a second mount, written by the database's user.
 lakekeeper_container_pg_volume: /var/lib/postgresql/data
@@ -36,4 +49,7 @@ lakekeeper_encryption_key_pattern: '^[A-Za-z0-9._~+/=-]{32,256}\Z'
 lakekeeper_key_id_pattern: '^GK[0-9a-f]{24,32}\Z'
 lakekeeper_client_value_pattern: '^[A-Za-z0-9._~+/=:-]{8,512}\Z'
 lakekeeper_hex64_pattern: '^[0-9a-f]{64}\Z'
+lakekeeper_tls_repository: "{{ lakekeeper_tls_image.split('@')[0].rsplit(':', 1)[0] }}"
+lakekeeper_tls_tag: "{{ lakekeeper_tls_image.split('@')[0].rsplit(':', 1)[1] | default('') }}"
+lakekeeper_tls_digest: "{{ lakekeeper_tls_image.split('@')[1] | default('') }}"
 lakekeeper_scripts: "{{ role_path }}/files"

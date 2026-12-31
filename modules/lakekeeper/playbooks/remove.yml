@@ -24,3 +24,4 @@
       loop:
         - "{{ lakekeeper_dir | default('/opt/compose/lakekeeper') }}/secrets/postgres.env"
         - "{{ lakekeeper_dir | default('/opt/compose/lakekeeper') }}/secrets/lakekeeper.env"
+        - "{{ lakekeeper_dir | default('/opt/compose/lakekeeper') }}/tls/server.key"

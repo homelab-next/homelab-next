@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: Apache-2.0
+# The https front's files, in the project directory: its configuration, the certificate, the key (read
+# by the front's group only) and the CA the role's own https calls verify against. The front reads them
+# at its start, so a change restarts it, and only it (main.yml).
+- name: Create the certificate's directory
+  ansible.builtin.file:
+    path: "{{ lakekeeper_dir }}/tls"
+    state: directory
+    owner: "{{ lakekeeper_owner }}"
+    group: "{{ lakekeeper_tls_gid | int }}"
+    mode: "0750"
+
+- name: Write the front's configuration
+  ansible.builtin.template:
+    src: tls-front.conf.j2
+    dest: "{{ lakekeeper_dir }}/tls-front.conf"
+    owner: "{{ lakekeeper_owner }}"
+    group: "{{ lakekeeper_group }}"
+    mode: "0644"
+  register: lakekeeper_tls_conf
+
+- name: Write the certificate, the key and the CA
+  ansible.builtin.copy:
+    content: "{{ lookup('hnx_secret', item.ref) | trim ~ '\n' }}"
+    dest: "{{ lakekeeper_dir }}/tls/{{ item.name }}"
+    owner: "{{ lakekeeper_owner }}"
+    group: "{{ lakekeeper_tls_gid | int }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {name: server.cert.pem, mode: "0644", ref: "{{ lakekeeper_tls_cert_ref }}"}
+    - {name: server.key, mode: "0440", ref: "{{ lakekeeper_tls_key_ref }}"}
+    - {name: ca.pem, mode: "0644", ref: "{{ lakekeeper_tls_ca_ref }}"}
+  loop_control:
+    label: "{{ item.name }}"
+  when: item.ref != ''
+  register: lakekeeper_tls_files
+  no_log: true

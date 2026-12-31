@@ -139,6 +139,46 @@ argument_specs:
         type: str
         description: "The scope the role's client asks for; empty: none."
         default: ''
+      lakekeeper_tls_cert_ref: &tls_tls_cert_ref
+        type: str
+        description: "secret: reference of the https certificate chain (PEM); with tls_key_ref or not at all."
+        default: ""
+      lakekeeper_tls_key_ref: &tls_tls_key_ref
+        type: str
+        description: "secret: reference of the certificate's private key (PEM)."
+        default: ""
+      lakekeeper_tls_ca_ref: &tls_tls_ca_ref
+        type: str
+        description: "secret: reference of the CA the role's https calls verify against; empty: the guest's trust store."
+        default: ""
+      lakekeeper_tls_port: &tls_tls_port
+        type: int
+        description: "Host port of the https front, other than lakekeeper_port."
+        default: 8444
+      lakekeeper_tls_url: &tls_tls_url
+        type: str
+        description: "https://host[:port] the role asks over https; empty: the bind address and lakekeeper_tls_port."
+        default: ""
+      lakekeeper_plain_published: &tls_plain_published
+        type: bool
+        description: "Publish the plain http port (false: https only, needs the certificate)."
+        default: true
+      lakekeeper_tls_image: &tls_tls_image
+        type: str
+        description: "repository:tag@sha256:<digest> of the https front's image."
+        default: docker.io/nginxinc/nginx-unprivileged:1.30.6-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+      lakekeeper_tls_uid: &tls_tls_uid
+        type: int
+        description: "The front container's user id (no account on the host has it)."
+        default: 61062
+      lakekeeper_tls_gid: &tls_tls_gid
+        type: int
+        description: "The front container's group id (it reads the key)."
+        default: 61062
+      lakekeeper_tls_mem_limit: &tls_tls_mem_limit
+        type: str
+        description: "The front container's memory limit, like 64m."
+        default: 64m
       lakekeeper_mem_limit: &id028
         type: str
         description: The catalog container's memory limit, like 512m.
@@ -181,6 +221,9 @@ argument_specs:
         description: "secret:<name> of that client's secret."
         default: ''
       lakekeeper_client_scope: *id106
+      lakekeeper_tls_cert_ref: *tls_tls_cert_ref
+      lakekeeper_tls_key_ref: *tls_tls_key_ref
+      lakekeeper_tls_ca_ref: *tls_tls_ca_ref
   health:
     short_description: Fail unless both containers are healthy, the database answers, the catalog is ok
       and bootstrapped and the warehouse is as the module states it.
@@ -234,6 +277,16 @@ argument_specs:
         description: "secret:<name> of that client's secret."
         default: ''
       lakekeeper_client_scope: *id106
+      lakekeeper_tls_cert_ref: *tls_tls_cert_ref
+      lakekeeper_tls_key_ref: *tls_tls_key_ref
+      lakekeeper_tls_ca_ref: *tls_tls_ca_ref
+      lakekeeper_tls_port: *tls_tls_port
+      lakekeeper_tls_url: *tls_tls_url
+      lakekeeper_plain_published: *tls_plain_published
+      lakekeeper_tls_image: *tls_tls_image
+      lakekeeper_tls_uid: *tls_tls_uid
+      lakekeeper_tls_gid: *tls_tls_gid
+      lakekeeper_tls_mem_limit: *tls_tls_mem_limit
       lakekeeper_mem_limit: *id028
       lakekeeper_db_mem_limit: *id029
       lakekeeper_start: *id030
@@ -285,6 +338,16 @@ argument_specs:
         description: "secret:<name> of that client's secret."
         default: ''
       lakekeeper_client_scope: *id106
+      lakekeeper_tls_cert_ref: *tls_tls_cert_ref
+      lakekeeper_tls_key_ref: *tls_tls_key_ref
+      lakekeeper_tls_ca_ref: *tls_tls_ca_ref
+      lakekeeper_tls_port: *tls_tls_port
+      lakekeeper_tls_url: *tls_tls_url
+      lakekeeper_plain_published: *tls_plain_published
+      lakekeeper_tls_image: *tls_tls_image
+      lakekeeper_tls_uid: *tls_tls_uid
+      lakekeeper_tls_gid: *tls_tls_gid
+      lakekeeper_tls_mem_limit: *tls_tls_mem_limit
       lakekeeper_mem_limit: *id028
       lakekeeper_db_mem_limit: *id029
       lakekeeper_start: *id030

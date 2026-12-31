@@ -6,7 +6,9 @@
 # a HARD REQUIREMENT, exactly as for the catalog this replaces: the Proxmox VM-level (NIC) firewall
 # rendered from the overlay's guest file admits only the query engine and the lake's writers to the
 # port. A firewall on the guest does not help: Docker's published ports bypass its INPUT chain. From a
-# non-admitted host, the port must time out (README, "The catalog has no sign-in"). Clients use the
+# non-admitted host, the port must time out (README, "The catalog has no sign-in").
+# A site that turns on the module's https front admits lakekeeper_tls_port (8444) there too; this row
+# still names the plain port (README, "https"). Clients use the
 # base path /catalog and the warehouse NAME (README, "Client settings").
 services:
   lake-catalog:

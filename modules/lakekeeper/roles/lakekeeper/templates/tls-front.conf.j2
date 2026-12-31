@@ -1,0 +1,47 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by Ansible (role lakekeeper). Do not edit.
+# https in front of the lake catalog: TLS ends here and every path goes to the catalog as it came.
+server {
+  listen {{ lakekeeper_container_tls_port }} ssl;
+  server_name _;
+  server_tokens off;
+
+  ssl_certificate /etc/nginx/tls/server.cert.pem;
+  ssl_certificate_key /etc/nginx/tls/server.key;
+  ssl_protocols TLSv1.2 TLSv1.3;
+
+  # no access log: a request line or a header may carry a token
+  access_log off;
+  error_log /dev/stderr warn;
+
+  # a commit can be large: no body limit, and nothing is collected on disk on the way through
+  client_max_body_size 0;
+  # a signed token makes a long header
+  large_client_header_buffers 4 32k;
+
+  # Docker's resolver, asked again while running: a recreated catalog container has a new address
+  resolver 127.0.0.11 valid=10s ipv6=off;  # no-raw-endpoint: allow Docker's own resolver inside the container
+
+  location / {
+    set $catalog http://lakekeeper:{{ lakekeeper_container_port }};
+    proxy_pass $catalog;
+    proxy_http_version 1.1;
+    proxy_request_buffering off;
+    proxy_buffering off;
+    # room for long response headers; nginx refuses the one setting without the other
+    proxy_buffer_size 32k;
+    proxy_buffers 8 32k;
+    proxy_read_timeout 600s;
+    proxy_send_timeout 600s;
+    proxy_redirect off;
+    # the catalog writes its addresses (the request signer's among them) from these: they say what the
+    # caller used, and replace whatever the caller sent. Authorization passes as it is.
+    proxy_set_header Connection "";
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Forwarded-Port {{ lakekeeper_tls_port | int }};
+    proxy_set_header X-Forwarded-Prefix "";
+    proxy_set_header X-Forwarded-For $remote_addr;
+  }
+}
