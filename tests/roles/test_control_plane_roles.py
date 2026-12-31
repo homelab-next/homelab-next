@@ -846,6 +846,16 @@ def test_status_hub_sender_may_be_limited_to_the_words_of_a_tool_call(tmp_path):
         assert r.returncode != 0, r.stdout
 
 
+def test_status_hub_sender_may_stay_off_the_agent_pages(tmp_path):
+    one = INGEST["status_hub_ingest_senders"][0]
+    hidden = {**INGEST, "status_hub_ingest_senders": [{**one, "agents_pages": False}]}
+    agents = yaml.safe_load(_render(tmp_path, "status_hub", hidden)["agents.yml"])
+    assert agents["ingest"]["senders"][0]["agents_pages"] is False
+    bad = {**INGEST, "status_hub_ingest_senders": [{**one, "agents_pages": "sometimes"}]}
+    r = run_role(tmp_path, "status_hub", "validate", bad)
+    assert r.returncode != 0, r.stdout
+
+
 def test_status_hub_push_ingest_refuses_bad_inputs(tmp_path):
     ok = INGEST["status_hub_ingest_senders"][0]
     _refusals(tmp_path, "status_hub", INGEST, [

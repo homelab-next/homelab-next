@@ -44,6 +44,9 @@ command, a tool's input or output, an error, an approval) has the whole request 
 counted in the server's ``detail_refused`` and logged by count, never by content.  Its summaries'
 ``has_detail`` is cleared: the text is no event detail for the console's pages.
 
+A sender with ``agents_pages: false`` is stored like any other, but the console's agent pages do
+not read its rows and ``publish`` never gets them: they are for the lab map's session cards.
+
 Accepted records go through :meth:`ActivityStore.add` (redact, cap, store) with
 ``via = push:<sender>``.  A sender configured with ``detail: false`` has its detail records
 dropped (counted) and its summaries' ``has_detail`` cleared.  ``publish`` (optional) receives
@@ -369,7 +372,7 @@ def make_ingest_server(
                 return self._deny(403, "refused", exc.problems)
             except ActivityError as exc:
                 return self._deny(422, "refused", exc.problems)
-            if publish is not None and res.accepted:
+            if publish is not None and res.accepted and sender.agents_pages:
                 publish(res.accepted)  # what was stored, redacted; never a duplicate
             self._reply(
                 200,

@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.example.internal/homelabnext/status/agent_activity/1.1",
+  "$id": "https://schemas.example.internal/homelabnext/status/agent_activity/1.2",
   "title": "Agent activity event (summary tier)",
-  "description": "One normalized event of an agent session, from any runtime (a coding CLI on a workstation or in the cloud, an orchestrator, a generic pusher): the public summary tier of the status hub's agent activity (ADR-0013 stage 1b, docs/status.md). It names things and counts things; it never carries a prompt, a command, a tool input or output or an approval payload -- those live only in the private detail tier (agent_activity_detail.schema.json), which never goes on the shared bus. It is also the data of the homelabnext.agent.activity event. 1.1 adds engine and workflow, both optional. Evolve additively.",
+  "description": "One normalized event of an agent session, from any runtime (a coding CLI on a workstation or in the cloud, an orchestrator, a generic pusher): the public summary tier of the status hub's agent activity (ADR-0013 stage 1b, docs/status.md). It names things and counts things; it never carries a prompt, a command, a tool input or output or an approval payload -- those live only in the private detail tier (agent_activity_detail.schema.json), which never goes on the shared bus. It is also the data of the homelabnext.agent.activity event. 1.1 adds engine and workflow, 1.2 adds target, all optional. Evolve additively.",
   "type": "object",
   "additionalProperties": false,
   "required": ["event_id", "session_id", "runtime", "time", "kind"],
@@ -36,6 +36,7 @@
       "description": "stop: the agent finished its turn and waits for the operator; session_end: the session is over."
     },
     "tool": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$(?!\\n)", "description": "The tool's NAME only, never its input."},
+    "target": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$(?!\\n)", "description": "1.2: the one machine a command names, worked out by the sender against its own list; the command itself is not sent. Absent: not read."},
     "outcome": {"enum": ["success", "error", "denied", "pending", "approved", "info"]},
     "tokens_in": {"type": "integer", "minimum": 0, "maximum": 10000000000},
     "tokens_out": {"type": "integer", "minimum": 0, "maximum": 10000000000},

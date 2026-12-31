@@ -12,7 +12,8 @@ nothing measures are a dashed question mark, never the look of a healthy machine
 mark outranks a warning.  Every light has its own shape.  Nothing is dropped: each reading stands
 on a machine or under "Whole lab", and the page says both counts.
 
-With ``agent_cards`` in the layout the page also shows the scheduled agents (:mod:`.lab_map_agents`).
+With ``agent_cards`` in the layout the page also shows the scheduled agents (:mod:`.lab_map_agents`),
+and with ``session_cards`` the working sessions (:mod:`.lab_map_sessions`).
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ from homelabnext._yaml import UniqueKeyLoader
 from homelabnext.registry.model import Registry
 
 from . import lab_map_agents as AG
+from . import lab_map_sessions as SL
 from . import webapp
 from .hud import HudSite
 from .hud_words import esc
@@ -43,6 +45,7 @@ from .products import ALERTS_BUILTIN
 __all__ = [
     "CSP",
     "CSP_AGENTS",
+    "CSP_SESSIONS",
     "ROUTE",
     "ROUTES",
     "LabMapSite",
@@ -104,6 +107,7 @@ class Layout:
     cards: tuple[AG.Card, ...] = ()  # none: no scheduled agents on the page
     tools: Mapping[str, AG.Tool] = field(default_factory=dict)
     tool_words: Mapping[str, str] = field(default_factory=dict)
+    session_cards: tuple[SL.Card, ...] = ()  # none: no working sessions on the page
 
     @property
     def machines(self) -> list[Machine]:
@@ -152,9 +156,12 @@ def load_layout(path: str | Path) -> Layout:
     try:
         cards, tools = AG.cards_of(doc, [m.name for m in layout.machines])
         tool_words = AG.words_of(doc)
+        session_cards = SL.cards_of(doc, [m.name for m in layout.machines])
     except ValueError as exc:
         raise LayoutError(str(exc)) from None
-    layout = replace(layout, cards=cards, tools=tools, tool_words=tool_words)
+    layout = replace(
+        layout, cards=cards, tools=tools, tool_words=tool_words, session_cards=session_cards
+    )
     names = [m.name for m in layout.machines]
     if twice := sorted({n for n in names if names.count(n) > 1}):
         raise LayoutError(f"a machine is in it more than once: {', '.join(twice)}")
@@ -201,6 +208,7 @@ class Board:
     #: (agent, how long ago) where one was sent and is at it
     sent_to: Callable[[str], tuple[str, str] | None] = lambda key: None
     roster: AG.Roster | None = None  # None: the layout has no agent cards
+    sessions: SL.Sessions | None = None  # None: the layout has no session cards
 
     @property
     def whole(self) -> list[Row]:
@@ -260,6 +268,7 @@ class LabMapSite:
         self.hud = hud
         self.agents = agents
         self._events: tuple[Any, list[dict[str, Any]]] = (None, [])
+        self._session_events: tuple[Any, list[dict[str, Any]]] = (None, [])
         self.layout: Layout | None = None
         self.error = ""
         try:
@@ -332,7 +341,7 @@ class LabMapSite:
             else:
                 light.level = "warning" if "warning" in levels else "fine"
         agent, sent_to = self._sent(ctx)
-        return Board(ctx.now, rows, lights, agent, sent_to, self._roster())
+        return Board(ctx.now, rows, lights, agent, sent_to, self._roster(), self._sessions())
 
     def _alert(self, source: str, item: str) -> str:
         """The alert rule a reading of the firing alerts is of, else ""."""
@@ -366,6 +375,35 @@ class LabMapSite:
                 file=sys.stderr,
             )
             return AG.Roster(self.layout.cards, error=AG.UNREADABLE)
+
+    def _sessions(self) -> SL.Sessions | None:
+        """The working sessions of the last day; a store that cannot be read is said on the
+        cards, and the rest of the page goes on."""
+        assert self.layout is not None
+        if not self.layout.session_cards:
+            return None
+        try:
+            store = self.agents.store
+            now = self.agents.clock()
+            token = store.state_token()
+            if token != self._session_events[0]:
+                since = now - SL.SINCE_S
+                events = store.events(limit=None, map_only=True, since=since)
+                self._session_events = (token, events)
+            return SL.read(
+                store,
+                self._session_events[1],
+                now,
+                self.layout.session_cards,
+                {m.name for m in self.layout.machines},
+                self.layout.tool_words,
+            )
+        except Exception as exc:
+            print(
+                f"hnx status serve: lab map: the sessions cannot be read ({type(exc).__name__})",
+                file=sys.stderr,
+            )
+            return SL.Sessions(self.layout.session_cards, error=SL.UNREADABLE)
 
     def _sent(
         self, ctx: Any
@@ -420,7 +458,11 @@ class LabMapSite:
             if machine or "readings" in params:
                 return _page(self.layout.title, _readings(self.layout, board, machine))
             return _page(
-                self.layout.title, _map(self.layout, board), refresh=REFRESH_S, cards=cards
+                self.layout.title,
+                _map(self.layout, board),
+                refresh=REFRESH_S,
+                cards=cards,
+                sessions=bool(self.layout.session_cards),
             )
         except Exception as exc:  # a page that cannot be built says so, it never becomes a 500
             print(f"hnx status serve: lab map: {type(exc).__name__}: {exc}", file=sys.stderr)
@@ -527,9 +569,13 @@ def _svg(layout: Layout, board: Board) -> str:
         'aria-label="Every machine of the lab around a circle, each with its light">'
     ]
     roster = board.roster
-    badges = ""
+    badges = session_badges = ""
+    taken: list[tuple[float, float, float]] = []
     if roster is not None:  # the lines first: every machine is drawn over them
-        threads, badges = AG.badges_svg(roster, angles, _BOX)
+        threads, badges = AG.badges_svg(roster, angles, _BOX, taken=taken)
+        out.append(threads)
+    if board.sessions is not None:
+        threads, session_badges = SL.badges_svg(board.sessions, angles, _BOX, taken)
         out.append(threads)
     for i, (g, (a0, a1)) in enumerate(zip(layout.groups, groups, strict=True)):
         mid = (a0 + a1) / 2
@@ -616,7 +662,7 @@ def _svg(layout: Layout, board: Board) -> str:
         out.append(f'<text class="sub" y="{first + i * step}">{esc(said)}</text>')
     out.append("</a>")
     if roster is not None:
-        out.append(AG.centre_svg(roster) + badges)
+        out.append(AG.centre_svg(roster) + badges + session_badges)
     out.append("</svg>")
     return "".join(out)
 
@@ -678,6 +724,26 @@ def _with_agents(line: _Line, board: Board, wrong: Sequence[Row], machine: str) 
     return line
 
 
+def _with_sessions(line: _Line, board: Board, wrong: Sequence[Row], machine: str) -> _Line:
+    """A session on an alert that no agent is on: "On this alert" where its own words name it,
+    "Here for other work" where its command names the machine."""
+    if board.sessions is None or line.agent:
+        return line
+    working = board.sessions.working
+
+    def said(words: str, hits: Sequence, look: str) -> _Line:
+        card, s = hits[0]
+        more = f" (+{len(hits) - 1} more)" if len(hits) > 1 else ""
+        words = f"{words}: {card.title}{more}"
+        return replace(line, agent=words, look=look, chip=AG.glyph(card, 17), doing=s.doing)
+
+    if wrong and (named := [h for h in working if AG.named_in(h[1].own, wrong[0].alert)]):
+        return said("On this alert", named, "on")
+    if there := [h for h in working if h[1].read and h[1].machine == machine]:
+        return said("Here for other work", there, "")
+    return line
+
+
 def _lines(board: Board) -> list[_Line]:
     """What is wrong, worst first: one line for each machine with its worst light, and one for
     each reading of the whole lab."""
@@ -702,7 +768,8 @@ def _lines(board: Board) -> list[_Line]:
                     break
         level = light.level if light.level in LEVELS else top.level
         line = _Line(level, name, words, top.since, max(0, len(wrong) - 1), agent, _href(name))
-        out.append(_with_agents(line, board, wrong, name))
+        line = _with_agents(line, board, wrong, name)
+        out.append(_with_sessions(line, board, wrong, name))
     for r in board.whole:
         if r.level != "fine":
             line = _Line(
@@ -714,7 +781,8 @@ def _lines(board: Board) -> list[_Line]:
                 board.agent(r.key),
                 f"{ROUTE}?readings=all#whole",
             )
-            out.append(_with_agents(line, board, [r], ""))
+            line = _with_agents(line, board, [r], "")
+            out.append(_with_sessions(line, board, [r], ""))
     return sorted(out, key=lambda x: (-LEVELS[x.level][0], -(_ts(x.since) or 0.0), x.who, x.words))
 
 
@@ -777,8 +845,14 @@ def _map(layout: Layout, board: Board) -> str:
             gaps.append(f"<p><b>{esc(note['machine'])}</b>: {esc(note['text'])}.</p>")
     stage = f'<section class="stage" aria-label="Map of the lab">{_svg(layout, board)}</section>'
     if board.roster is not None:
-        stage = f'<div class="lower">{stage}{AG.cards_html(board.roster)}</div>'
+        cards_of_agents = AG.cards_html(board.roster)
         gaps.append(AG.gaps_html(board.roster))
+        if board.sessions is None:
+            stage = f'<div class="lower">{stage}{cards_of_agents}</div>'
+        else:  # the sessions first: left of the map, and before the agents on a narrow screen
+            left = SL.cards_html(board.sessions)
+            stage = f'<div class="lower three">{left}{stage}{cards_of_agents}</div>'
+            gaps.append(SL.gaps_html(board.sessions))
     stamp = f"{iso(board.now)[11:16]} UTC"
     key = "".join(
         f'<span class="key">{icon(level)}{word}</span>'
@@ -943,16 +1017,23 @@ def _policy(css: str) -> str:
 CSP = _policy(_CSS)
 #: of the map with agent cards
 CSP_AGENTS = _policy(_CSS_AGENTS)
+_CSS_SESSIONS = _CSS_AGENTS + SL.CSS
+#: of the map with session cards too
+CSP_SESSIONS = _policy(_CSS_SESSIONS)
 
 
-def _page(title: str, body: str, *, refresh: int = 0, cards: bool = False) -> Response:
+def _page(
+    title: str, body: str, *, refresh: int = 0, cards: bool = False, sessions: bool = False
+) -> Response:
     meta = f'<meta http-equiv="refresh" content="{refresh}">' if refresh else ""
+    css, csp = (_CSS_AGENTS, CSP_AGENTS) if cards else (_CSS, CSP)
+    if sessions:
+        css, csp = _CSS_SESSIONS, CSP_SESSIONS
     page = (
         '<!doctype html>\n<html lang="en"><head><meta charset="utf-8">'
         f'<meta name="viewport" content="width=device-width,initial-scale=1">{meta}'
-        f"<title>{esc(title)}</title>{webapp.HEAD}<style>{_CSS_AGENTS if cards else _CSS}</style>"
+        f"<title>{esc(title)}</title>{webapp.HEAD}<style>{css}</style>"
         f"</head><body>{body}</body>"
         "</html>\n"
     )
-    csp = CSP_AGENTS if cards else CSP
     return 200, HTML, page.encode("utf-8"), {"Content-Security-Policy": csp}

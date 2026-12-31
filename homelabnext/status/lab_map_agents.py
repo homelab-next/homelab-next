@@ -70,6 +70,9 @@ ICONS = {
     "pulse": "M3 12h4l3-7 4 14 3-7h4",
     "shield": "M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6Z",
     "clipboard": "M6 5h12v16H6ZM9 3h6v4H9ZM9 13l2 2 4-4",
+    "terminal": "M5 7l5 5-5 5M13 17h6",
+    "people": "M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM3 19c0-7 12-7 12 0M17 11a3 3 0 0 0 0-6M17 14c3 0 4 2 4 5",
+    "monitor": "M4 5h16v11H4ZM9 20h6M12 16v4",
     "globe": (
         "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"
     ),
@@ -207,17 +210,17 @@ class Roster:
         return sorted(rows, key=lambda a: (-a.started, a.name))
 
 
-def _order(event: Mapping[str, Any]) -> tuple[float, int, str]:
+def event_order(event: Mapping[str, Any]) -> tuple[float, int, str]:
     tail = str(event["event_id"]).rpartition(":")[2]
     return parse_iso(event["time"]), int(tail) if tail.isdigit() else 0, event["event_id"]
 
 
-def _call(events: Sequence[Mapping[str, Any]]) -> Mapping[str, Any] | None:
+def latest_call(events: Sequence[Mapping[str, Any]]) -> Mapping[str, Any] | None:
     """The latest tool call of a session: its start, or else its end."""
     for kind in ("tool_start", "tool_end"):
         hits = [e for e in events if e["kind"] == kind and e.get("tool")]
         if hits:
-            return max(hits, key=_order)
+            return max(hits, key=event_order)
     return None
 
 
@@ -243,8 +246,8 @@ def read(
         best = chosen.get(name)
         if best is None or _rank(s) > _rank(best):
             chosen[name] = s
-    calls = {name: _call(by_session[s["session_id"]]) for name, s in chosen.items()}
-    own = _own_words(store, [s["session_id"] for s in chosen.values()])
+    calls = {name: latest_call(by_session[s["session_id"]]) for name, s in chosen.items()}
+    own = own_words(store, [s["session_id"] for s in chosen.values()])
     for name, s in chosen.items():
         agent = roster.agents.get(name)
         if agent is None:
@@ -283,7 +286,7 @@ def _rank(session: Mapping[str, Any]) -> tuple[bool, float]:
     return working, parse_iso(session["first_seen" if working else "last_seen"])
 
 
-def _own_words(store: Any, sessions: Sequence[str]) -> dict[str, str]:
+def own_words(store: Any, sessions: Sequence[str]) -> dict[str, str]:
     """event_id -> the agent's own line, one line of at most 80 characters; empty where the
     store keeps none."""
     doing = getattr(store, "doing", None)
@@ -312,7 +315,7 @@ def named_in(text: str, alert: str) -> bool:
 
 
 # ---------------------------------------------------------------- drawing
-def _glyph(card: Card, size: int) -> str:
+def glyph(card: Any, size: int) -> str:
     return (
         f'<svg class="chip c-{card.colour}" viewBox="-16 -16 32 32" width="{size}" '
         f'height="{size}" aria-hidden="true"><circle r="16"/><path class="glyph" '
@@ -321,7 +324,7 @@ def _glyph(card: Card, size: int) -> str:
 
 
 def chip(agent: Agent | None) -> str:
-    return _glyph(agent.card, 17) if agent is not None and agent.card is not None else ""
+    return glyph(agent.card, 17) if agent is not None and agent.card is not None else ""
 
 
 def _place(agent: Agent | None) -> str:
@@ -356,7 +359,7 @@ def cards_html(roster: Roster) -> str:
         shown = [*rows[:PLACES], *[None] * (PLACES - len(rows[:PLACES]))]
         out.append(
             f'<article class="card c-{card.colour}{"" if busy else " quiet"}" '
-            f'data-card="{esc(card.id)}"><h2>{_glyph(card, 24)}<span class="title">'
+            f'data-card="{esc(card.id)}"><h2>{glyph(card, 24)}<span class="title">'
             f'{esc(card.title)}</span><span class="state">{state}</span></h2>'
             f"<ul>{''.join(_place(a) for a in shown)}</ul></article>"
         )
@@ -434,17 +437,50 @@ def _threads(x: float, y: float, index: int, edge: int, colour: str) -> str:
     return "".join(out)
 
 
+def badge(
+    card: Any,
+    names: Sequence[str],
+    machine: str,
+    mid: float,
+    taken: list[tuple[float, float, float]],
+    label: Callable[[str], str] = esc,
+) -> tuple[float, float, str]:
+    """``(x, y, drawing)`` of one card's badge at a machine whose middle angle is ``mid``, with
+    the number of those there; what it covers is added to ``taken``."""
+    counted = len(names) > 1
+    x, y = _spot(mid, counted, taken)
+    circles = _circles(x, y, counted)
+    taken += circles
+    count = ""
+    if counted:
+        nx, ny = circles[1][0] - x, circles[1][1] - y
+        count = (
+            f'<circle class="count" cx="{nx:.1f}" cy="{ny:.1f}" r="{_NUMBER}"/>'
+            f'<text class="countn" x="{nx:.1f}" y="{ny:.1f}">{len(names)}</text>'
+        )
+    drawing = (
+        f'<g class="badge c-{card.colour}" data-badge="{esc(card.id)}" '
+        f'data-at="{esc(machine)}" transform="translate({x:.1f} {y:.1f})">'
+        f"<title>{label(f'{card.title} at {machine}: ' + ', '.join(names))}</title>"
+        f'<circle class="dot" r="{_DOT}"/><path class="glyph" '
+        f'transform="translate(-10.8 -10.8) scale(.9)" d="{ICONS[card.icon]}"/>'
+        f"{count}</g>"
+    )
+    return x, y, drawing
+
+
 def badges_svg(
     roster: Roster,
     angles: Mapping[str, tuple[float, float]],
     edge: int,
     label: Callable[[str], str] = esc,
+    taken: list[tuple[float, float, float]] | None = None,
 ) -> tuple[str, str]:
     """``(lines, badges)`` for the map: a badge for each card with a working agent at a machine,
     inside the ring at the machine's foot, and a line from it to the card.  No badge covers
     another or the words in the middle, and the lines are drawn under the machines, so that no
     name and no light is covered.  ``angles``: machine to its two angles; ``edge``: half the
-    width of the map's box."""
+    width of the map's box; ``taken``: what badges cover, added to."""
     if roster.error:
         return "", ""
     at: dict[str, dict[str, list[Agent]]] = {}
@@ -452,7 +488,7 @@ def badges_svg(
         if a.card is not None and a.tool is not None:
             at.setdefault(a.tool.machine, {}).setdefault(a.card.id, []).append(a)
     lines, badges = [], []
-    taken: list[tuple[float, float, float]] = []
+    taken = [] if taken is None else taken
     order = [c.id for c in roster.cards]
     for machine, (a0, a1) in angles.items():
         here = at.get(machine, {})
@@ -460,27 +496,10 @@ def badges_svg(
             agents = here[cid]
             card = agents[0].card
             assert card is not None
-            counted = len(agents) > 1
-            x, y = _spot((a0 + a1) / 2, counted, taken)
-            circles = _circles(x, y, counted)
-            taken += circles
+            names = [a.name for a in agents]
+            x, y, drawn = badge(card, names, machine, (a0 + a1) / 2, taken, label)
             lines.append(_threads(x, y, order.index(cid), edge, card.colour))
-            names = ", ".join(a.name for a in agents)
-            count = ""
-            if counted:
-                nx, ny = circles[1][0] - x, circles[1][1] - y
-                count = (
-                    f'<circle class="count" cx="{nx:.1f}" cy="{ny:.1f}" r="{_NUMBER}"/>'
-                    f'<text class="countn" x="{nx:.1f}" y="{ny:.1f}">{len(agents)}</text>'
-                )
-            badges.append(
-                f'<g class="badge c-{card.colour}" data-badge="{esc(cid)}" '
-                f'data-at="{esc(machine)}" transform="translate({x:.1f} {y:.1f})">'
-                f"<title>{label(f'{card.title} at {machine}: {names}')}</title>"
-                f'<circle class="dot" r="{_DOT}"/><path class="glyph" '
-                f'transform="translate(-10.8 -10.8) scale(.9)" d="{ICONS[card.icon]}"/>'
-                f"{count}</g>"
-            )
+            badges.append(drawn)
     return "".join(lines), "".join(badges)
 
 

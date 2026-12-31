@@ -19,6 +19,9 @@ uncalled:
   llamacpp-sensenova-starter: >-
     the maker's own Python server starts it inside the image (modules/llamacpp/image-sensenova/Dockerfile
     copies it there), which is no caller the tree declares
+  session-report: >-
+    a service a site writes for a machine where a person works starts it (docs/status.md, "Session
+    cards"); no role of the tree installs it
   sealed-copy: >-
     a person runs it by hand on a machine of their own, where the private key is and nothing of this tree is
     installed (docs/recovery.md, "Encrypted copies of state that holds secrets")

@@ -16,9 +16,9 @@ def _schema(path):
 
 
 def test_agents_1_5_is_frozen_and_adds_only_the_third_detail_value():
-    current = _schema("status/agents.schema.json")
+    current = _schema("_frozen/1.5/status/agents.schema.json")
     assert current["$id"].endswith("/status/agents/1.5")
-    assert current == _schema("_frozen/1.5/status/agents.schema.json")
+    assert sc.is_additive(current, _schema("status/agents.schema.json")) == []
     doc = {"agents_version": 1, "store": "a.db", "ingest": {"senders": []}}
     for value in (True, False, "doing", "all"):
         doc["ingest"]["senders"] = [
