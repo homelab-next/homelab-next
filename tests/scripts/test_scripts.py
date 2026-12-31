@@ -609,6 +609,23 @@ def test_block_list_trigger_header_parses_and_last_run_lists_one_per_line() -> N
     assert triggers == sorted(triggers) and len(triggers) > 10
 
 
+def test_a_script_with_many_callers_keeps_its_row_when_one_is_added() -> None:
+    """The last-run writer's callers on one line were 6 of the page's 9 conflicts in 195 merges of
+    main (LL-593); catalog.json names one a line."""
+
+    def row(trigger):
+        entry = {"id": "x", "path": "tools/x.py", "kind": "job", "owner": "platform"}
+        entry |= {"purpose": "p", "exit": {"0": "ok"}, "trigger": trigger}
+        return catalog_mod.render_md(catalog_mod.Catalog(entries=[entry])).splitlines()[-1]
+
+    many = [f"timer:a/{n}" for n in range(catalog_mod.TRIGGERS_IN_A_ROW + 1)]
+    assert row(many) == row([*many, "timer:b/new"]) and "(catalog.json)" in row(many)
+    assert "| `role:a`; `timer:a/b` |" in row(["role:a", "timer:a/b"])
+    page = pathlib.Path("docs/scripts/catalog.md").read_text(encoding="utf-8")
+    (real,) = [ln for ln in page.splitlines() if ln.startswith("| `last-run-writer` |")]
+    assert "timer:" not in real and len(real) < 1000
+
+
 def test_m01_merging_two_branches_that_each_add_a_script_leaves_the_catalog_current(tmp_path):
     """Updating a PR branch from main must not by itself stale the committed catalog.
 

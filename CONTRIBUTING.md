@@ -537,8 +537,9 @@ guarantee rests on branch protection requiring pull requests. `python tools/expe
 Several files are touched by many PRs at once. Resolve them the same way every time:
 
 - `docs/scripts/catalog.md` / `catalog.json` (generated): take either side, then run
-  `python3 -m homelabnext.cli scripts catalog`. Rows are sorted by id, one per line; the totals line
-  is the usual collision and regenerating fixes it. Never use a `merge=union` attribute on the JSON.
+  `python3 -m homelabnext.cli scripts catalog`. Rows are sorted by id, one per line; two new scripts
+  whose rows are neighbours still collide, and regenerating fixes it. Never use a `merge=union`
+  attribute on the JSON.
 - `trigger:` in a script header: one entry per line; on a conflict keep the union of both sides.
 - `docs/README.md` index (generated): take either side, run `python3 -m homelabnext.cli docs index generate`.
 - A page's `summary_of:` line: take either side, then
