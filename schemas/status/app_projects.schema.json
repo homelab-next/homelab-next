@@ -185,10 +185,263 @@
           "partly_unread": {
             "type": "boolean",
             "description": "Part of the entry could not be read."
+          },
+          "recorded": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["seq", "at", "by", "mode", "options", "text", "state", "said", "note", "stands"],
+            "description": "The latest answer on record (only on a hub that takes answers); null: none.",
+            "properties": {
+              "seq": {"type": "integer", "minimum": 1},
+              "at": {"type": "string", "minLength": 1},
+              "by": {"type": "string", "minLength": 1},
+              "mode": {"enum": ["answer", "done", "explain"]},
+              "options": {"type": "array", "items": {"type": "string", "minLength": 1}},
+              "text": {"type": "string"},
+              "state": {"enum": ["recorded", "picked_up", "finished"]},
+              "said": {"type": "string", "minLength": 1},
+              "note": {"type": ["string", "null"], "minLength": 1},
+              "stands": {"type": "boolean", "description": "Nothing is left for a person: false while the question changed after the answer."}
+            }
+          },
+          "reply": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["digest", "token", "text_only"],
+            "description": "What a form of this person's carries; null: no answer is taken from them here.",
+            "properties": {
+              "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+              "token": {"type": "string", "minLength": 1},
+              "text_only": {"type": "boolean", "description": "Picked up: only a message in words."}
+            }
+          },
+          "hard_in_chat": {"type": "boolean", "description": "This hub takes no option that is hard to undo: it is given to the lab in the chat."},
+          "messages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["at", "text"],
+              "properties": {"at": {"type": "string", "minLength": 1}, "text": {"type": "string"}}
+            }
           }
         }
       },
       "description": "Every open question, the longest waiting first. These five fields are absent where the hub is given no questions.yml; null with questions_why: it cannot be read."
+    },
+    "answered": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "about",
+          "about_in",
+          "since",
+          "age_days",
+          "kind",
+          "kind_said",
+          "ask",
+          "why",
+          "facts",
+          "holds",
+          "options",
+          "pick",
+          "how",
+          "state",
+          "answer",
+          "result",
+          "partly_unread"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Never shown alone."
+          },
+          "about": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What it is about, in words."
+          },
+          "about_in": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "description": "The project the step belongs to."
+          },
+          "since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "age_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "kind": {
+            "enum": [
+              "decide",
+              "tell",
+              "do",
+              null
+            ]
+          },
+          "kind_said": {
+            "type": "string",
+            "minLength": 1
+          },
+          "ask": {
+            "type": "string",
+            "minLength": 1
+          },
+          "why": {
+            "type": "string"
+          },
+          "facts": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "description": "Name and value: the only place for a host name."
+          },
+          "holds": {
+            "type": "string"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "label",
+                "then",
+                "hard_to_undo"
+              ],
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "then": {
+                  "type": "string"
+                },
+                "hard_to_undo": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "pick": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "required": [
+              "option",
+              "because"
+            ],
+            "properties": {
+              "option": {
+                "type": "string",
+                "minLength": 1
+              },
+              "because": {
+                "type": "string"
+              }
+            }
+          },
+          "how": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "state": {
+            "enum": ["picked_up", "done"]
+          },
+          "answer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1
+          },
+          "result": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1
+          },
+          "partly_unread": {
+            "type": "boolean",
+            "description": "Part of the entry could not be read."
+          },
+          "recorded": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["seq", "at", "by", "mode", "options", "text", "state", "said", "note", "stands"],
+            "description": "The latest answer on record (only on a hub that takes answers); null: none.",
+            "properties": {
+              "seq": {"type": "integer", "minimum": 1},
+              "at": {"type": "string", "minLength": 1},
+              "by": {"type": "string", "minLength": 1},
+              "mode": {"enum": ["answer", "done", "explain"]},
+              "options": {"type": "array", "items": {"type": "string", "minLength": 1}},
+              "text": {"type": "string"},
+              "state": {"enum": ["recorded", "picked_up", "finished"]},
+              "said": {"type": "string", "minLength": 1},
+              "note": {"type": ["string", "null"], "minLength": 1},
+              "stands": {"type": "boolean", "description": "Nothing is left for a person: false while the question changed after the answer."}
+            }
+          },
+          "reply": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["digest", "token", "text_only"],
+            "description": "What a form of this person's carries; null: no answer is taken from them here.",
+            "properties": {
+              "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+              "token": {"type": "string", "minLength": 1},
+              "text_only": {"type": "boolean", "description": "Picked up: only a message in words."}
+            }
+          },
+          "hard_in_chat": {"type": "boolean", "description": "This hub takes no option that is hard to undo: it is given to the lab in the chat."},
+          "messages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["at", "text"],
+              "properties": {"at": {"type": "string", "minLength": 1}, "text": {"type": "string"}}
+            }
+          }
+        }
+      },
+      "description": "Questions answered here that the lab has taken up (finished ones for a week)."
+    },
+    "answering": {
+      "type": "boolean",
+      "description": "Present where the hub takes answers; false: they cannot be read just now."
     },
     "questions_why": {
       "type": [

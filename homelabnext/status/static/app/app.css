@@ -297,3 +297,7 @@ del { color: var(--mut); }
 .full .btn { width: min(100%, 300px); }
 
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+/* an option of a question that can be picked, and the box for one's own words */
+button.opt { width: 100%; text-align: left; border: 2px solid transparent; }
+button.opt.on { border-color: var(--teal); }
+textarea.answer { min-height: 7rem; margin-top: 6px; }

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // The phone app of the status hub (docs/status.md, "The phone app").  It asks the hub's JSON
-// routes (homelabnext/status/app.py) and draws what they say.  It changes one thing: a person's
-// decision on a request, posted as the website's own closed form to POST /approvals/decide.  No
+// routes (homelabnext/status/app.py) and draws what they say.  What it changes: a person's
+// decision on a request, posted as the website's own closed form to POST /approvals/decide, and,
+// on a hub that takes them, a person's answer to a question (POST /question/answer).  No
 // answer of the hub is written anywhere.  Rules it keeps:
 //  * A decision is made from the opened request or from its card in the list, by a press that cannot
 //    happen by itself, on a copy less than a minute old.  Nobody has to scroll or open for it,
@@ -46,6 +47,8 @@
     ["/app/projects", "Projects", "projects"], ["/app/more", "More"]]
     .filter(([, , part]) => !part || has(part));
   const DECIDE = "/approvals/decide";
+  const ANSWER = "/question/answer"; // an answer to a question; it approves nothing
+  const MAX_ANSWER = 1000;
   // Dismiss and Undo are one tap each, posted as the website's own closed forms
   const DISMISS = "/item/dismiss";
   const UNDO = "/item/undo";
@@ -72,6 +75,7 @@
   const SVG_NS = "http://www.w3.org/2000/svg";
   const ATTRS = new Set([
     "class", "href", "rel", "type", "role", "tabindex", "hidden", "aria-hidden", "aria-current", "aria-pressed", "aria-label",
+    "aria-checked",
     "viewBox", "width", "height", "d", "points", "cx", "cy", "r", "x", "y", "x1", "x2", "y1", "y2", "rx",
     "id", "for", "maxlength", "rows", "spellcheck", "disabled", "aria-describedby", "open", "preserveAspectRatio",
   ]);
@@ -644,6 +648,7 @@
       notices.set(id, { title: titleOf(id), said: "What you had typed was not kept: the lab had not said who was signed in when you typed it." });
     }
     if (me && me !== user) { // what the other one had before them counts for nobody else
+      asks.clear();
       changes.clear();
       cardWas.clear();
       release();
@@ -710,7 +715,7 @@
     clearTimeout(hold.timer);
     hold.node.classList.remove("on");
     const words = hold.node.querySelector("span");
-    if (words) words.textContent = "Keep holding to approve";
+    if (words) words.textContent = hold.key.startsWith("answer ") ? "Keep holding to send" : "Keep holding to approve";
     hold = null;
   }
 
@@ -1085,7 +1090,7 @@
   const DENY_THERE = / Denying it with the Deny button on this card stops it only if it has not run yet\.$/;
 
   // the one place the app writes from: the hub's closed list of addresses (the decision, Send an
-  // agent, Dismiss and Undo), a form, this origin
+  // agent, Dismiss and Undo, an answer), a form, this origin
   const write = (address, fields, signal) => fetch(address, {
     method: "POST", cache: "no-store", credentials: "same-origin", redirect: "manual", signal,
     headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
@@ -1428,6 +1433,194 @@
     const to = inApp(item);
     if (to) return way(to);
     return item.links.length ? out(item.links[0].href) : null;
+  }
+
+  // ---------------------------------------------------------------- answering a question
+  // question id -> what the person picked and typed, in memory only
+  const asks = new Map();
+  const IN_CHAT = "This choice is hard to undo. Give it to the lab in the chat.";
+  const CHANGED = "This question or its answers changed while you were on it. Read it again before you send.";
+
+  /** What the person has picked and typed for a question.  Another digest means another question
+   *  or another answer on record: the picks go, the words stay, and sending waits a moment. */
+  function answerTo(q) {
+    const digest = q.reply.digest;
+    let a = asks.get(q.id);
+    if (a && a.digest === digest) return a;
+    const touched = Boolean(a) && Boolean(a.picked.length || a.text);
+    const told_ = a && a.phase === "done" ? a.said : "";
+    a = { digest, picked: [], text: a ? a.text : "", phase: told_ ? "done" : "", again: false,
+      said: told_ || (touched ? CHANGED : ""), cls: told_ ? a.cls : "say", since: touched ? performance.now() : null };
+    asks.set(q.id, a);
+    if (touched) {
+      release();
+      disarm();
+      setTimeout(show, READ_MS);
+    }
+    return a;
+  }
+
+  /** One POST, never sent again by itself; what is recorded is then read from the hub. */
+  async function sendAnswer(id, mode) {
+    const here = place();
+    const entry = held.get(PROJECTS);
+    const q = entry && questionOf(entry.doc, id);
+    const a = asks.get(id);
+    if (stopped || here.name !== "question" || here.id !== id || !q || !q.reply || !a
+      || a.digest !== q.reply.digest || a.phase === "sending") return;
+    const options = mode === "answer" && !q.reply.text_only ? a.picked.join(",") : "";
+    const fields = { token: q.reply.token, question: id, digest: a.digest, options, text: a.text, mode };
+    Object.assign(a, { phase: "sending", said: "" });
+    release();
+    disarm();
+    discard();
+    show();
+    let status = 0, said = "", ok = false;
+    try {
+      await patient(async (signal) => {
+        const answer = await write(ANSWER, fields, signal);
+        status = answer.type === "opaqueredirect" ? 401 : answer.status;
+        if (status === 401) return;
+        const text = await answer.text();
+        let doc = null;
+        try {
+          doc = JSON.parse(text);
+        } catch (err) {
+          /* a refusal is plain text */
+        }
+        if (status === 200 && doc && doc.ok === true) {
+          ok = true;
+          said = String(doc.said);
+        } else if (status >= 400 && status < 500) {
+          const line = text.trim().split("\n")[0].replace(/^refused: /, "").slice(0, 200).replace(/\.$/, "");
+          said = "Nothing was recorded: " + (line && !line.startsWith("<") ? line : "no reason was given") + ".";
+        }
+      });
+    } catch (err) {
+      /* no answer: nothing is known */
+    }
+    if (status === 401) {
+      barred("out", 401);
+      return;
+    }
+    if (ok) Object.assign(a, { picked: [], text: "", again: false, since: null });
+    Object.assign(a, { phase: "done", cls: ok ? "say g" : "say r",
+      said: said || "We don't know if it arrived. What the lab has recorded is shown here." });
+    discard();
+    held.delete(PROJECTS); // what is recorded is read anew before anything is said of it
+    held.delete(HOME);
+    show();
+    ask();
+  }
+
+  /** Press and hold, as Approve: for an answer that is hard to undo. */
+  function holdAnswer(q, a, ready) {
+    const key = "answer " + q.id + " " + a.digest;
+    const again = armed && armed.key === key;
+    const node = button("btn hold wide" + (hold && hold.key === key ? " on" : ""), (e) => {
+      if (e.detail !== 0 || hold) return; // a tap or a click does nothing: the finger has to stay
+      if (armed && armed.key === key) {
+        disarm();
+        sendAnswer(q.id, "answer");
+        return;
+      }
+      disarm();
+      armed = { key, timer: setTimeout(() => { armed = null; show(); }, ARM_MS) };
+      show();
+    }, mute(el("i", "")), el("span", "", again ? "Press again to send" : "Hold to send this answer"));
+    const described = { "aria-describedby": "holdhow" };
+    return keyed("hold " + key, set(node, ready ? described : { ...described, disabled: "" }));
+  }
+
+  const optionParts = (q, o) => [el("div", "t", oneLine(o.label)),
+    o.hard_to_undo ? el("div", "tags", el("span", "tag high", "Hard to undo")) : null,
+    o.then ? el("p", "", o.then) : null,
+    q.hard_in_chat && o.hard_to_undo ? el("p", "m", IN_CHAT) : null,
+    q.pick && q.pick.option === o.label ? el("p", "", el("b", "", "The lab would pick this: "), q.pick.because) : null];
+  const optionCards = (q) => (q.options.length ? [keyed("options", heading("Options", q.options.length)),
+    q.options.map((o) => keyed(o.label, el("div", "card", optionParts(q, o))))] : null);
+
+  function answerForm(q) {
+    const a = answerTo(q);
+    const only = q.reply.text_only;
+    const many = q.kind === "tell";
+    const wait = a.since !== null && performance.now() - a.since < READ_MS;
+    const busy = a.phase === "sending";
+    const picked = only ? [] : a.picked;
+    const hard = picked.some((n) => q.options[n - 1].hard_to_undo);
+    const mode = q.kind === "do" && !only ? "done" : "answer";
+    const words_ = a.text.trim();
+    const fits = only ? Boolean(words_) : q.kind === "do" ? true
+      : many ? Boolean(picked.length || words_) : picked.length === 1;
+    const ready = fits && !busy && !wait;
+    const off = (node, on) => (on ? node : set(node, { disabled: "" }));
+    const choose = (n) => () => {
+      a.picked = a.picked.includes(n) ? a.picked.filter((x) => x !== n)
+        : many ? [...a.picked, n].sort((x, y) => x - y) : [n];
+      release();
+      disarm();
+      show();
+    };
+    const choices = q.options.map((o, i) => {
+      const attrs = { role: many ? "checkbox" : "radio", "aria-checked": String(picked.includes(i + 1)) };
+      if (q.hard_in_chat && o.hard_to_undo) attrs.disabled = "";
+      return keyed("choice " + o.label, set(
+        button("card opt" + (picked.includes(i + 1) ? " on" : ""), choose(i + 1), optionParts(q, o)), attrs));
+    });
+    const box = set(el("textarea", "answer"), { id: "answertext", maxlength: String(MAX_ANSWER), rows: "4" });
+    box.value = a.text;
+    const label = only ? "A message to the lab" : mode === "done" ? "A note for the lab. Never write a password here."
+      : many ? "In your own words" : "A note to the one you picked";
+    return [
+      only || !q.options.length ? optionCards(q) : [keyed("pick", heading(many ? "Pick all that apply" : "Pick an answer")), choices],
+      keyed("label", set(el("label", "m", label), { for: "answertext" })),
+      keyed("text " + q.id, box),
+      keyed("yours", el("p", "m", "Your words answer this question. They allow nothing beyond it.")),
+      hard ? [holdAnswer(q, a, ready), keyed("holdhow", set(el("p", "m", "Press and hold: this is hard to undo."), { id: "holdhow" }))]
+        : keyed("send", off(button("btn pri wide", () => sendAnswer(q.id, mode),
+          only ? "Send the message" : mode === "done" ? "I have done it" : "Send my answer"), ready)),
+      only ? null : keyed("explain", off(button("btn wide", () => sendAnswer(q.id, "explain"), "I can't answer this yet"), !busy && !wait)),
+    ];
+  }
+
+  function recordedBox(q, now) {
+    const r = q.recorded;
+    if (!r) return null;
+    const steps = [["recorded", "Recorded"], ["picked_up", "Picked up"], ["finished", "Finished"]];
+    const at = steps.findIndex(([key]) => key === r.state);
+    const what = r.options.join(", ") || (r.mode === "explain" ? "You asked for a better question"
+      : r.mode === "done" ? "You said it is done" : "In your own words");
+    return keyed("recorded", el("div", "card", el("div", "t", oneLine(what)), r.text ? el("pre", "", r.text) : null,
+      el("p", "m", joined(r.by, stamp(r.at, now))),
+      el("ol", "steps", steps.map(([key, name], n) => keyed(key, el("li", n <= at ? "dn" : "", el("span", "", name),
+        n === at ? el("span", "m", "now") : null)))),
+      r.note ? el("p", "m", r.note) : null));
+  }
+
+  /** What stands below a question on a hub that takes answers. */
+  function answerPart(q, now) {
+    const a = asks.get(q.id);
+    const answered = q.recorded && q.recorded.stands && q.recorded.state === "recorded";
+    const form_ = q.reply && !(answered && !(a && a.again));
+    const parts = [
+      recordedBox(q, now),
+      q.messages.map((m, n) => keyed("message " + n, el("div", "card", el("p", "m", "Your message, " + stamp(m.at, now)), el("pre", "", m.text)))),
+      form_ ? answerForm(q) : optionCards(q),
+    ];
+    if (q.reply && !form_) {
+      parts.push(keyed("again", button("btn wide", () => {
+        answerTo(q).again = true;
+        show();
+      }, "Change my answer")));
+    }
+    const noForm = q.hard_in_chat && q.state === "open" && q.kind === "decide"
+      && q.options.length && q.options.every((o) => o.hard_to_undo); // each option says it
+    if (!q.reply && q.state === "open" && !noForm) {
+      parts.push(keyed("noreply", el("div", "say", q.partly_unread ? "This question cannot be answered here." : "Only an approver can answer here.")));
+    }
+    const told_ = asks.get(q.id);
+    if (told_ && told_.said) parts.push(keyed("told", set(el("div", told_.cls, told_.said), { role: "status" })));
+    return parts;
   }
 
   // ---------------------------------------------------------------- send an agent
@@ -2081,11 +2274,13 @@
       if (!doc.questions) return { ...page, main: [late, unmeasured(doc.questions_why || doc.why || "This hub is given no questions.")] };
       const q = questionOf(doc, here.id);
       if (!q.ask) {
-        return { ...page, main: [late, el("div", "card", el("div", "t", "Not on the list of open questions"),
+        const told_ = asks.get(here.id); // what became of this person's press is still to be said
+        return { ...page, main: [late,
+          told_ && told_.said ? keyed("told", set(el("div", told_.cls, told_.said), { role: "status" })) : null,
+          el("div", "card", el("div", "t", "Not on the list of open questions"),
           el("p", "m", "It may be answered or withdrawn.")), way(at, "btn wide", "Back to the list")] };
       }
-      const picked = (o) => (q.pick && q.pick.option === o.label
-        ? el("p", "", el("b", "", "The lab would pick this: "), q.pick.because) : null);
+      const answering = doc.answering === true;
       return {
         ...page, age: doc.last_read && "copied " + stamp(doc.last_read, now), main: [
           late, el("p", "m", joined(aboutWords(q), sinceWords(q), q.kind_said)), el("h2", "t top", oneLine(q.ask)),
@@ -2094,10 +2289,8 @@
           q.facts.length ? el("div", "card", el("dl", "", q.facts.map(([name, value]) => [el("dt", "", oneLine(name)), el("dd", "", el("code", "", oneLine(value)))]))) : null,
           q.holds ? el("p", "gap", el("b", "", "Waits for it: "), q.holds) : null,
           q.how.length ? [heading("How to do it"), el("ol", "steps", q.how.map((said, n) => keyed(n, el("li", "", el("span", "", said)))))] : null,
-          q.options.length ? [heading("Options", q.options.length), q.options.map((o) => keyed(o.label, el("div", "card",
-            el("div", "t", oneLine(o.label)), o.hard_to_undo ? el("div", "tags", el("span", "tag high", "Hard to undo")) : null,
-            o.then ? el("p", "", o.then) : null, picked(o))))] : null,
-          el("div", "say", "Answering here comes later. For now, answer in the chat.")],
+          answering ? answerPart(q, now) : [optionCards(q), el("div", "say", doc.answering === false
+            ? "The answers cannot be read just now." : "Answering here comes later. For now, answer in the chat.")]],
       };
     },
 
@@ -2290,15 +2483,15 @@
     : x.next === null ? TURNS.ended : from(TURNS, x.waits_on, TURNS.none))(doc);
   const whose = (x, doc) => tag(...turnOf(x, doc));
   const whoseWords = (x, doc) => turnOf(x, doc)[0].slice(2);
-  // the questions to the owner: words of the hub, read only
+  // the questions to the owner: words of the hub
   const NO_QUESTION = "No question is written yet";
   const questionAt = (id) => address("/app/projects", { question: id });
-  const questionOf = (doc, id) => (doc.questions || []).find((q) => q.id === id) || { id };
+  const questionOf = (doc, id) => [...(doc.questions || []), ...(doc.answered || [])].find((q) => q.id === id) || { id };
   const aboutWords = (q) => joined("About: " + oneLine(q.about), q.about_in && "part of " + oneLine(q.about_in));
   const sinceWords = (q) => (!q.since ? "not known since when" : "asked " + q.since + (q.age_days === null ? ""
     : q.age_days === 0 ? " (today)" : q.age_days === 1 ? " (yesterday)" : " (" + q.age_days + " days ago)"));
   const questionCard = (q) => keyed(q.id, way(questionAt(q.id), "card", el("span", "m", joined(q.kind_said, sinceWords(q))),
-    el("div", "t", oneLine(q.ask)), el("p", "m", aboutWords(q))));
+    el("div", "t", oneLine(q.ask)), el("p", "m", joined(aboutWords(q), q.recorded && q.recorded.stands && "Your answer: " + q.recorded.said))));
   const questionsLost = (doc) => [doc.questions_why ? keyed("lost", el("div", "say r", el("b", "", "The questions could not be read: "), doc.questions_why)) : null,
     doc.questions_unread ? keyed("unread", el("div", "say r", "Questions that could not be read: " + doc.questions_unread + ".")) : null];
 
@@ -2308,14 +2501,18 @@
     if (!entry || (!entry.doc.questions && !entry.doc.questions_why)) return null;
     const { doc } = entry;
     const owed = doc.no_question || [];
-    const list = doc.questions || [];
+    const all = doc.questions || [];
+    const done = (q) => Boolean(q.recorded && q.recorded.stands);
+    const list = all.filter((q) => !done(q));
+    const answered = [...all.filter(done), ...(doc.answered || [])];
     return [doc.stale ? keyed("late", el("div", "say r", doc.stale)) : null,
       keyed("questions", heading("Questions", doc.questions ? list.length : "?")), questionsLost(doc),
       list.map(questionCard),
       doc.questions && !list.length && !doc.questions_unread ? keyed("none", el("div", "card", el("div", "t", "No open question"))) : null,
       owed.length ? [keyed("owed", heading(NO_QUESTION, owed.length)), keyed("owedrows", rows(owed.map((u, n) => keyed(n, row(
         u.project ? way(address("/app/projects", { project: u.project }), "") : out("/kanban", ""),
-        oneLine(u.short), joined(u.in && "part of " + oneLine(u.in), u.parked && "parked"))))))] : null];
+        oneLine(u.short), joined(u.in && "part of " + oneLine(u.in), u.parked && "parked"))))))] : null,
+      answered.length ? [keyed("answered", heading("Answered", answered.length)), answered.map(questionCard)] : null];
   }
 
   const moved = (p) => (!p.done ? "no step done yet" : p.idle_days === null ? "not known when it last moved"
@@ -2610,6 +2807,7 @@
     if (asked && !asked.fresh) asked = null; // the step is left
     if (asked) asked.fresh = false;
     for (const [url, sent] of dispatched) if (sent.phase === "done") dispatched.delete(url);
+    for (const a of asks.values()) Object.assign(a, { again: false, said: "", phase: a.phase === "sending" ? "sending" : "" });
     choosing = "";
     justGone = "";
     heard = null;
@@ -2684,7 +2882,7 @@
     if (!node || node.disabled || e.button || e.isPrimary === false) return;
     disarm();
     const key = KEYS.get(node);
-    const [, id, , op] = key.split(" ");
+    const [, id, second, op] = key.split(" "); // "hold answer <question> <digest>" or "hold <request> <digest> <op>"
     const top = node.getBoundingClientRect().top;
     hold = {
       node, key: key.slice("hold ".length), pointer: e.pointerId, x: e.clientX, y: e.clientY,
@@ -2694,7 +2892,10 @@
         node.classList.remove("on");
         // a button that moved under the finger is not the one that was aimed at
         if (node.isConnected && !node.disabled && !document.hidden
-          && Math.abs(node.getBoundingClientRect().top - top) <= SLIP_PX) submit(id, op);
+          && Math.abs(node.getBoundingClientRect().top - top) <= SLIP_PX) {
+          if (id === "answer") sendAnswer(second, "answer");
+          else submit(id, op);
+        }
       }, HOLD_MS),
     };
     node.classList.add("on");
@@ -2714,6 +2915,14 @@
     if (e.repeat && e.target instanceof Element && e.target.closest("button.hold")) e.preventDefault();
   });
   document.addEventListener("input", (e) => {
+    if (e.target.id === "answertext") {
+      const a = asks.get(place().id);
+      if (a) {
+        a.text = e.target.value;
+        show();
+      }
+      return;
+    }
     const card = e.target.id.startsWith("note-") ? cards.get(e.target.id.slice("note-".length)) : null;
     if (card) {
       Object.assign(draftOf(card.id, card.digest), { mode: card.mode, note: e.target.value });

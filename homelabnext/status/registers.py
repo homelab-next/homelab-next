@@ -36,7 +36,8 @@ Filters are query-string only, and the only form is a ``GET`` search box back to
 record, opened), and ``?page=``.  A page holds at most :data:`PAGE_SIZE` records.
 
 An optional ``questions.yml`` (:mod:`homelabnext.status.questions`) adds the questions to the owner
-to ``/kanban``, and ``/kanban?question=`` shows one; read only, no form.
+to ``/kanban``, and ``/kanban?question=`` shows one; this module only reads them.  A hub that takes
+answers draws that page with a form (:mod:`homelabnext.status.answers`).
 
 An optional ``scopes.yml`` splits the Lessons into named scopes (for example two generations of
 one estate) so the page can lead with the work that is still live; see :class:`_ScopeRules` for
@@ -731,6 +732,8 @@ class RegistersSite:
 
     def __init__(self, root: str | Path, *, clock: Callable[[], float]):
         self.root, self.clock = Path(root), clock
+        #: the site that takes answers (:mod:`.answers`); set where the server has one
+        self.answers: Any = None
         self._locks = {r: threading.Lock() for r in FILES}
         self._cache: dict[str, tuple[tuple, _Loaded | RegisterError]] = {}
         self.parses = 0
@@ -1100,7 +1103,8 @@ class RegistersSite:
         if found is None:
             return ""
         board = Q.Board(found[0], self.cards())
-        return Q.section_html(board, found[1], self.open_cards())
+        taken = "" if self.answers is None else self.answers.listed_html(board)
+        return Q.section_html(board, found[1], self.open_cards()) + taken
 
     def _question_page(self, qid: str) -> str | None:
         """``/kanban?question=``; None where this hub is given no questions."""

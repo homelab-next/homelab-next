@@ -29,7 +29,8 @@ same-origin, a form token): ``/approvals/decide`` with the Approvals page
 ``/settings/notify`` with the message settings (:mod:`homelabnext.status.settings_page`),
 ``/item/dispatch`` with "Send an agent" (:mod:`homelabnext.status.send_site`) and
 ``/item/dismiss`` and ``/item/undo`` with the item store (:mod:`homelabnext.status.dismiss`),
-``/memory/pick`` with picking on the memory page (:mod:`homelabnext.status.memory_page`).  Every
+``/memory/pick`` with picking on the memory page (:mod:`homelabnext.status.memory_page`),
+``/question/answer`` with the answers (:mod:`homelabnext.status.answers`).  Every
 other ``POST`` is ``405``.
 Each request builds the document from the state file only -- it never calls a source -- so a hung
 or blackholed source cannot stall the console (O-07); collection runs elsewhere
@@ -508,6 +509,7 @@ def make_server(
     settings: Any = None,
     sender: Any = None,
     memory: Any = None,
+    answers: Any = None,
     releases: Any = None,
     max_connections: int = DEFAULT_MAX_CONNECTIONS,
     max_per_client: int | None = None,
@@ -559,6 +561,9 @@ def make_server(
     ``memory``: a :class:`homelabnext.status.memory_page.MemorySite` adds ``/memory`` (approver
     group only) and, for an approver, its menu entry on every page; with its ``pick``, also
     ``POST /memory/pick``.
+
+    ``answers``: a :class:`homelabnext.status.answers.AnswerSite` adds ``POST /question/answer``
+    (approver group only) and draws the form on ``/kanban?question=`` and in the app.
 
     ``app``: a :class:`homelabnext.status.app.AppSite`: what those pages say as JSON, under
     ``/app`` (a withheld route), and with it the phone app's page and files
@@ -649,6 +654,15 @@ def make_server(
         writers[door.DISPATCH] = (sender.refuse, dispatch_item)
     if memory is not None and memory.pick:
         writers[door.PICK] = (memory.refuse, memory.write)
+    if answers is not None:
+
+        def answer(client: str | None, headers: Any, read: Callable[[int], bytes]) -> Any:
+            return answers.write(client, headers, read, document=document)
+
+        writers[door.ANSWER] = (answers.refuse, answer)
+        if app is not None:
+            app.answers = answers
+        answers.registers.answers = answers
     if not set(writers) <= set(door.WRITES):
         raise ValueError("a write outside the closed list (door.WRITES)")
 
@@ -793,7 +807,8 @@ def make_server(
                 return
             route, _, query = self.path.partition("?")
             client = self._client()
-            if route.startswith("/item/") and route in writers:  # a link never acts
+            # a link never acts
+            if route in writers and (route.startswith("/item/") or route == door.ANSWER):
                 self._reply(405, "text/plain; charset=utf-8", b"POST only\n", {"Allow": "POST"})
                 return
             if route in ("/", "/index.html") and hud is not None and agents is not None:
@@ -901,6 +916,7 @@ def make_server(
                         strategy,
                         projects,
                         orchestration,
+                        answers,  # one page of the registers', with a form: before them
                         registers,
                         brief,
                         changes,
@@ -918,7 +934,11 @@ def make_server(
                 doc = document()
                 for site in withheld:
                     kw = {}
-                    if site is hud:
+                    if site is answers:
+                        user = decision.user or ""
+                        may = answers.approvals.may_decide(client, self.headers, user)
+                        kw = {"user": user, "may": may}
+                    elif site is hud:
                         user = decision.user or ""
                         kw = {"user": user, "actor": hud.actor(client, self.headers, user)}
                         if sender is not None:

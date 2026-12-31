@@ -264,6 +264,31 @@
       status_hub_item_store needs status_hub_person_store and the collector;
       status_hub_dismissal_retention_days is 1 to 36500
 
+# Messages need not be on: without "on" the hub takes no option that is hard to undo.
+- name: Validate the answers to the written questions
+  ansible.builtin.assert:
+    that:
+      - status_hub_person_store | length > 0
+      - status_hub_registers_dir | length > 0
+      - status_hub_approvals_socket | length > 0
+      - status_hub_views_file | length > 0
+      - status_hub_collect | bool
+      - status_hub_answers_dir is match('^/[A-Za-z0-9._/-]+\Z')
+      - status_hub_answers_dir is not search('//|(^|/)\.\.?(/|$)')
+      - not (status_hub_answers_dir ~ '/').startswith(status_hub_state_dir ~ '/')
+      - not (status_hub_state_dir ~ '/').startswith(status_hub_answers_dir ~ '/')
+      - status_hub_answers_group is match('^[a-z_][a-z0-9_-]{0,31}\Z')
+      - 0 <= status_hub_answers_wait_minutes | int <= 1440
+      - 0 < status_hub_answers_per_question | int <= 1000
+      - 0 < status_hub_answers_per_day | int <= 10000
+      - 0 < status_hub_answers_late_hours | int <= 720
+    fail_msg: >-
+      status_hub: status_hub_answers needs status_hub_person_store, status_hub_registers_dir, the Approvals page,
+      status_hub_views_file and the collector; status_hub_answers_dir is an absolute
+      path outside the state folder; the wait is 0 to 1440 minutes, the limits 1 to 1000 and 1 to 10000, the
+      late hours 1 to 720
+  when: status_hub_answers | bool
+
 # A task of its own: the folder is served with or without the collector.
 - name: Validate the apply record's folder
   ansible.builtin.assert:

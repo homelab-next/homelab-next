@@ -251,18 +251,24 @@ def test_the_script_has_no_way_to_run_text_or_draw_it_as_html(name):
                 "https://", "sendBeacon", "XMLHttpRequest", "WebSocket", "EventSource",
                 "indexedDB", "document.cookie", "postMessage", "SyncManager", ".sync"):  # fmt: skip
         assert bad not in code.replace('"http://www.w3.org/2000/svg"', ""), bad
-    # one place that writes, in one POST, to the four addresses of the hub's closed list; the tab's
+    # one place that writes, in one POST, to the five addresses of the hub's closed list; the tab's
     # store is for the drafts of the sign-in trip
     app = name == "app.js"
     assert code.count('"POST"') == code.count("POST") == (1 if app else 0)
-    addresses = ("/approvals/decide", "/item/dispatch", "/item/dismiss", "/item/undo")
+    addresses = (
+        "/approvals/decide",
+        "/item/dispatch",
+        "/item/dismiss",
+        "/item/undo",
+        "/question/answer",
+    )
     for address in addresses:
         assert code.count(f'"{address}"') == (1 if app else 0), address
-    named = re.findall(r'"(/(?:approvals/|item/|settings/)[^"]*)"', code)
+    named = re.findall(r'"(/(?:approvals/|item/|settings/|question/)[^"]*)"', code)
     assert sorted(named) == (sorted(addresses) if app else [])
-    # every caller of the write names its address: all four, and no other call of it
+    # every caller of the write names its address: all five, and no other call of it
     callers = re.findall(r"\bwrite\((\w+),", code)
-    assert sorted(callers) == (["DECIDE", "DISMISS", "DISPATCH", "UNDO"] if app else [])
+    assert sorted(callers) == (["ANSWER", "DECIDE", "DISMISS", "DISPATCH", "UNDO"] if app else [])
     assert ("sessionStorage" in code) == app
     if app:
         kept = re.findall(r"sessionStorage\.(\w+)", code)

@@ -22,6 +22,7 @@ from typing import Any
 
 from . import questions as Q
 from . import registers as R
+from .model import parse_iso
 
 WAITS_ON = ("operator", "lab", "other")
 _PRIORITY = {
@@ -209,6 +210,44 @@ def questions(site: R.RegistersSite) -> tuple[dict[str, Any], Q.Board | None]:
         "no_question": None if unasked is None else len(unasked),
     }
     return said, board
+
+
+def replies(answers: Any, board: Q.Board, said: Mapping[str, Any], user: str) -> dict[str, Any]:
+    """What a hub that takes answers adds to the questions of :func:`questions`: per question what
+    was recorded and, for an approver (``user``), what a form for it carries; and the answered ones
+    the lab has taken up.  The counts are then of what still waits for a person."""
+    rows = answers.rows()
+    if rows is None:
+        return {"answering": False}
+    now = answers.clock()
+
+    def more(row: dict[str, Any], q: Mapping[str, Any]) -> dict[str, Any]:
+        held = rows.get(q["id"], [])
+        box = answers.box(q, board, held, user) if user else None
+        return {
+            **row,
+            "recorded": answers.recorded(q, board, held),
+            "reply": box,
+            "hard_in_chat": not answers.hard_ok,
+            "messages": [{"at": r["at"], "text": r["text"]} for r in held if r["then"] != "open"],
+        }
+
+    open_ = [more(row, board.open[row["id"]]) for row in said["questions"]]
+    answered = []
+    for q in board.all:
+        held = rows.get(q["id"])
+        if not held or q["state"] not in ("picked_up", "done"):
+            continue
+        if q["state"] == "done" and now - parse_iso(held[-1]["at"]) > answers.finished_s:
+            continue
+        answered.append(more(_asked(q, board, now), q))
+    waits = [r for r in open_ if not (r["recorded"] and r["recorded"]["stands"])]
+    counts = {
+        **said["question_counts"],
+        "open": len(waits),
+        **{k: sum(r["kind"] == k for r in waits) for k in Q.KINDS},
+    } if said.get("question_counts") else None  # fmt: skip
+    return {"answering": True, "questions": open_, "answered": answered, "question_counts": counts}
 
 
 def _texts(v: Any) -> Iterator[str]:

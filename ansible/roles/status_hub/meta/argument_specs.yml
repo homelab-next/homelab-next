@@ -153,6 +153,34 @@ argument_specs:
         type: bool
         description: "Dismiss and Undo: the item tables in the status_hub_person_store file (hnx status serve and collect --item-store). Needs status_hub_person_store, status_hub_collect and a views file with a hud: block that says security: true or false for every source of alerts."
         default: false
+      status_hub_answers:
+        type: bool
+        description: "Answers to the written questions (hnx status serve --answers; docs/status.md, \"Answering a question\"): POST /question/answer for the approver group, off unless true. Needs status_hub_person_store, status_hub_registers_dir, status_hub_approvals_socket, status_hub_views_file and status_hub_collect. An option that is hard to undo is taken only with status_hub_messages \"on\"."
+        default: false
+      status_hub_answers_dir:
+        type: path
+        description: "The folder the hub writes answers.json into, outside status_hub_state_dir; the hub's user owns it, status_hub_answers_group reads it."
+        default: /var/lib/hnx-hub-answers
+      status_hub_answers_group:
+        type: str
+        description: "The group that reads answers.json (an existing group). Default: the hub's own."
+        default: "{{ status_hub_group }}"
+      status_hub_answers_wait_minutes:
+        type: int
+        description: "Minutes before an answer that is hard to undo may be picked up; 0 to 1440."
+        default: 10
+      status_hub_answers_per_question:
+        type: int
+        description: "Answers one question takes; 1 to 1000."
+        default: 20
+      status_hub_answers_per_day:
+        type: int
+        description: "Answers one person may give in 24 hours; 1 to 10000."
+        default: 200
+      status_hub_answers_late_hours:
+        type: int
+        description: "Hours after which an answer nobody picked up says so; 1 to 720."
+        default: 4
       status_hub_dismissal_retention_days:
         type: int
         description: "Days a dismissal that has returned is kept in the item store (hnx status collect --dismissal-retention-days); 1 to 36500."

@@ -1,17 +1,19 @@
 ---
 summary: Two more guarded hub writes, each off until set, save the owner's answer to a written question and ask to close one security alert with a reason.
 summary_of: outline:sha256:2dd7789a9f8e6d16
-build: none
+build: partly
 ---
 # ADR-0072: The hub takes an answer and asks to close one alert
 
-- **Status:** proposed
+- **Status:** accepted (decisions 1 to 8; part 1 accepted by the owner 2026-12-31; part 2 accepted,
+  built later)
 - **Date:** 2026-12-31
 - **Related:** ADR-0013 (the hub), ADR-0017 (the broker), ADR-0054 (the risk gate), ADR-0070 (the
   sixth write), [status hub guide](../status.md) ("The closed list of writes and their door",
   "Send an agent", "Questions for the owner"), [broker](../broker.md) ("Exec handlers", "Handlers
   and their users", "What the site adds" under `case.open`)
 - **Depends-on:** ADR-0013, ADR-0017, ADR-0065
+- **Amends:** ADR-0065
 
 ## Context
 
@@ -22,9 +24,8 @@ alert that is plainly over: it has no Dismiss (ADR-0065 decision 5), and closing
 in to the case manager.
 
 Both wishes are writes. `homelabnext/status/door.py` says that a route added to `WRITES` needs a
-record of its own. This is that record, one for both. Neither right is accepted yet, and nothing
-here is switched on before the owner says yes to it. When accepted, it amends ADR-0065 decision 1
-(the closed list) and the Amended-by line is added then.
+record of its own. This is that record, one for both. The owner has accepted both; each stays off
+until a site switches it on. It amends ADR-0065 decision 1 (the closed list).
 
 **What the code does today, and where the plan did not fit it.**
 
@@ -85,7 +86,11 @@ As in ADR-0065, a person can always overrule: every limit below is site data.
    - the hub sends one loud message that names the question and the option, whatever the settings
      say, written in the same transaction as the answer and marked told only after it went, as a
      change of settings is (`messages.announce`). It never holds the typed text;
-   - the answer is not picked up for 10 minutes, so the owner can change it. The wait is site data.
+   - the answer is not picked up for 10 minutes, counted from when that message went and not at all
+     before it has, so the owner can change it. The wait is site data.
+   - A hub whose messages are not on takes no such option, because nobody would be told of it: the
+     page shows it, it cannot be picked, the write refuses it, and a `decide` question whose options
+     are all hard to undo gets no form.
 5. **The table.** `question_answers` is one more table in the person store
    (`homelabnext/status/person_store.py`), the file that holds settings and dismissals.
    - *Append-only.* A row is `{seq, at, by, question, digest, mode, options, hard, text, then}`.
@@ -100,8 +105,10 @@ As in ADR-0065, a person can always overrule: every limit below is site data.
 6. **Reading and pick-up.** The hub's process writes one file, `answers.json`, made anew from the
    table after each row and at start: per question that is `open` or `picked_up`, the latest row in
    full, the numbers of the earlier ones and any messages. If it would pass 4 MiB, the oldest are
-   left out and the file says how many. The lab reads it as one more named record of the read-only
-   file account. Nothing on the hub's machine is written by the reader.
+   left out and the file says how many. Each entry says `changed` when the question is no longer
+   as it was when the answer was given, or cannot be read: the file is made anew in the collector's
+   pass too, and a changed answer is not acted on. The lab reads it as one more named record of the
+   read-only file account. Nothing on the hub's machine is written by the reader.
    - *Exactly once.* Pick-up is a change of the register, not of the hub: the entry gets
      `state: picked_up`, the owner's words unchanged and `answer_seq`. That change is pushed before
      anything is done. A second reader finds the number there, or its push is refused, and stops.

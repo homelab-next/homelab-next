@@ -11,6 +11,7 @@ build: partly
   relay), ADR-0034, ADR-0054, ADR-0061, [status hub guide](../status.md), [broker](../broker.md)
 - **Depends-on:** ADR-0013, ADR-0017, ADR-0030
 - **Amends:** ADR-0013
+- **Amended-by:** ADR-0072
 
 ## Context
 

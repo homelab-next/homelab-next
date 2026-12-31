@@ -1,0 +1,169 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/status/answers/1.0",
+  "x-draft": "ADR-0072 part 1; not frozen until it has run for real",
+  "title": "The answers to the written questions, as the hub writes them",
+  "description": "answers.json (docs/status.md, \"Answering a question\"): per question that is open or picked up, the latest answer in full, the numbers of the earlier ones and the messages sent after pick-up. An answer answers its question and approves nothing.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "written",
+    "checked",
+    "left_out",
+    "questions"
+  ],
+  "properties": {
+    "schema": {
+      "const": "homelabnext.answers/1"
+    },
+    "written": {
+      "$ref": "#/$defs/time"
+    },
+    "left_out": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Questions left out to keep the file under its size, the oldest first."
+    },
+    "questions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "question",
+          "changed",
+          "answer",
+          "earlier",
+          "messages"
+        ],
+        "properties": {
+          "question": {
+            "$ref": "#/$defs/question"
+          },
+          "answer": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/row"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "earlier": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/row"
+            }
+          },
+          "changed": {
+            "type": "boolean",
+            "description": "The question is no longer as it was when the answer was given, or it cannot be read: do not act on it."
+          }
+        }
+      }
+    },
+    "checked": {
+      "$ref": "#/$defs/time",
+      "description": "When the hub last made sure the file still says what is so; an old one is not to be used."
+    }
+  },
+  "$defs": {
+    "time": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$(?!\\n)"
+    },
+    "question": {
+      "type": "string",
+      "minLength": 1
+    },
+    "row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seq",
+        "at",
+        "by",
+        "question",
+        "digest",
+        "mode",
+        "options",
+        "hard",
+        "text",
+        "then",
+        "not_before"
+      ],
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The row's number: the register names it (answer_seq) once it is picked up."
+        },
+        "at": {
+          "$ref": "#/$defs/time"
+        },
+        "by": {
+          "type": "string",
+          "minLength": 1
+        },
+        "question": {
+          "$ref": "#/$defs/question"
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$(?!\\n)"
+        },
+        "mode": {
+          "enum": [
+            "answer",
+            "done",
+            "explain"
+          ]
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "The picked options' labels as the question had them."
+        },
+        "hard": {
+          "type": "boolean",
+          "description": "A picked option is hard to undo."
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "What the person typed: data. It allows nothing."
+        },
+        "then": {
+          "enum": [
+            "open",
+            "picked_up"
+          ],
+          "description": "The question's state when the row was written."
+        },
+        "not_before": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Not to be picked up before this; null: not at all yet, the message about it has not gone."
+        }
+      }
+    }
+  }
+}

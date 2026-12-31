@@ -1,6 +1,6 @@
 ---
 summary: 'The status hub, read-only but for a few writes: sources, collector, mTLS edge, Approvals, messages, registers, phone app, send an agent, memory page.'
-summary_of: outline:sha256:d4c88a40469a02e3
+summary_of: outline:sha256:f9fc26168b9d249a
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Status hub: one read-only place for activity and status
@@ -2179,7 +2179,8 @@ route and no menu entry. Only the approver group gets the page or its menu entry
 
 `homelabnext.status.door.WRITES` is every `POST` the hub may answer: `/approvals/decide`,
 `/settings/notify`, `/item/dismiss` and `/item/undo` (with the item store on), `/item/dispatch`
-(with the sender configured) and `/memory/pick` (with [picking on the memory page](#the-memory-page)). One that is not configured answers `405`, like every other `POST`; a test walks
+(with the sender configured), `/memory/pick` (with [picking on the memory page](#the-memory-page)) and
+`/question/answer` (with [answers](#answering-a-question) on). One that is not configured answers `405`, like every other `POST`; a test walks
 the routes to hold that. A write passes one door, the same code for each: the host guard, the front
 door and an approver group, a canonical username, the same-origin check, a form body of a bounded
 length with exactly the route's fields, then its form token; one access-log line per attempt, a
@@ -2677,8 +2678,9 @@ state, word and count comes from the function the page draws from.
 ### Questions for the owner
 
 An optional sixth register file, `questions.yml` in the `--registers` folder, holds what the lab
-asks its owner. The hub only reads it: there is no form, no text box and nothing to press, and the
-screens say "Answering here comes later. For now, answer in the chat."
+asks its owner. The hub never writes this file. Unless it is told to take
+[answers](#answering-a-question), there is no form, no text box and nothing to press, and the screens
+say "Answering here comes later. For now, answer in the chat."
 
 ```yaml
 questions:
@@ -2717,12 +2719,61 @@ names its question with `question: Q-001`; `about` links them too.
   says `hard_to_undo: false`.
 - **Text** is shown as text, never as markup or a link.
 
+### Answering a question
+
+`hnx status serve --answers FILE` (role: `status_hub_answers`, off) lets an approver answer on the
+website and in the app ([ADR-0072](adr/0072-the-hub-takes-an-answer-and-asks-to-close-one-alert.md)
+part 1). It needs `--person-store`, `--registers` and the Approvals page. **An answer is not an
+approval:** it answers its own question, calls no broker and starts nothing.
+
+- **What can be sent.** `decide`: one option, with or without a note. `tell`: options, words or
+  both. `do`: *I have done it*. Each open question also takes *I can't answer this yet*, with or
+  without words. At most 1000 characters and no control character but a line break. On the website
+  without a script, several options of a `tell` question are typed as their numbers (`1,3`).
+- **The write.** `POST /question/answer` with `token`, `question`, `digest`, `options`, `text` and
+  `mode`, through [the door](#the-closed-list-of-writes-and-their-door). The digest is of everything
+  the person saw and of the answers already on record. A question that changed, or that somebody
+  answered meanwhile, is `409` and nothing is written; the same answer from the same person again is
+  "Already recorded". A question read only in part, finished or withdrawn takes none.
+- **Hard to undo.** In the app the button is held for 0.9 s; the website shows a second page. The hub
+  queues one loud message, in the same transaction as the answer and whatever a person's message
+  settings say; the collector sends it. The message names the question and the option, never typed
+  words; the hard options come first. The file marks the answer `not_before` ten minutes after that
+  message went, and null while it has not. A channel whose TLP ceiling would withhold the message
+  counts as messages not on (below).
+- **Without messages on** (`off`, `shadow`, or `--notify-ceiling` below `red`) nobody would be told, so such an option cannot be
+  picked: the pages show it and say to give it to the lab in the chat, the write refuses it, and a
+  `decide` question whose options are all hard to undo has no form.
+- **The record.** The table `question_answers` in the person store's file: rows are only added, and
+  triggers refuse a change or a removal. A change before pick-up is a second row, and the latest is
+  the answer. After pick-up only a message in words is taken. 20 rows per question and 200 per person
+  in 24 hours, then `429` (`--answers-per-question`, `--answers-per-day`).
+- **The file for the lab.** After each row, and at start, the hub writes FILE (`answers.json`, schema
+  `schemas/status/answers.schema.json`, mode 0640): each open or picked-up question's latest answer,
+  the numbers of earlier ones and any messages. Over 4 MiB the oldest are left out, and `left_out`
+  says how many. Each entry has `changed`: true when the question is no longer as it was answered,
+  or cannot be read. The collector makes the file anew when that differs (`hnx status collect
+  --answers`), so it follows the register within a pass, and not while the collector does not run.
+  Do not act on a changed answer. `checked` is renewed at least every 10 minutes by the same pass:
+  a reader must not use a file whose `checked` is older than 30 minutes. With `status_hub_answers`
+  off the role removes the file; the table stays. The role puts the file in `status_hub_answers_dir`, read by
+  `status_hub_answers_group`: give the lab's reader that one file, for instance as a named record
+  of a read-only account (`hnx-status-reader --record answers=FILE`, role `criteria_runner`).
+- **Picking up.** The lab writes into `questions.yml`: `state: picked_up`, the words of the answer in
+  `answer`, and the row's number in `answer_seq`; push it before acting, so that a row is acted on
+  once. Later `done` with one sentence as `result`.
+- **What the person sees.** *Recorded*, then *Picked up* (the register names it), then *Finished*.
+  After 4 hours (`--answers-late-hours`) an answer nobody picked up says so. Nothing is sent for it.
+- **Copies.** The nightly copy takes the person store through SQLite while answers are on. The hub
+  removes no row.
+
 ### The phone app
 
 `/app` is the hub for a phone: a page that holds no data, one script and one style sheet
 (`homelabnext/status/static/app/`, served by `homelabnext.status.appshell`), which draw the answers
-above. A hub serves it when it serves those (`hnx status serve` with a front door). It changes one
-thing: a person's decision on a request, [sent as the website's own form](#deciding-in-the-app).
+above. A hub serves it when it serves those (`hnx status serve` with a front door). What it changes:
+a person's decision on a request, [sent as the website's own form](#deciding-in-the-app), and, on a
+hub that takes them, an [answer to a question](#answering-a-question).
 
 | Address | View |
 |---|---|
@@ -2732,7 +2783,7 @@ thing: a person's decision on a request, [sent as the website's own form](#decid
 | `/app/reading?source=&item=` | one reading: what to do, its facts, runbook and trend |
 | `/app/group?card=` | what a card of several readings, or of sources that cannot be read, stands for, with [Send an agent](#send-an-agent) |
 | `/app/projects`, `/app/projects?project=`, `/app/projects?decision=` | the unfinished work by whose turn it is, one project with its steps, one design decision with what is built |
-| `/app/projects?question=` | one question to the owner, read only |
+| `/app/projects?question=` | one question to the owner, with the form for an [answer](#answering-a-question) where the hub takes them |
 | `/app/more`, `/app/brief` | the website's wide pages and who is signed in; the daily brief |
 | `/app/hubs` | this hub's name, its address and who is signed in, with a code another phone's camera can read: the address of the app and, if it fits, the hub's name (`#v=1&name=`), nothing of a sign-in |
 

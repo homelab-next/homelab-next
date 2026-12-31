@@ -116,6 +116,16 @@
     mode: "0750"
   when: status_hub_registers_dir | length > 0
 
+# The hub writes answers.json here; the group reads it (set-group-id: the file gets the folder's group).
+- name: Create the folder of the answers
+  ansible.builtin.file:
+    path: "{{ status_hub_answers_dir }}"
+    state: directory
+    owner: "{{ status_hub_user }}"
+    group: "{{ status_hub_answers_group }}"
+    mode: "2750"
+  when: status_hub_answers | bool
+
 # The guest pages (Topology, Baselines) and the topology, dataflow and schedule JSON read the lab's
 # guest directory and site model: delivered flat beside the registry, and a guest file the lab no
 # longer has is removed (a stale guest would stay on the map).
@@ -330,14 +340,15 @@
     compose_app_owner: root
     compose_app_group: root
     compose_app_export_dir: "{{ status_hub_export_dir }}"
-    # the dismissals cannot be rebuilt: with the item store its file is copied through SQLite too
+    # dismissals and answers cannot be rebuilt: with either on, their file is copied through SQLite too
     compose_app_export_files: >-
       {{ [{'name': 'hub-activity-db', 'kind': 'sqlite', 'glob': status_hub_state_dir ~ '/activity.db'}]
          + ([{'name': 'hub-item-db', 'kind': 'sqlite', 'glob': status_hub_person_store}]
-            if status_hub_item_store | bool else [])
+            if status_hub_item_store | bool or status_hub_answers | bool else [])
          + [{'name': 'hub-state', 'kind': 'tree', 'path': status_hub_state_dir,
              'exclude': ['activity.db*', '*.lock']
-             + ([status_hub_person_store[status_hub_state_dir | length + 1:] ~ '*'] if status_hub_item_store | bool else [])}] }}
+             + ([status_hub_person_store[status_hub_state_dir | length + 1:] ~ '*']
+                if status_hub_item_store | bool or status_hub_answers | bool else [])}] }}
   when: compose_app_export_timer | default(false) | bool
 
 - name: Send an agent (the sender's user, socket and unit)
@@ -364,3 +375,10 @@
 - name: Remove a memory reader that is switched off
   ansible.builtin.include_tasks: memory_reader_off.yml
   when: not status_hub_memory_reader | bool
+
+# Nobody renews the file while answers are off, and it would go on saying what was so. The table stays.
+- name: Remove the answers' file while answers are off
+  ansible.builtin.file:
+    path: "{{ status_hub_answers_dir }}/answers.json"
+    state: absent
+  when: not status_hub_answers | bool

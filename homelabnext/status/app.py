@@ -52,7 +52,7 @@ from .model import iso
 from .send_site import confirm_words
 from .views import REGISTER_PANELS
 from .webapp import AppNames
-from .worklist import decisions, open_work, questions
+from .worklist import decisions, open_work, questions, replies
 
 __all__ = ["ROUTES", "AppSite"]
 
@@ -496,6 +496,8 @@ class AppSite:
     ) -> None:
         self.hud, self.approvals, self.brief = hud, approvals, brief
         self.registers = registers
+        #: the site that takes answers (:mod:`.answers`); set where the server has one
+        self.answers: Any = None
         self.names = names or AppNames()
         #: the parts this hub has (:data:`homelabnext.status.appshell.FEATURES`)
         self.features = tuple(k for k in FEATURES if getattr(self, _PART[k]) is not None)
@@ -556,7 +558,7 @@ class AppSite:
                     client, headers, user
                 )
                 if route == PROJECTS:
-                    code, said = self._projects(can)
+                    code, said = self._projects(can, user)
                 elif route == REQUESTS:
                     code, said = self._requests(can, user)
                 else:
@@ -873,7 +875,11 @@ class AppSite:
         else:
             if found is None:
                 return {}
-            count, unread = sum(q["state"] == "open" for q in found[0]), bool(found[1])
+            if self.answers is None:
+                count = sum(q["state"] == "open" for q in found[0])
+            else:  # an answered question waits for the lab, not for a person
+                count = self.answers.waiting(found[0], self.registers.cards())
+            unread = bool(found[1])
         may = self.approvals is not None and self.approvals.may_decide(client, headers, user)
         asked = None if self.approvals is None else requests
         total = None
@@ -910,7 +916,7 @@ class AppSite:
         }
 
     # -- the unfinished work ----------------------------------------------
-    def _projects(self, can: bool) -> Answer:
+    def _projects(self, can: bool, user: str) -> Answer:
         if self.registers is None:
             return 404, {**_EMPTY[PROJECTS], "why": NOT_CONNECTED}
         snap = self.registers.snapshot()
@@ -924,6 +930,8 @@ class AppSite:
         }
         asked, board = questions(self.registers)
         said.update(asked)
+        if self.answers is not None and board is not None:
+            said.update(replies(self.answers, board, said, user if can else ""))
         try:
             return 200, {**said, **open_work(self.registers, board)}
         except R.RegisterError as exc:  # as the page says it, and no list, not an empty one
