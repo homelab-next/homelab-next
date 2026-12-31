@@ -123,10 +123,13 @@
       - status_hub_ingest_senders | map(attribute='token_ref', default='') | map('string') | select('in', status_hub_secret_refs) | list | length == status_hub_ingest_senders | length
       - status_hub_ingest_senders | map(attribute='token_ref', default='') | unique | list | length == status_hub_ingest_senders | length
       - status_hub_ingest_senders | map(attribute='runtimes', default=[]) | flatten | map('string') | select('match', '^[a-z][a-z0-9-]{0,31}\Z') | list | length == status_hub_ingest_senders | map(attribute='runtimes', default=[]) | flatten | list | length
-      - status_hub_ingest_senders | map('dict2items') | flatten | map(attribute='key') | difference(['name', 'token_ref', 'runtimes', 'detail']) | list | length == 0
+      - status_hub_ingest_senders | map('dict2items') | flatten | map(attribute='key') | difference(['name', 'token_ref', 'runtimes', 'detail', 'agents_pages']) | list | length == 0
       - >-
         status_hub_ingest_senders | map(attribute='detail', default=false) | map('string') | map('lower')
         | reject('in', ['true', 'false', 'doing', 'yes', 'no']) | list | length == 0
+      - >-
+        status_hub_ingest_senders | map(attribute='agents_pages', default=true) | map('string') | map('lower')
+        | reject('in', ['true', 'false', 'yes', 'no']) | list | length == 0
       # doing is a private text: it is kept only with the detail tier on
       - >-
         status_hub_ingest_senders | map(attribute='detail', default=false) | map('string')
@@ -142,7 +145,7 @@
       - status_hub_ingest_tls != 'server' or (status_hub_tls | bool and not status_hub_ingest_plain_http | bool)
     fail_msg: >-
       status_hub: each push ingest sender needs a lower-case name (once), a token_ref that is also
-      listed in status_hub_secret_refs (and nobody else's), optional runtimes and detail (true, false or "doing", which needs
+      listed in status_hub_secret_refs (and nobody else's), optional runtimes, agents_pages (true or false) and detail (true, false or "doing", which needs
       status_hub_detail); the port is
       unprivileged, the bind address no wildcard, and off loopback the listener names the hosts senders
       address it by (status_hub_ingest_allowed_hosts) and serves TLS (the hub's

@@ -65,7 +65,7 @@ DEFAULT_CAPS = {
     "error": 2000,
     "approval_payload": 4000,
 }
-_SUMMARY_NAMES = ("host", "project", "model", "agent", "tool")
+_SUMMARY_NAMES = ("host", "project", "model", "agent", "tool", "target")
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS summary(
   event_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, time REAL NOT NULL, received REAL NOT NULL,
@@ -221,8 +221,11 @@ class ActivityStore:
         keep_detail: bool = True,
         thresholds: Thresholds | None = None,
         purge_interval_s: float = 60.0,
+        map_only: Iterable[str] = (),
     ):
         self.path = Path(path)
+        #: writers (``via``) whose rows only a reader that asks for them by name sees
+        self.map_only = tuple(sorted(set(map_only)))
         self.purge_interval_s = float(purge_interval_s)
         self._purged_at = float("-inf")
         self.clock = clock
@@ -398,6 +401,13 @@ class ActivityStore:
             ]
         return out
 
+    def _only(self, map_only: bool = False) -> tuple[str, list[str]]:
+        """The SQL that keeps a read to the rows it may see, and its arguments."""
+        if not self.map_only:
+            return ("0" if map_only else "1"), []
+        marks = ",".join("?" * len(self.map_only))
+        return f"via {'IN' if map_only else 'NOT IN'} ({marks})", list(self.map_only)
+
     def get_meta(self, key: str) -> str | None:
         with self._db() as db:
             row = db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
@@ -418,9 +428,17 @@ class ActivityStore:
         via: str | None = None,
         limit: int | None = 200,
         oldest_first: bool = False,
+        map_only: bool = False,
+        since: float | None = None,
     ) -> list[dict[str, Any]]:
-        """Summary events, newest first (``oldest_first`` for a timeline), filtered."""
-        where, args = [], []
+        """Summary events, newest first (``oldest_first`` for a timeline), filtered.  Rows of a
+        ``map_only`` writer are left out, or with ``map_only`` are the only ones; ``since``:
+        only events of that time or later."""
+        clause, args = self._only(map_only)
+        where = [clause]
+        if since is not None:
+            where.append("time >= ?")
+            args.append(since)
         for col, val in (
             ("session_id", session),
             ("runtime", runtime),
@@ -433,9 +451,7 @@ class ActivityStore:
         if via:
             where.append("(via = ? OR via LIKE ?)")
             args += [via, f"{via}:%"]
-        sql = "SELECT doc FROM summary"
-        if where:
-            sql += " WHERE " + " AND ".join(where)
+        sql = "SELECT doc FROM summary WHERE " + " AND ".join(where)
         sql += " ORDER BY time " + ("ASC" if oldest_first else "DESC") + ", event_id"
         if limit:
             sql += f" LIMIT {int(limit)}"
@@ -458,14 +474,18 @@ class ActivityStore:
         """The newest ``limit`` summary events by arrival, oldest first, each with its arrival
         number: a reader's cursor.  An event's time is the sender's and a batch may arrive late,
         so "everything after time t" would skip it; its number is the store's."""
-        sql = "SELECT rowid, doc FROM summary ORDER BY rowid DESC LIMIT ?"
+        clause, args = self._only()
+        sql = f"SELECT rowid, doc FROM summary WHERE {clause} ORDER BY rowid DESC LIMIT ?"
         with self._reading() as db:
-            rows = db.execute(sql, (int(limit),)).fetchall()
+            rows = db.execute(sql, (*args, int(limit))).fetchall()
         return [(n, json.loads(doc)) for n, doc in reversed(rows)]
 
     def event(self, event_id: str) -> dict[str, Any] | None:
+        clause, args = self._only()
         with self._reading() as db:
-            row = db.execute("SELECT doc FROM summary WHERE event_id = ?", (event_id,)).fetchone()
+            row = db.execute(
+                f"SELECT doc FROM summary WHERE event_id = ? AND {clause}", (event_id, *args)
+            ).fetchone()
             return json.loads(row[0]) if row else None
 
     def owners(self, session_ids: Iterable[str]) -> dict[str, set[str]]:
@@ -497,7 +517,9 @@ class ActivityStore:
         return {eid: (sid, via) for eid, sid, via in rows}
 
     def has_event(self, event_id: str) -> bool:
-        return self.event(event_id) is not None
+        with self._reading() as db:
+            sql = "SELECT 1 FROM summary WHERE event_id = ?"
+            return db.execute(sql, (event_id,)).fetchone() is not None
 
     def sessions(self, now: float | None = None, *, via: str | None = None) -> list[dict[str, Any]]:
         """Derived sessions (``homelabnext.status.agents.model.derive_sessions``)."""
@@ -507,8 +529,11 @@ class ActivityStore:
     # ---------------------------------------------------------------- reads (detail tier)
     def detail(self, event_id: str) -> dict[str, Any] | None:
         """The private detail of one event (callers: the authorized private view only)."""
+        clause, args = self._only()
         with self._reading() as db:
-            row = db.execute("SELECT doc FROM detail WHERE event_id = ?", (event_id,)).fetchone()
+            row = db.execute(
+                f"SELECT doc FROM detail WHERE event_id = ? AND {clause}", (event_id, *args)
+            ).fetchone()
             return json.loads(row[0]) if row else None
 
     def details_of(self, event_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
@@ -541,6 +566,10 @@ class ActivityStore:
 
     def details(self, session: str) -> dict[str, dict[str, Any]]:
         """event_id -> detail for one session (callers: the authorized private view only)."""
+        clause, args = self._only()
         with self._reading() as db:
-            rows = db.execute("SELECT event_id, doc FROM detail WHERE session_id = ?", (session,))
+            rows = db.execute(
+                f"SELECT event_id, doc FROM detail WHERE session_id = ? AND {clause}",
+                (session, *args),
+            )
             return {r[0]: json.loads(r[1]) for r in rows}

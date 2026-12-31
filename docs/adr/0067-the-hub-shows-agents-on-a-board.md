@@ -7,7 +7,7 @@ build_total: 3
 ---
 # ADR-0067: The hub shows agents on a board
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-31)
 - **Date:** 2026-12-26
 - **Related:** ADR-0033 (TLP ceilings), ADR-0065 (the closed list of writes, unchanged here), `schemas/status/agent_activity.schema.json` (1.1), [status hub guide](../status.md)
 - **Depends-on:** ADR-0013
