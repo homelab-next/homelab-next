@@ -28,6 +28,13 @@
       - technitium_expected_zones.keys() | reject('match', technitium_zone_pattern) | list | length == 0
       - technitium_expected_zones.values() | reject('integer') | list | length == 0
       - technitium_expected_zones.values() | select('lt', 1) | list | length == 0
+      - technitium_first_zones is sequence and technitium_first_zones is not string and technitium_first_zones is not mapping
+      - technitium_first_zones | reject('string') | list | length == 0
+      - technitium_first_zones | reject('match', technitium_zone_pattern) | list | length == 0
+      # one name each: case and a final dot do not make a second zone
+      - >-
+        technitium_first_zones | map('lower') | map('regex_replace', '\.$', '') | unique | length
+        == technitium_first_zones | length
       - technitium_health_probes is sequence and technitium_health_probes is not string
       - technitium_health_probes | reject('mapping') | list | length == 0
       - technitium_health_probes | map(attribute='name', default='') | reject('match', technitium_zone_pattern) | list | length == 0
@@ -44,5 +51,6 @@
       more, a server name, an account name, a secret: reference for the admin password, a
       recursion mode ({{ technitium_recursion_modes }}), https block list URLs, a memory limit
       like 512m, absolute canonical paths, expected zones as zone name to a positive record
-      count, and health probes of {name, type[, expect]}
+      count, first zones as a list of zone names with no name twice, and health probes of
+      {name, type[, expect]}
   tags: [health, backup, restore, restore_archive, export, upgrade]

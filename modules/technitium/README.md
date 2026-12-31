@@ -70,6 +70,7 @@ file in an archive, no answer) is an error, never a pass.
 | `archive-check`, `archive-apply` | read an archived config tar and list what would be restored; place **only** `zones/*.zone`, `scopes/*.scope`, `dns.config` and the allowed, blocked and blocklist configs, through a staging directory beside the config |
 | `answers` | ask a server over DNS on port 53 and check the rcode and, with `--expect`, exactly the values |
 | `compare` | every record of every primary zone of one server against another through their APIs (SOA serial aside), and with `--dns-old`/`--dns-new` every A, AAAA, CNAME and TXT answer asked of both over DNS |
+| `zones-ensure --zone NAME` (repeatable) | create each named primary zone the server does not have and print `{"created": [...], "had": [...]}`; a name that exists as another type is refused before anything is created; `--password-stdin` reads the password from stdin |
 
 An archive restore never takes `auth.config` (the accounts: the new admin password is the secret
 store's, not the old server's), `webservice.config` (its bind address), the statistics, the cache or
@@ -130,11 +131,20 @@ app. Query logs show which names each device asked for, so they can help explain
 connections; treat them as household activity data and keep the retention short with
 `technitium_query_log_max_days` (1–365, default 14).
 
+### First zones of a new site
+
+A new server has no zone, and `health` refuses that. `technitium_first_zones` (default `[]`) names primary
+zones the role creates at install when the server does not have them (names compare without case or a final
+dot). A zone that exists is never touched and nothing is deleted; one of another type than primary is an
+error. It needs `technitium_start`, does nothing in check mode, and neither the upgrade playbook nor a restore
+hook creates these zones. **A site that seeds its zones with `restore` or `restore_archive` leaves the list
+empty** (the archive restore refuses to replace zones already there).
+
 ## Cutover from a running DNS server (parallel run, then address swap)
 
 The server is the whole house's resolver, so the order matters and every step has a check:
 
-1. **Build beside the old server** on a temporary address. Apply the module; it starts empty.
+1. **Build beside the old server** on a temporary address. Apply the module; it starts empty (leave `technitium_first_zones` empty).
 2. **Seed the zones** with the `restore_archive` hook from the archived config tar of the old
    server (set `technitium_restore_archive` and `technitium_expected_zones`), or `restore` from an
    `export` of the old server. The hook fails unless every expected zone is there with exactly

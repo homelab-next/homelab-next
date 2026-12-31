@@ -35,6 +35,9 @@ technitium_health_timeout: 10
 # zone -> record count (NS and SOA included, as the API lists them). Health, restore and
 # restore_archive check against it; a restore with none is refused (nothing would be verified)
 technitium_expected_zones: {}
+# names of primary zones created at install when the server does not have them; a zone that
+# exists is never touched, nothing is ever deleted
+technitium_first_zones: []
 # extra health probes over DNS: [{name: host.example.internal, type: A, expect: [<the address>]}]
 technitium_health_probes: []
 # Install the Query Logs (Sqlite) app only when explicitly enabled. Its database path is relative

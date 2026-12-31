@@ -29,9 +29,11 @@ message on stderr and exit 1; exit 2 is a usage error):
   compare        every record, and every answer, of one server against another
   apps-ensure    install and configure the Query Logs (Sqlite) app
   apps-check     require the Query Logs (Sqlite) app to be installed
+  zones-ensure   create each named primary zone the server does not have
 
 The admin password is never an argument: it is read from the environment variable named by
-``--password-env`` (default ``HNX_TECHNITIUM_PASSWORD``) and sent in a POST form, never in a URL.
+``--password-env`` (default ``HNX_TECHNITIUM_PASSWORD``; ``zones-ensure --password-stdin`` reads it
+from stdin instead) and sent in a POST form, never in a URL.
 A check that finds nothing where something is expected (no zones, no zone files, no answers) is an
 error, never a pass.
 """
@@ -736,6 +738,25 @@ def cmd_apps_ensure(args: argparse.Namespace) -> dict[str, Any]:
     return {"changed": changed, "installed": True, "maxLogDays": args.max_days}
 
 
+def cmd_zones_ensure(args: argparse.Namespace) -> dict[str, Any]:
+    names = list(dict.fromkeys(z.lower().removesuffix(".") for z in args.zone))
+    bad = [z for z in names if not ZONE_NAME.fullmatch(z)]
+    if bad:
+        raise Refused(f"not a zone name: {bad[0]!r}")
+    if args.password_stdin:  # this process only: it starts no other
+        os.environ[args.password_env] = sys.stdin.readline().rstrip("\n")
+    api = _api(args)
+    have = {str(z["name"]).lower().removesuffix("."): z.get("type") for z in api.zones()}
+    # every name is judged before the first one is created
+    for name in names:
+        if name in have and have[name] != "Primary":
+            raise Refused(f"{name} exists as a {have[name]} zone, not Primary; it is not touched")
+    created = [z for z in names if z not in have]
+    for name in created:
+        api.call("zones/create", zone=name, type="Primary")
+    return {"created": created, "had": [z for z in names if z in have]}
+
+
 # ------------------------------------------------------------------------------------- the CLI
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
@@ -806,6 +827,11 @@ def _parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("apps-check")
     api_args(sp)
     sp.set_defaults(fn=cmd_apps_check)
+    sp = sub.add_parser("zones-ensure")
+    api_args(sp)
+    sp.add_argument("--password-stdin", action="store_true", help="read the password from stdin")
+    sp.add_argument("--zone", action="append", required=True)
+    sp.set_defaults(fn=cmd_zones_ensure)
     return p
 
 

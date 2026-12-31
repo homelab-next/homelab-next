@@ -18,3 +18,4 @@
         name: technitium
       vars:
         technitium_image: "{{ technitium_target_image }}"
+        technitium_first_zones: []  # first zones are for install only

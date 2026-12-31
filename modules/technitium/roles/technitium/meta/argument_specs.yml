@@ -95,6 +95,10 @@ argument_specs:
         type: int
         description: Seconds an API call may take.
         default: 10
+      technitium_first_zones:
+        type: list
+        description: Primary zones created at install when the server does not have them; nothing is deleted.
+        default: &id006 []
       technitium_expected_zones:
         type: dict
         description: Zone name to record count (NS and SOA included). Health, restore and restore_archive check against it.
@@ -226,6 +230,10 @@ argument_specs:
         type: int
         description: Seconds an API call may take.
         default: 10
+      technitium_first_zones:
+        type: list
+        description: Primary zones created at install when the server does not have them; nothing is deleted.
+        default: *id006
       technitium_expected_zones:
         type: dict
         description: Zone name to record count (NS and SOA included). Health, restore and restore_archive check against it.
@@ -360,6 +368,10 @@ argument_specs:
         type: int
         description: Seconds an API call may take.
         default: 10
+      technitium_first_zones:
+        type: list
+        description: Primary zones created at install when the server does not have them; nothing is deleted.
+        default: *id006
       technitium_expected_zones:
         type: dict
         description: Zone name to record count (NS and SOA included). Health, restore and restore_archive check against it.
@@ -475,6 +487,10 @@ argument_specs:
         type: int
         description: Seconds an API call may take.
         default: 10
+      technitium_first_zones:
+        type: list
+        description: Primary zones created at install when the server does not have them; nothing is deleted.
+        default: *id006
       technitium_expected_zones:
         type: dict
         description: Zone name to record count (NS and SOA included). Health, restore and restore_archive check against it.
@@ -590,6 +606,10 @@ argument_specs:
         type: int
         description: Seconds an API call may take.
         default: 10
+      technitium_first_zones:
+        type: list
+        description: Primary zones created at install when the server does not have them; nothing is deleted.
+        default: *id006
       technitium_expected_zones:
         type: dict
         description: Zone name to record count (NS and SOA included). Health, restore and restore_archive check against it.
@@ -709,6 +729,10 @@ argument_specs:
         type: int
         description: Seconds an API call may take.
         default: 10
+      technitium_first_zones:
+        type: list
+        description: Primary zones created at install when the server does not have them; nothing is deleted.
+        default: *id006
       technitium_expected_zones:
         type: dict
         description: Zone name to record count (NS and SOA included). Health, restore and restore_archive check against it.
@@ -832,6 +856,10 @@ argument_specs:
         type: int
         description: Seconds an API call may take.
         default: 10
+      technitium_first_zones:
+        type: list
+        description: Primary zones created at install when the server does not have them; nothing is deleted.
+        default: *id006
       technitium_expected_zones:
         type: dict
         description: Zone name to record count (NS and SOA included). Health, restore and restore_archive check against it.

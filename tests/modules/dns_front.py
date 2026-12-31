@@ -101,6 +101,8 @@ class FakeDnsAdmin:
         self.user, self.password = user, password
         self.zones: dict[str, list[dict[str, Any]]] = {}
         self.zone_types: dict[str, str] = {}  # zones that are not Primary
+        self.create_requests: list[tuple[str, str]] = []  # (zone, type)
+        self.refuse_create = False
         self.tokens: set[str] = set()
         self.logins = 0
         self.rights = {"modify", "delete"}  # what the user holds on every zone, beside view
@@ -184,6 +186,9 @@ class FakeDnsAdmin:
             zs = [{"name": n, "type": kinds.get(n, "Primary")} for n in sorted(self.zones)]
             return 200, {"response": {"zones": zs}, "status": "ok"}, "json"
         if path == "zones/create":
+            self.create_requests.append((zone, form.get("type", "")))
+            if self.refuse_create:
+                return 200, {"status": "error", "errorMessage": "Access was denied."}, "json"
             if zone in self.zones:
                 return 200, {"status": "error", "errorMessage": "Zone already exists."}, "json"
             self.add_zone(zone)
