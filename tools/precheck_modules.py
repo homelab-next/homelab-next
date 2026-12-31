@@ -24,6 +24,10 @@ A test file runs when it is itself changed, or, for a changed module or role, wh
   ``some_tasks``).
 
 The ``static`` rules run in ``static-tests`` anyway and are deselected here.
+
+The tests run as CI's do (``ci_local.Host``): no network, a runner's PATH, the folders that installed
+modules leave on this machine hidden.  A role test that reads one of them passes here and fails there
+(LL-824).  Where ``sudo -n unshare`` is not allowed they run as they are, and the output says so.
 """
 
 from __future__ import annotations
@@ -33,10 +37,12 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ci_local  # the one copy of what a runner looks like
 import test_selection  # the one copy of the rules
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -119,6 +125,25 @@ def plan(tree: test_selection.Tree, paths: list[str]) -> tuple[list[str], str]:
     return sorted(run), f"{len(run)} test file(s) that name {what}; CI runs the rest{more}"
 
 
+#: what the tests get of the caller's environment.  The wrapper puts it on a command line, which every
+#: user of the machine can read: nothing that could hold a secret
+PASSED_ON = ("LANG", "LC_ALL", "PYTEST_ADDOPTS", "PYTEST_XDIST_AUTO_NUM_WORKERS", "PYTHONPATH", "TMPDIR")  # fmt: skip
+
+
+def as_on_a_runner(command: list[str], workdir: Path) -> tuple[list[str], dict[str, str] | None]:
+    """``(the command as a test job of CI runs it, its environment)``, or the command as it is."""
+    host = ci_local.Host(sys.executable)
+    if not host.netns:
+        print(
+            "module-tests: no `sudo -n unshare` here: the tests see this machine's own folders "
+            "and programs, CI's do not",
+            flush=True,
+        )
+        return command, None
+    print(f"module-tests: {host.hide_the_seat(workdir)}", flush=True)
+    return host.wrap(command, {k: os.environ[k] for k in PASSED_ON if k in os.environ}, True)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--base", default="")
@@ -152,7 +177,9 @@ def main(argv: list[str] | None = None) -> int:
     if "tools/tests/test_coverage_floor.py" in run:  # the whole suite again: CI's coverage job
         command += ["--deselect", FLOOR]
     start = time.monotonic()
-    code = subprocess.run(command, cwd=root, check=False).returncode
+    with tempfile.TemporaryDirectory() as workdir:
+        command, env = as_on_a_runner(command, Path(workdir))
+        code = subprocess.run(command, cwd=root, env=env, check=False).returncode
     print(f"module-tests: {len(run)} file(s) took {time.monotonic() - start:.0f}s")
     # 5: every collected test was deselected by the markers
     return 0 if code in (0, 5) else 1
