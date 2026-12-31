@@ -112,8 +112,10 @@ The upstream image keeps the packages of the day it was built, and unpacks Brotl
 foreign sites with a Brotli older than the fixes for CVE-2026-111497. `image/Dockerfile` builds the same
 upstream image (same reference and digest) with every installed Debian package upgraded, and, in the
 application's virtual environment, `brotli`, `certifi`, `nltk` and `pillow` (exact versions, wheels by
-sha256). `pyarrow` stays: the application declares `~=23.0`. `unstructured` stays: the fixed release
-requires a Python below 3.14. The application, user, entrypoint, command and ports are the upstream's.
+sha256). `pyarrow` stays: the application declares `~=23.0`, and never reads the files the flaw is in.
+`unstructured` stays: the fixed release for this Python (0.27.39) needs spaCy and a language model, and the
+application never calls the part with the flaw (reading from a URL). The application, user, entrypoint,
+command and ports are the upstream's.
 Using it is optional: with the upstream pin the role works as before.
 
 **Build** (a checkout of this repository, on an x86_64 machine with the network and the containerd
