@@ -300,6 +300,41 @@ def test_an_unrecorded_version_is_said_but_is_not_by_itself_a_proposal():
     )
 
 
+def bare(lead_id="aaaa1111bbbb2222", **over):
+    """A lead with no CVE id and nothing to draft a detection from."""
+    said = {"cves": [], "attack_techniques": [], "detection_logic": ["watch for odd things"]}
+    return lead(lead_id, **{**said, "telemetry_needed": [], **over})
+
+
+SWITCHED = bare(detection_logic=["runs `--seed-insecure-server-url`"])
+
+
+@pytest.mark.parametrize(
+    ("doc", "state", "version", "verdict"),
+    [
+        (bare(), "source_no_rule", "1.9", "gap_known"),
+        (bare(cves=["CVE-2026-0001"]), "source_no_rule", "1.9", "gap_proposed"),
+        (SWITCHED, "source_no_rule", "1.9", "gap_proposed"),
+        (bare(), "source_no_rule", "", "gap_proposed"),
+        (bare(), "rule_no_source", "1.9", "gap_proposed"),
+        (bare(), "blind", "1.9", "gap_proposed"),
+        (bare(), "covered", "1.9", "covered"),
+    ],
+)
+def test_a_gap_nobody_can_decide_on_is_known_not_proposed(doc, state, version, verdict):
+    found, _ = bp.observables(doc)
+    exp = [exposure(version=version)]
+    case, over = planned_case(found, doc=doc, gaps=[gap(state=state)], exp=exp)
+    bp.run_hunts(
+        case, answers(), catalog="lake", namespace="soc", now=NOW, days=30, errors=(LakeError,)
+    )
+    bp.judge(case, hunts_over=over)
+    assert case.verdict == verdict
+    assert case.files_proposal is (verdict == "gap_proposed")
+    said = [n for n in case.notes if "stays in the graph" in n]
+    assert len(said) == (1 if verdict == "gap_known" else 0)
+
+
 def test_a_lead_id_that_is_not_an_id_is_refused():
     for bad in ("", "../../etc", "AAAA1111", "a" * 7, "zz" * 8):
         with pytest.raises(bp.PlannerError):
@@ -772,6 +807,28 @@ def test_a_run_files_no_more_than_its_limit_and_the_rest_wait(tmp_path, capsys):
     assert [n.split("-")[5] for n in notes_in(tmp_path)] == [ids[0], ids[1]]
     assert cli(tmp_path, engine(leads, [gap(x) for x in ids], filed=ids[:2]), limit=1) == 0
     assert len(notes_in(tmp_path)) == 3
+
+
+def test_a_known_gap_files_nothing_is_recorded_and_uses_no_note_of_the_limit(tmp_path, capsys):
+    ids = [f"{i:016x}" for i in range(1, 4)]
+    leads = [
+        make(x, generated_at=BUILT - timedelta(hours=9 - i))
+        for i, (make, x) in enumerate(zip((bare, bare, lead), ids, strict=True))
+    ]
+    eng = engine(leads, [gap(x) for x in ids])
+    one = settings(tmp_path, proposals={"dir": str(tmp_path / "outbox"), "max_per_run": 1})
+    assert cli(tmp_path, eng, cfg=one) == 0
+    (name,) = notes_in(tmp_path)
+    assert ids[2] in name
+    rows = eng.wrote("planner_case")
+    assert len(rows) == 3
+    for row in rows[:2]:
+        assert "'gap_known'" in row and "ARRAY['detection']" in row and "stays in the graph" in row
+    out = capsys.readouterr().out
+    summary = json.loads(out.splitlines()[0])
+    assert summary["verdicts"] == {"gap_known": 2, "gap_proposed": 1}
+    assert summary["proposals"] == 1 and summary["deferred"] == 0
+    assert f"case lead-{ids[0]}: gap_known [detection]" in out
 
 
 def test_max_cases_per_run_bounds_the_leads_judged(tmp_path, capsys):

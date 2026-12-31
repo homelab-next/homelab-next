@@ -179,7 +179,68 @@ def check_inputs(doc: Any) -> list[str]:
             bad.append(f"{who}: checked_at is a time with a zone")
         if not isinstance(e.get("rules") or [], list):
             bad.append(f"{who}: rules is a list of rule ids")
+    return bad + _check_what_can_exist(doc)
+
+
+def _check_what_can_exist(doc: Mapping[str, Any]) -> list[str]:
+    """The problems of the three optional lists: ``need_only_on``, ``class_members`` and
+    ``techniques_outside``."""
+    bad: list[str] = []
+    known: set[str] = set()
+    classes: set[str] = set()
+    for name in ("assets", "exposure"):
+        for row in doc.get(name) or []:
+            if isinstance(row, Mapping) and row.get("asset_id"):
+                known.add(str(row["asset_id"]))
+                if row.get("asset_kind") == "class" or str(row["asset_id"]).startswith("class:"):
+                    classes.add(str(row["asset_id"]))
+
+    def rows(name: str) -> list[Any]:
+        value = doc.get(name) or []
+        if isinstance(value, list):
+            return value
+        bad.append(f"{name} is a list")
+        return []
+
+    for name, key, ids in (
+        ("need_only_on", "decoder", "assets"),
+        ("class_members", "asset_id", "members"),
+    ):
+        listed: set[str] = set()
+        for i, row in enumerate(rows(name)):
+            who = f"{name}[{i}]"
+            if not (isinstance(row, Mapping) and row.get(key) and isinstance(row.get(ids), list)):
+                article = "an" if key == "asset_id" else "a"
+                bad.append(f"{who}: {article} {key} and a list of {ids} are required")
+                continue
+            head = str(row[key])
+            if head in listed:
+                bad.append(f"{who}: {head} is listed twice")
+            listed.add(head)
+            if name == "class_members":
+                if head not in known:
+                    bad.append(f"{who}: {head!r} is not a known asset")
+                elif head not in classes:
+                    bad.append(f"{who}: {head!r} is not a class")
+            for asset in (str(a) for a in row[ids]):
+                if asset not in known:
+                    bad.append(f"{who}: {asset!r} is not a known asset")
+                elif name == "class_members" and asset in classes:
+                    bad.append(f"{who}: {asset!r} is a class, not a member")
+    for i, t in enumerate(rows("techniques_outside")):
+        if not _TECHNIQUE.match(str(t)):
+            bad.append(
+                f"techniques_outside[{i}]: {t!r} is not an ATT&CK technique id (T1234 or T1234.001)"
+            )
     return bad
+
+
+def _only_on(site: Mapping[str, Any]) -> dict[str, frozenset[str]]:
+    """Decoder -> the only assets a source of it can exist on (empty: the site has none)."""
+    return {
+        str(r["decoder"]): frozenset(str(a) for a in r["assets"])
+        for r in site.get("need_only_on") or []
+    }
 
 
 def inputs_digest(doc: Mapping[str, Any]) -> str:
@@ -484,7 +545,12 @@ def _meets(src: Mapping[str, Any], kind: str, decoder: str) -> bool:
 class _Index:
     """Which sources a rule's need can be met by, per asset (network sensors see every asset)."""
 
-    def __init__(self, telemetry: Sequence[Mapping[str, Any]]):
+    def __init__(
+        self,
+        telemetry: Sequence[Mapping[str, Any]],
+        only_on: Mapping[str, frozenset[str]] | None = None,
+    ):
+        self.only_on = only_on or {}
         self.by_asset: dict[str, list[Mapping[str, Any]]] = {}
         self.network: list[Mapping[str, Any]] = []
         for s in telemetry:
@@ -500,6 +566,21 @@ class _Index:
         if asset is None:
             return [s for group in self.by_asset.values() for s in group] + self.network
         return self.by_asset.get(asset, []) + self.network
+
+    def applies(self, asset: str, rules: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+        """The rules that can be rules for ``asset``: not one whose decoder cannot exist there.
+        A network source of that decoder sees every asset, so it keeps the rule."""
+        out = []
+        for r in rules:
+            decoder = r["needs_decoder"]
+            if (
+                decoder in self.only_on
+                and asset not in self.only_on[decoder]
+                and not any(s["decoder"] == decoder for s in self.network)
+            ):
+                continue
+            out.append(r)
+        return out
 
     def live_count(self, asset: str) -> int:
         return sum(1 for s in self.by_asset.get(asset, []) if s["status"] in LIVE)
@@ -598,6 +679,7 @@ def _judge(
     asset: str, rules: Sequence[Mapping[str, Any]], idx: _Index
 ) -> tuple[str, list[str], list[str], list[str], list[str]]:
     """``(state, rules, observing rules, missing needs, stale source ids)`` for one asset."""
+    rules = idx.applies(asset, rules)
     observing: list[str] = []
     missing: set[str] = set()
     stale: set[str] = set()
@@ -622,6 +704,26 @@ def _judge(
     return state, ids, sorted(observing), sorted(missing), sorted(stale)
 
 
+#: the states of a member that is not covered, the worst first
+_WORST = ("blind", "rule_no_source", "source_no_rule")
+
+
+def _judge_class(
+    judged: Sequence[tuple[str, list[str], list[str], list[str], list[str]]],
+) -> tuple[str, list[str], list[str], list[str], list[str]]:
+    """A class's answer from its members' :func:`_judge` answers: covered only when every member
+    is, else the worst state.  What observes is taken from the covered members when there are any
+    beside uncovered ones too; what is missing or stale from the uncovered ones."""
+    covered = [j for j in judged if j[0] == "covered"]
+    open_ = [j for j in judged if j[0] != "covered"]
+    state = min((j[0] for j in open_), key=_WORST.index, default="covered")
+
+    def union(rows: Sequence[tuple], column: int) -> list[str]:
+        return sorted({x for row in rows for x in row[column]})
+
+    return state, union(judged, 1), union(covered, 2), union(open_, 3), union(open_, 4)
+
+
 def _asset_reach(exposure: Sequence[Mapping[str, Any]]) -> dict[str, str]:
     """An asset's most reachable service's reach."""
     best: dict[str, str] = {}
@@ -637,9 +739,11 @@ def coverage_rows(
     telemetry: Sequence[Mapping[str, Any]],
     rules: Sequence[Mapping[str, Any]],
     extra_techniques: Iterable[str] = (),
+    site: Mapping[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """asset x technique for every host asset and every technique a shipped rule or a lead names."""
-    idx = _Index(telemetry)
+    """asset x technique for every host asset and every technique a shipped rule or a lead names.
+    ``site`` is the inputs document (its ``need_only_on``)."""
+    idx = _Index(telemetry, _only_on(site or {}))
     by_t = _rules_by_technique(rules)
     techniques = sorted(set(by_t) | {t for t in extra_techniques if _TECHNIQUE.match(t)})
     reach = _asset_reach(exposure)
@@ -671,14 +775,22 @@ def lead_rows(
     exposure: Sequence[Mapping[str, Any]],
     telemetry: Sequence[Mapping[str, Any]],
     rules: Sequence[Mapping[str, Any]],
+    site: Mapping[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """lead x affected asset x technique.  ``leads`` are ``{lead_id, topic, category, cves,
     techniques, items, generated_at}`` (the items are the lead's stack matches: exposure ``item``
     names).  A lead technique with no rule of its own is judged by the rules of the same parent
     technique (``match_kind: related``); a lead with no technique is one row per asset with
     ``technique`` empty and ``match_kind: none``; an item no exposure row names is written with
-    ``asset_id: unknown``."""
-    idx = _Index(telemetry)
+    ``asset_id: unknown``.  From ``site``, the inputs document: a technique in
+    ``techniques_outside`` gets no row, and a class in ``class_members`` is judged by its
+    members."""
+    site = site or {}
+    idx = _Index(telemetry, _only_on(site))
+    members = {
+        str(r["asset_id"]): [str(m) for m in r["members"]] for r in site.get("class_members") or []
+    }
+    outside = {str(t) for t in site.get("techniques_outside") or []}
     by_t = _rules_by_technique(rules)
     by_parent: dict[str, list[Mapping[str, Any]]] = {}
     for t, rs in by_t.items():
@@ -687,22 +799,33 @@ def lead_rows(
     by_item: dict[str, set[str]] = {}
     for e in exposure:
         by_item.setdefault(e["item"].lower(), set()).add(e["asset_id"])
+
+    def pool_of(asset: str, t: str) -> tuple[str, list[Mapping[str, Any]]]:
+        exact = idx.applies(asset, by_t.get(t, []))
+        if exact:
+            return "exact", exact
+        related = idx.applies(asset, _unique(by_parent.get(_parent(t), []))) if t else []
+        return ("related", related) if related else ("none", [])
+
     rows = []
     for lead in leads:
-        techniques = sorted({str(t) for t in lead.get("techniques") or [] if t})
+        techniques = sorted({str(t) for t in lead.get("techniques") or [] if t} - outside)
         targets: list[tuple[str, str]] = []
         for item in sorted({str(i) for i in lead.get("items") or [] if i}):
             assets = sorted(by_item.get(item.lower(), ())) or ["unknown"]
             targets += [(item, a) for a in assets]
         for item, asset in targets:
             for t in techniques or [""]:
-                if t and by_t.get(t):
-                    kind, pool = "exact", by_t[t]
-                elif t and by_parent.get(_parent(t)):
-                    kind, pool = "related", _unique(by_parent[_parent(t)])
-                else:
-                    kind, pool = "none", []
-                state, ids, observing, missing, stale = _judge(asset, pool, idx)
+                kinds: set[str] = set()
+                judged = []
+                for member in members.get(asset) or [asset]:
+                    kind, pool = pool_of(member, t)
+                    kinds.add(kind)
+                    judged.append(_judge(member, pool, idx))
+                kind = next(k for k in ("exact", "related", "none") if k in kinds)
+                state, ids, observing, missing, stale = (
+                    _judge_class(judged) if members.get(asset) else judged[0]
+                )
                 rows.append(
                     {
                         "lead_id": str(lead["lead_id"]),
@@ -787,8 +910,8 @@ def build_graph(
     telemetry = telemetry_rows(census_rows, census_cfg, doc, now=now, marks=marks)
     rules = rule_rows(doc, telemetry, fires)
     lead_t = [str(t) for lead in leads for t in lead.get("techniques") or [] if t]
-    gaps = coverage_rows(exposure, telemetry, rules, lead_t)
-    lead_gap = lead_rows(leads, exposure, telemetry, rules)
+    gaps = coverage_rows(exposure, telemetry, rules, lead_t, site=doc)
+    lead_gap = lead_rows(leads, exposure, telemetry, rules, site=doc)
     notes = []
     unknown_assets = sorted({s["location"] for s in telemetry if s["asset_id"] == "unknown"})
     if unknown_assets:

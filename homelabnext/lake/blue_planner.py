@@ -11,7 +11,7 @@ For each new lead the planner
    concrete observables (a domain, an address, a file hash, a command-line switch, a file name, a
    CVE id), each query recorded with its hit count and with the window the table really holds;
 4. drafts the outcome: a detection rule draft, an exposure or telemetry fix, a review of hunt hits,
-   or nothing (``covered``);
+   or nothing (``covered``; ``gap_known``: a gap with nothing in it for a person to decide);
 5. renders one proposal note for a person.  The planner files notes and records cases.  It deploys
    no rule and changes no host.
 
@@ -60,7 +60,7 @@ __all__ = [
     "window_sql",
 ]
 
-VERDICTS = ("not_applicable", "covered", "gap_proposed", "inconclusive")
+VERDICTS = ("not_applicable", "covered", "gap_known", "gap_proposed", "inconclusive")
 #: observable kinds, most specific first (the order hunts are spent in when the budget is short)
 KINDS = ("sha256", "sha1", "md5", "ip", "domain", "cmdline", "file_name", "url_path", "cve")
 OUTCOMES = ("detection", "exposure_fix", "hunt_followup")
@@ -961,6 +961,17 @@ def plan_case(
     return case
 
 
+def _nothing_to_decide(case: Case, states: set[str]) -> bool:
+    """Gaps, but no detection draft, no source to bring up, no CVE id and no version to record."""
+    return not (
+        case.draft
+        or template_draft(case)  # the draft is made after the verdict: ask whether there is one
+        or states & {"rule_no_source", "blind"}
+        or case.cves
+        or case.version_unknown
+    )
+
+
 def judge(case: Case, *, hunts_over: int = 0) -> Case:
     """The verdict and the outcomes, from the coverage rows and the hunts as they ran."""
     if case.verdict == "not_applicable":
@@ -1004,6 +1015,12 @@ def judge(case: Case, *, hunts_over: int = 0) -> Case:
     case.outcomes = outcomes
     if case.hits or unknown or hunts_over or (failed and len(failed) == len(case.hunts)):
         case.verdict = "inconclusive"
+    elif outcomes and _nothing_to_decide(case, states):
+        case.verdict = "gap_known"
+        case.notes.append(
+            "nothing here for a person to decide: the gap stays in the graph for whoever writes "
+            "rules, and no note is filed"
+        )
     elif outcomes:
         case.verdict = "gap_proposed"
     else:

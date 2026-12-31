@@ -178,6 +178,14 @@ and four reads of the lake.
 | `exercise` | technique x check x test guest | what the last recorded `hnx exercise check` answered (`verdict` caught, missed or seen_other), `checked_at`, claimed `rules`; from the inputs' `exercises` |
 | `build` | completed build | the freshness check; history (never pruned by a build) |
 
+Three optional lists in the inputs keep the graph to what can exist. Without them nothing changes.
+
+| List | Row | Effect |
+|---|---|---|
+| `need_only_on` | `{decoder, assets}`: the only assets a source of this decoder can exist on; `[]`: the site does not have the product | elsewhere a rule that needs the decoder is no rule for the asset, so it is not `rule_no_source`. A network source of that decoder still counts for every asset |
+| `class_members` | `{asset_id: "class:x", members}`: the hosts of a class | in `lead_gap` the class is `covered` only when every member is; else the worst of the others: `blind`, `rule_no_source`, `source_no_rule` |
+| `techniques_outside` | technique ids that happen outside anything the site could observe (exact ids, a parent does not cover its sub-techniques) | no `lead_gap` row for them; a lead with only these is one row per asset with `technique` empty |
+
 Every row carries `build_id`, `snapshot_date`, `built_at`, `source` and `tlp` (`amber`: posture never
 leaves the lab). A table holds the rows of the **latest build only**: a build inserts its rows,
 records itself in `build`, then deletes older builds' rows, so a plain `SELECT` is the current graph;
@@ -235,7 +243,8 @@ review of hunt hits, or nothing.
 |---|---|---|
 | `not_applicable` | the lead does not match the stack, or its matches name no known asset | no |
 | `covered` | every asset and technique is `covered` and no hunt hit | no |
-| `gap_proposed` | a state is `rule_no_source`, `source_no_rule` or `blind`, and no hunt hit | yes |
+| `gap_known` | a state is `source_no_rule` and nothing is left to decide: no detection draft, no `rule_no_source` or `blind`, no CVE id, no affected host service without a version, and no hunt hit. The gap stays in the graph for whoever writes rules | no |
+| `gap_proposed` | a state is `rule_no_source`, `source_no_rule` or `blind`, no hunt hit, and not `gap_known` | yes |
 | `inconclusive` | a hunt hit, a hunt that did not fit the budget, or a state this version does not know | yes |
 
 What it does not do, and does not hide:

@@ -819,3 +819,155 @@ def test_the_detection_checks_answers_become_rows_and_their_count_is_not_recorde
 def test_a_bad_recorded_answer_is_named(change, needle):
     bad = dg.check_inputs({**doc(), "exercises": [{**CHECKED, **change}]})
     assert any(needle in p for p in bad), bad
+
+
+# ----------------------------------------------------------------------------- what can exist
+TASK = {
+    "rule_id": "det:scheduled-task",
+    "engine": "sigma",
+    "techniques": ["T1053.005"],
+    "needs_decoder": "os-events",
+}
+
+
+def site(*, rules=(TASK,), **lists) -> dict:
+    d = doc()
+    for name in ("need_only_on", "class_members", "techniques_outside"):
+        d.pop(name, None)
+    d["rules"] += list(rules)
+    d.update(lists)
+    return d
+
+
+def built(d, **kw):
+    args = {
+        "census_rows": census_rows(),
+        "census_cfg": CFG,
+        "marks": marks(),
+        "fires": None,
+        "leads": LEADS,
+        "probed": {},
+        "now": NOW,
+    }
+    args.update(kw)
+    return dg.build_graph(d, **args)
+
+
+def only(decoder, *assets):
+    return [{"decoder": decoder, "assets": list(assets)}]
+
+
+def test_a_rule_is_no_rule_where_its_source_cannot_exist():
+    g = built(site(need_only_on=only("os-events", "desk-01")))
+    linux = state(g, "apps-01", "T1053.005")
+    assert linux["state"] == "source_no_rule"
+    assert (linux["rules"], linux["observing_rules"], linux["missing"]) == ([], [], [])
+    # where the source can exist, the answer is the one without the list
+    assert state(g, "desk-01", "T1053.005") == state(built(site()), "desk-01", "T1053.005")
+    assert state(g, "desk-01", "T1053.005")["state"] == "rule_no_source"
+
+
+def test_a_product_the_site_does_not_have_is_an_empty_list():
+    g = built(site(need_only_on=only("os-events")))
+    rows = [r for r in g.coverage_gap if r["technique"] == "T1053.005"]
+    assert rows and all(r["rules"] == [] and r["state"] == "source_no_rule" for r in rows)
+
+
+def test_a_network_source_sees_every_asset_whatever_the_list_says():
+    g = built(site(need_only_on=only("sensor-http", "sensor-01")))
+    assert state(g, "desk-01", "T1071.001")["state"] == "covered"
+
+
+def test_a_lead_row_leaves_out_a_rule_that_cannot_exist_there():
+    lead = {**LEADS[2], "techniques": ["T1053.005"]}
+    (row,) = built(site(need_only_on=only("os-events", "desk-01")), leads=[lead]).lead_gap
+    assert (row["state"], row["match_kind"], row["rules"]) == ("source_no_rule", "none", [])
+    # a related rule that can exist there still judges it
+    other = {**TASK, "rule_id": "det:cron", "techniques": ["T1053.003"], "needs_decoder": "auditd"}
+    d = site(rules=(TASK, other), need_only_on=only("os-events", "desk-01"))
+    (row,) = built(d, leads=[lead]).lead_gap
+    assert (row["state"], row["match_kind"], row["rules"]) == ("covered", "related", ["det:cron"])
+
+
+CLASS = "class:package-registry"
+CLASS_LEAD = {**LEADS[1], "items": ["package-registry"]}
+OLD_AUDIT = hours("edge-01", "/var/log/audit/audit.log", "auditd", 24 * 9, upto=48)
+
+
+def members(*ids):
+    return [{"asset_id": CLASS, "members": list(ids)}]
+
+
+def class_row(d, **kw):
+    kw.setdefault("census_rows", census_rows() + OLD_AUDIT)
+    (row,) = built(d, leads=[kw.pop("lead", CLASS_LEAD)], **kw).lead_gap
+    assert row["asset_id"] == CLASS
+    return row
+
+
+def test_a_class_is_judged_by_its_members():
+    row = class_row(site(class_members=members("apps-01", "edge-01")))
+    assert (row["state"], row["match_kind"]) == ("rule_no_source", "exact")
+    assert row["rules"] == row["observing_rules"] == ["det:web-shell-write"]
+    assert row["missing"] == [] and len(row["stale_sources"]) == 1
+    every = class_row(site(class_members=members("apps-01")))
+    assert (every["state"], every["observing_rules"]) == ("covered", ["det:web-shell-write"])
+    assert every["missing"] == every["stale_sources"] == []
+
+
+def test_the_worst_member_that_is_not_covered_names_the_class():
+    lead = {**CLASS_LEAD, "techniques": ["T1053.005"]}
+    d = site(need_only_on=only("os-events", "desk-01"))
+    d["class_members"] = members("apps-01", "desk-01")
+    row = class_row(d, lead=lead)
+    assert (row["state"], row["missing"]) == ("rule_no_source", ["decoder:os-events"])
+    d["assets"].append({"asset_id": "quiet-01"})
+    d["class_members"] = members("desk-01", "quiet-01")
+    quiet = [r for r in census_rows() if r["agent_name"] != "sensor-01"]
+    assert class_row(d, lead=lead, census_rows=quiet)["state"] == "blind"
+
+
+def test_a_class_without_members_is_judged_as_before():
+    row = class_row(site())
+    assert (row["state"], row["missing"]) == ("rule_no_source", ["decoder:auditd"])
+    assert class_row(site(class_members=members())) == row
+
+
+def test_a_technique_outside_the_site_gets_no_row():
+    g = built(site(techniques_outside=["T1008"]), leads=LEADS[:1])
+    assert [r["technique"] for r in g.lead_gap] == ["T1059"]
+    (row,) = built(site(techniques_outside=["T1008", "T1059"]), leads=LEADS[:1]).lead_gap
+    assert (row["technique"], row["match_kind"], row["state"]) == ("", "none", "source_no_rule")
+
+
+def test_a_document_without_the_lists_builds_the_same_rows_as_empty_lists():
+    empty = site(need_only_on=[], class_members=[], techniques_outside=[])
+    assert repr(built(site())) == repr(built(empty))
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "needle"),
+    [
+        ("need_only_on", "os-events", "need_only_on is a list"),
+        ("need_only_on", [{"assets": []}], "decoder and a list of assets"),
+        ("need_only_on", [{"decoder": "x", "assets": "desk-01"}], "decoder and a list of assets"),
+        ("need_only_on", only("x", "nobody-01"), "'nobody-01' is not a known asset"),
+        ("need_only_on", only("x") + only("x", "desk-01"), "x is listed twice"),
+        ("class_members", {"asset_id": CLASS}, "class_members is a list"),
+        ("class_members", [{"asset_id": CLASS}], "asset_id and a list of members"),
+        ("class_members", [{"asset_id": "class:x", "members": []}], "'class:x' is not a known"),
+        ("class_members", [{"asset_id": "desk-01", "members": []}], "'desk-01' is not a class"),
+        ("class_members", members("nobody-01"), "'nobody-01' is not a known asset"),
+        ("class_members", members(CLASS), "is a class, not a member"),
+        ("class_members", members() + members("desk-01"), f"{CLASS} is listed twice"),
+        ("techniques_outside", "T1008", "techniques_outside is a list"),
+        ("techniques_outside", ["cron"], "not an ATT&CK technique id"),
+    ],
+)
+def test_bad_lists_are_named(name, value, needle):
+    bad = dg.check_inputs({**doc(), name: value})
+    assert any(needle in p for p in bad), bad
+
+
+def test_the_example_holds_a_row_of_each_list():
+    assert all(doc().get(n) for n in ("need_only_on", "class_members", "techniques_outside"))

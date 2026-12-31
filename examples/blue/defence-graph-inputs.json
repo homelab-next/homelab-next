@@ -21,6 +21,13 @@
     {"asset_id": "desk-01", "service": "browsers", "product": "browsers", "item": "browsers", "kind": "endpoint", "reach": "unknown", "agent_input": true, "source": "supplement", "where": "the operator's desk"},
     {"asset_id": "class:package-registry", "asset_kind": "class", "service": "package-registry", "product": "package-registry", "item": "package-registry", "kind": "ecosystem", "scope": "class", "reach": "unknown", "package_ecosystems": ["pypi"], "where": "lockfiles"}
   ],
+  "need_only_on": [
+    {"decoder": "endpoint-events", "assets": ["desk-01"]}
+  ],
+  "class_members": [
+    {"asset_id": "class:package-registry", "members": ["apps-01"]}
+  ],
+  "techniques_outside": ["T1583.001"],
   "version_probes": [
     {"asset_id": "apps-01", "service": "chat", "url": "http://apps-01.example.internal:8080/api/version", "json": "version"}
   ],
