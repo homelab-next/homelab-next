@@ -31,29 +31,31 @@ front and lets in only the groups of `roles`) and is public only where the overl
 
 ## Own image with a newer Chromium
 
-The newest FlareSolverr release (v3.5.2) holds a Chromium older than the fixes for CVE-2026-87491 and
-CVE-2026-125350. `image/Dockerfile` builds the same upstream image (same reference and digest) with only
-Debian's `chromium` packages upgraded to one exact version, and moves the new driver to where the
-application reads it. It also adds one line to the application, so the browser starts on `about:blank`:
-chromedriver attaching to Chromium 156 on its new tab page gets no answer and FlareSolverr does not start.
-Using it is optional: with the upstream pin the role works as before.
+The newest FlareSolverr release (v3.5.2) keeps the packages of its build day, among them a Chromium older
+than the fixes for CVE-2026-87491 and CVE-2026-125350. `image/Dockerfile` builds the same upstream image
+(same reference and digest) with every installed Debian package and `certifi` upgraded, and moves the new
+driver to where the application reads it. Selenium's download helper, which the application never asks, is
+removed. It also adds one line to the application, so the browser starts
+on `about:blank`: chromedriver attaching to Chromium 156 on its new tab page gets no answer and
+FlareSolverr does not start. Using it is optional: with the upstream pin the role works as before.
 
 **Build** (a checkout of this repository, on a machine with the network and the containerd image store):
 
 ```bash
 t=localhost/hnx-flaresolverr:v3.5.2-chromium156.0.8078.159
-docker build --provenance=false --sbom=false -t $t modules/media-automation/image
+docker build --no-cache --provenance=false --sbom=false -t $t modules/media-automation/image
 docker run --rm --network none --entrypoint chromium $t --version
 docker image inspect --format '{{.Id}}' $t      # sha256:<digest>, the pin
 docker save -o hnx-flaresolverr.tar $t
 sha256sum hnx-flaresolverr.tar
 ```
 
-The build stops if a Chromium package, the browser or the driver ends up older than wanted, or if any
-other package changes (a Chromium that needs a new dependency stops there too: decide then). The Debian
-security archive keeps only its newest version: when `ARG CHROMIUM_VERSION` is gone from it, set the
-version it then holds and use it in the tag. A rebuild need not give the same digest; the pin is the one
-you built and saved.
+The build stops if a package is held or left behind, Chromium ends up older than `ARG CHROMIUM_VERSION`,
+browser and driver differ in version, another Python distribution changes, or `pip check` reports a new
+conflict. `--no-cache` matters: a cached layer keeps the earlier packages. The tag names the Chromium that
+`--version` prints; when that is newer than above, use it in the tag and the pin. Nothing rebuilds the
+image by itself. A rebuild has another digest: save it under a new archive name (add the date) and keep
+the old one.
 
 **Pin** (copy the archive to the guest first), then converge with `install.yml`:
 

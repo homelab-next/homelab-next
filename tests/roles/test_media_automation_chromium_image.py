@@ -73,7 +73,12 @@ def test_the_dockerfile_builds_on_the_image_the_role_pins():
     assert [x.split()[1] for x in lines if x.startswith("FROM ")] == [UPSTREAM]
     # root for apt only; the upstream's user again, its entrypoint, command and ports left alone
     words = [x.split()[0] for x in lines if x[:1].isalpha()]
-    assert words == ["FROM", "ARG", "USER", "RUN", "USER"]
+    assert words[0] == "FROM" and [w for w in words if w != "ARG"] == [
+        "FROM",
+        "USER",
+        "RUN",
+        "USER",
+    ]
     assert [x for x in lines if x.startswith("USER ")] == ["USER root", "USER flaresolverr"]
 
 
