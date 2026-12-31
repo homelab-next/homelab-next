@@ -504,7 +504,10 @@ def test_d08_starts_one_request_job_after_an_alert_finding_that_says_act():
     # the event names the run, never the finding: the task names the folder and refuses on the file
     assert "$" not in task and len(task) <= 4000
     assert "agents/findings/alerts/" in task and "`escalate: true`" in task
-    assert "call write_proposal exactly once" in task
+    assert "file ONE request with write_proposal" in task
+    # the records server searches the older notes: the task asks for no right to read their titles
+    assert "waiting, approved or denied: no request" in task
+    assert "human/" not in task and "proposed/" not in task
     (rule,) = [r for r in binding()["rules"] if r["pack"] == "act-finding-request"]
     assert rule["id"] == "D08" and rule["mode"] == "shadow"
     assert rule["coalesce"] == {"key": "$event.data.agent_key", "window_s": 3600}
