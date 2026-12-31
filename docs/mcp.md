@@ -408,11 +408,12 @@ fields without, `days` 1 to 3650, `max` 1 to 20. A release without this key refu
 Searched: each `.md` directly in `proposed/`, `human/approved/`, `human/denied/` and `human/completed/`
 of the snapshot and in the outbox's `proposed/`, whose name starts with a date within `days`. Only
 the front matter is read (at most 16 KiB). A hit has every `same` field equal (case ignored, none
-`unknown`) and a `text` with the same words, or with at least two words in common that are 60 % of
-those of the shorter one. The answer has `alike`: path and state (`waiting`, `approved`, `denied`,
-`done`), newest first, at most `max`, and `alike_more` for the rest. A hit shown there whose file name
-is in no `answer` field and not in `related` is one more problem (`report` counts it, `require`
-refuses). A missing or `unknown` field to compare gives `alike_skipped` and no search. `alike_unread`
+`unknown`) and a `text` with the same words, or with at least two words in common that are half of
+those of the shorter one. A file (without its folders), an address and a hyphenated name with a number
+in it count as one word; little words such as "the" and "new" do not count. The answer has `alike`:
+path and state (`waiting`, `approved`, `denied`, `done`), newest first, at most `max`, and `alike_more`
+for the rest. A hit shown there whose file name is in no `answer` field and not in `related` is one
+more problem (`report` counts it, `require` refuses). A missing or `unknown` field to compare gives `alike_skipped` and no search. `alike_unread`
 counts what could not be read (a link, a broken note, a folder) or was left after 20,000 notes or 5 s;
 that alone refuses nothing. **Your choice when you set `alike`:** every caller that writes proposals
 gets the path and state of a hit, also in `human/` folders it may not read. No content is told, but

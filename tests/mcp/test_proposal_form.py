@@ -422,18 +422,34 @@ def test_case_is_ignored(tmp_path):
     assert paths(reported(tmp_path)) == [f"proposed/{OLD}"]
 
 
+NET = "192.0.2."  # documentation addresses (RFC 5737)
+
+
 @pytest.mark.parametrize(
     "mine, theirs, hit",
     [
         ("slow", "Slow.", True),  # equal words
         ("slow", "slow today", False),  # one word in common
-        ("aa bb cc dd ee", "aa bb cc xx yy", True),  # 3 of 5: 60 %
+        ("aa bb cc dd ee", "aa bb cc xx yy", True),  # 3 of 5
         ("aa bb cc dd ee", "aa bb xx yy zz", False),  # 2 of 5
-        ("aa bb cc dd", "aa bb xx yy", False),  # 2 of 4: 50 %
+        ("aa bb cc dd", "aa bb xx yy", True),  # 2 of 4: half
         ("aa bb cc", "aa bb xx yy zz ww", True),  # 2 of the shorter 3
         ("aa_bb", "aa bb", True),
         ("aa bb cc dd", "aa aa aa aa bb", True),  # different words count, not repeats
         ("aa aa aa bb cc dd", "aa xx yy zz", False),
+        # one word each: a file, an address, a hyphenated name with a number in it
+        ("docs/goals.md row aa", "docs/goals.md row bb", True),
+        ("docs/goals.md aa", "docs/goals.md bb", False),
+        ("docs/goals.md aa", "other/goals.md: aa", True),  # the folder does not count
+        (f"disk of {NET}10", f"clock of {NET}11", False),
+        (f"disk of {NET}10", f"disk {NET}10 full", True),
+        ("app-host-01 disk", "app-host-02 clock", False),
+        ("CVE-2026-0001 in aa", "CVE-2026-0002 in bb", False),
+        ("CVE-2026-0001 in aa", "aa: cve-2026-0001", True),
+        ("read-only export", "read only copy", True),  # a hyphen without a number divides
+        ("build_ab12 rule", "rule for ab12 build", True),
+        ("the new part of a machine", "the new end of a road", False),  # little words
+        ("the new", "the new", False),  # and nothing else: nothing to compare
         ("!!", "??", False),
     ],
 )

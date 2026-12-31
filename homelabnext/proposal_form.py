@@ -37,6 +37,12 @@ _NOT_ONE_LINE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]")
 _TOP_KEYS = {"schema_version", "mode", "fields"}
 _ALIKE_KEYS = {"same", "text", "answer", "days", "max"}
 _WORDS = re.compile(r"[^\W_]+")  # runs of letters and digits
+_RUNS = re.compile(r"[\w./-]+")
+#: words that say nothing about the thing
+_LITTLE = frozenset((
+    "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in", "into", "is", "it", "its",
+    "new", "no", "not", "of", "on", "or", "per", "that", "the", "this", "to", "with",
+))  # fmt: skip
 _TEXT_KEYS = {"max_chars", "max_words", "pattern"}
 _CONDITIONS = ("needed_when", "needed_unless")
 _FIELD_KEYS = {"name", "label", "help", "options", *_TEXT_KEYS, *_CONDITIONS}
@@ -112,8 +118,21 @@ def _text_problem(name: str, value: Any, field: Field | None = None) -> str | No
     return None
 
 
-def _words(value: str) -> list[str]:
-    return _WORDS.findall(value.lower())
+def _words(value: str) -> set[str]:
+    """The words by which two texts are compared. A file (without its folders), an address and a
+    hyphenated name with a number in it are one word each: by their parts, two files of one folder,
+    two machines of one network or two numbers of one year would be alike."""
+    out: set[str] = set()
+    for run in _RUNS.findall(value.lower()):
+        *before, last = run.strip("./-").split("/")
+        if "." in last:
+            out.add(last)
+            continue
+        for part in (*before, last):
+            part = part.strip("-")
+            whole = "-" in part and any(c.isdigit() for c in part)
+            out.update([part] if whole else _WORDS.findall(part))
+    return out - _LITTLE
 
 
 @dataclass(frozen=True)
@@ -139,14 +158,14 @@ class Alike:
 
     def matches(self, mine: Mapping[str, Any], theirs: Mapping[str, str]) -> bool:
         """``mine`` has nothing :meth:`unsearchable`; ``theirs`` is an older note's front matter.
-        The texts are alike with equal words, or with at least two different words in common that
-        are at least 60 % of those of the shorter text."""
+        The texts are alike with equal words, or with at least two words in common that are at
+        least half of those of the shorter text."""
         for name in self.same:
             if theirs.get(name, "").casefold() != mine[name].casefold():
                 return False
         a, b = _words(mine[self.text]), _words(theirs.get(self.text, ""))
-        common = len(set(a) & set(b))
-        return a == b or (common >= 2 and 5 * common >= 3 * min(len(set(a)), len(set(b))))
+        common = len(a & b)
+        return a == b or (common >= 2 and 2 * common >= min(len(a), len(b)))
 
     def answered(self, name: str, args: Mapping[str, Any]) -> bool:
         """Whether the file name ``name`` stands in an ``answer`` field or in ``related``."""
