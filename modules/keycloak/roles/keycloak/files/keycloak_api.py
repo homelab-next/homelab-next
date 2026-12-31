@@ -94,6 +94,9 @@ REALM_SETTINGS = (
     "sslRequired",
 )
 WEBAUTHN_PREFIX = "webAuthnPolicy"
+#: the default scope the IdP adds by itself to a client with a service account (on a realm import,
+#: a client update, or the account's first use)
+SERVICE_ACCOUNT_SCOPE = "service_account"
 CLIENT_FIELDS = (
     "attributes",
     "clientAuthenticatorType",
@@ -581,17 +584,28 @@ def sync(api: Api, cfg: dict) -> dict:
         if live is None:
             raise Refused(f"client {want['clientId']} was not created")
         cid = live["id"]
+        seen = live
+        if want.get("serviceAccountsEnabled"):
+            scopes = live.get("defaultClientScopes") or []
+            seen = {
+                **live,
+                "defaultClientScopes": [s for s in scopes if s != SERVICE_ACCOUNT_SCOPE],
+            }
         diff = {
             k: want[k]
             for k in CLIENT_FIELDS
             if k in want
             and not covers(
-                live.get(k), want[k], IDP_CLIENT_ATTRIBUTES if k == "attributes" else None
+                seen.get(k), want[k], IDP_CLIENT_ATTRIBUTES if k == "attributes" else None
             )
         }
         if diff:
             api.call("PUT", f"{base}/clients/{_q(cid)}", {**live, **diff}, ok=(204,))
             changed.append(f"client {want['clientId']} settings")
+        if want.get("serviceAccountsEnabled"):
+            # a partial import makes such a client without its account user, and the IdP then
+            # refuses it a token (401); asking for the user makes it when it is missing
+            api.call("GET", f"{base}/clients/{_q(cid)}/service-account-user")
         _, secret = api.call("GET", f"{base}/clients/{_q(cid)}/client-secret")
         if (secret or {}).get("value") != want["secret"]:
             api.call(

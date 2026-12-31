@@ -73,6 +73,34 @@ deployment as before. The same option scopes the edge's Caddy output.
   name>`, and every token carries the `groups` claim with those group names.
 - Registration, credential reset, identity brokering and username edits are off.
 
+## Accounts for programs (machine clients)
+
+Use one when a program, not a person, needs a token from this IdP: a query engine that calls a
+catalog, a scheduled job. Render the realm with one `--machine-client NAME=AUDIENCE` per program
+(give the same options to `hnx registry check`, or it reports drift):
+
+```sh
+hnx registry generate lab/services.yml <out> --only idp_realm \
+  --machine-client report-job=reports-api
+```
+
+- **What it is.** A confidential client `report-job` that signs in with its own secret
+  (`client_credentials`): no browser, no password grant, no redirect. Its access token carries the
+  audience `reports-api`. It may ask for the `email` and `profile` scopes. The name is a lower-case
+  name of its own, never a registry row's (the auth proxy's among them) or one of the IdP's own clients.
+- **What it may do.** Nothing by itself: it holds no role and no group. The service that receives
+  the token decides what this account may do. That service may accept any token with its audience,
+  so pick the audience with care.
+- **Its secret** is `idp/clients/report-job`, in the same form as every client's (or the entry
+  `keycloak_client_secret_refs` names). `hnx secrets plan --registry` does not know these names (they
+  are not in the registry): it finds one where the site's settings name `secret:idp/clients/report-job`;
+  otherwise declare it in the secrets spec and pass `--also idp/clients/report-job`.
+- **The program** asks `https://<public name>/realms/<lab name>/protocol/openid-connect/token`.
+- **The `service_account` scope** is added to the live client by the IdP itself; `main` leaves it.
+- **Take one away.** Remove its option, render and install, then delete the client in the admin
+  console: `main` never deletes a client, so until then its secret still signs in. Remove the secret
+  and the program's setting too.
+
 ## What the role does
 
 `roles/keycloak` renders two `compose_app` services in the module's slice:
@@ -212,7 +240,8 @@ The overlay carries every real value ([selection](../../docs/modules/selection.m
    rendered realm names (32 to 256 of `A-Z a-z 0-9 . _ ~ + / = -`), including the auth proxy's.
 5. **The realm**: `hnx registry generate lab/services.yml <out> --only idp_realm
    --reserved-username <name> ...` with the site's reserved names (at least the Stage 4 proof
-   approver, which is built in, and any other proof or test caller the site has used).
+   approver, which is built in, and any other proof or test caller the site has used). Add one
+   `--machine-client` per program account ("Accounts for programs").
 6. **The role's variables** (`group_vars/mod_keycloak_server.yml`): `keycloak_logical_id: idp`,
    `keycloak_hostname: <public name>`, `keycloak_realm: <lab name>`, `keycloak_realm_file: <out>/idp/realm.json`,
    `keycloak_tls_server_name: <the certificate's name>`, `keycloak_edge_addresses: [<edge guest

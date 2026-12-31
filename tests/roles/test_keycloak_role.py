@@ -11,12 +11,16 @@ directly."""
 
 from __future__ import annotations
 
+import base64
 import grp
 import json
 import os
 import pwd
+import ssl
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -436,7 +440,6 @@ def test_health_fails_when_a_container_is_unhealthy(tmp_path, pki):
 def test_the_realm_refuses_to_create_a_reserved_user(tmp_path, pki):
     """The user profile the realm carries refuses the reserved names on the admin API (the
     stand-in applies its pattern as a whole-value match, as the IdP's validator does)."""
-    import urllib.request
 
     with StandIn(tmp_path, ADMIN, pki=pki) as kc:
         v = _live(tmp_path, kc, keycloak_start=True)
@@ -445,8 +448,6 @@ def test_the_realm_refuses_to_create_a_reserved_user(tmp_path, pki):
         realm = kc.realms[REALM]
         assert not realm.username_ok("operator-one") and not realm.username_ok("Operator-One")
         assert realm.username_ok("alice")
-        import ssl
-
         ctx = ssl.create_default_context(cafile=str(pki["ca"]))
         ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         base = f"https://{LOOPBACK}:{kc.port}"
@@ -539,6 +540,60 @@ def test_sync_reports_changed_only_when_the_live_realm_differs(tmp_path, pki):
         ], r
         assert "access.token.lifespan" not in client["attributes"]
         assert json.loads(_script("sync", _settings(kc, pki)).stdout)["changed"] == []
+
+
+MACHINE = "lake-engine"
+MACHINE_SECRET = f"{MACHINE}-client-secret-" + "x" * 32
+
+
+def _machine_settings(kc, pki) -> dict:
+    opts = {"machine_clients": {MACHINE: "lake-catalog"}}
+    doc = json.loads(generate(REG, ["idp_realm"], opts)["idp_realm"]["idp/realm.json"])
+    secrets = {**_settings(kc, pki)["client_secrets"], MACHINE: MACHINE_SECRET}
+    return _settings(kc, pki, doc=doc, client_secrets=secrets)
+
+
+def _token_status(kc, pki) -> int:
+    """The HTTP status of a ``client_credentials`` sign-in of the machine client."""
+    ctx = ssl.create_default_context(cafile=str(pki["ca"]))
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    basic = base64.b64encode(f"{MACHINE}:{MACHINE_SECRET}".encode()).decode()
+    req = urllib.request.Request(
+        f"https://{LOOPBACK}:{kc.port}/realms/{REALM}/protocol/openid-connect/token",
+        data=b"grant_type=client_credentials",
+        headers={"Authorization": "Basic " + basic},
+    )
+    try:
+        with urllib.request.urlopen(req, context=ctx) as answer:
+            return answer.status
+    except urllib.error.HTTPError as exc:
+        return exc.code
+
+
+@pytest.mark.parametrize("existing", [False, True], ids=["new-realm", "existing-realm"])
+def test_sync_makes_a_machine_client_that_gets_a_token_and_then_settles(tmp_path, pki, existing):
+    """A new realm is imported whole; a realm that exists gets the client by partial import,
+    which makes no account user (the IdP then refuses the token).  Either way the client signs
+    in afterwards, health passes, and the next sync changes nothing although the IdP added the
+    ``service_account`` scope on its own."""
+    with StandIn(tmp_path, ADMIN, pki=pki, normalise=True) as kc:
+        if existing:
+            assert _script("sync", _settings(kc, pki)).returncode == 0
+        r = _script("sync", _machine_settings(kc, pki))
+        assert r.returncode == 0, r.stderr
+        if existing:
+            assert f"client {MACHINE}" in json.loads(r.stdout)["changed"]
+        assert _token_status(kc, pki) == 200
+        client = kc.realms[REALM].by_client_id(MACHINE)
+        assert "service_account" in client["defaultClientScopes"]
+        again = _script("sync", _machine_settings(kc, pki))
+        assert json.loads(again.stdout) == {"created": False, "changed": []}, again.stderr
+        health = _script("health", _machine_settings(kc, pki))
+        assert json.loads(health.stdout)["problems"] == [], health.stderr
+        # only the IdP's own scope is overlooked: another one added by hand is still drift
+        client["defaultClientScopes"].append("roles")
+        changed = json.loads(_script("sync", _machine_settings(kc, pki)).stdout)["changed"]
+        assert changed == [f"client {MACHINE} settings"]
 
 
 def test_sync_refuses_a_drifted_flow_and_never_edits_it(tmp_path, pki):

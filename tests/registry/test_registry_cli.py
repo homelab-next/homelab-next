@@ -118,6 +118,36 @@ def test_reserved_usernames_reach_the_realm_and_check_sees_them(tmp_path):
     assert rc == 1 and "reserved username" in err
 
 
+def test_machine_clients_reach_the_realm_and_check_sees_them(tmp_path):
+    """``--machine-client NAME=AUDIENCE`` adds a program's account; ``check`` without it is
+    drift; a malformed value or a name given twice is refused."""
+    import json
+
+    args = ("--only", "idp_realm", "--machine-client", "lake-engine=lake-catalog",
+            "--machine-client", "lake-writer=https://catalog.example.com")  # fmt: skip
+    assert run("generate", EXAMPLE, str(tmp_path), *args)[0] == 0
+    realm = json.loads((tmp_path / "idp" / "realm.json").read_text())
+    audiences = {
+        c["clientId"]: c["protocolMappers"][0]["config"]["included.custom.audience"]
+        for c in realm["clients"]
+        if c["serviceAccountsEnabled"]
+    }
+    assert audiences == {
+        "lake-engine": "lake-catalog",
+        "lake-writer": "https://catalog.example.com",
+    }
+    assert run("check", EXAMPLE, str(tmp_path), *args)[0] == 0
+    rc, _, err = run("check", EXAMPLE, str(tmp_path), "--only", "idp_realm")
+    assert rc == 1 and "differs: idp/realm.json" in err
+    for bad in (["lake-engine"], ["lake-engine=a", "lake-engine=b"]):
+        flags = [x for value in bad for x in ("--machine-client", value)]
+        rc, _, err = run("generate", EXAMPLE, str(tmp_path), "--only", "idp_realm", *flags)
+        assert rc == 2 and "NAME=AUDIENCE, each name once" in err, bad
+    rc, _, err = run("generate", EXAMPLE, str(tmp_path), "--only", "idp_realm",
+                     "--machine-client", "lake-engine=")  # fmt: skip
+    assert rc == 1 and "empty or not" in err
+
+
 # ---- hnx registry standing (ADR-0039 decision 8, checklist X-12) -----------------------------
 
 

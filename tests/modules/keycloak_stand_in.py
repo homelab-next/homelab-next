@@ -112,7 +112,9 @@ class _Realm:
             else {"attributes": [{"name": "username", "validations": {}}]}
         )
         for c in rep.pop("clients", None) or []:
-            self.add_client(c)
+            made = self.add_client(c)
+            if made.get("serviceAccountsEnabled"):
+                self.enable_service_account(made)  # a realm import makes the account user
         for client, roles in ((rep.pop("roles", None) or {}).get("client") or {}).items():
             for r in roles:
                 self.add_role(client, r)
@@ -141,6 +143,14 @@ class _Realm:
             _normalise(c)
         self.clients.append(c)
         return c
+
+    def enable_service_account(self, client: dict) -> None:
+        """What Keycloak 26.8 does on a realm import, a client's creation or update and the first
+        ask for the account user (never on a partial import): make the user, and add the
+        ``service_account`` scope to the client's default ones."""
+        client["has_service_account"] = True
+        if "service_account" not in client["defaultClientScopes"]:
+            client["defaultClientScopes"] = [*client["defaultClientScopes"], "service_account"]
 
     def add_role(self, client_id: str, rep: dict) -> None:
         roles = self.roles.setdefault(client_id, [])
@@ -388,6 +398,8 @@ class StandIn:
                 "serviceAccountsEnabled"
             ):
                 return 400, {"error": "unauthorized_client"}
+            if not client.get("has_service_account"):
+                return 401, {"error": "invalid_request"}
             allowed = {
                 s["name"]: s for s in realm.scopes if s["id"] in client["optionalClientScopes"]
             }
@@ -510,7 +522,9 @@ class StandIn:
             if method == "POST":
                 if realm.by_client_id(body["clientId"]):
                     return 409, None
-                realm.add_client(body)
+                made = realm.add_client(body)
+                if made.get("serviceAccountsEnabled"):
+                    realm.enable_service_account(made)
                 return 201, None
             listed = realm.clients
             if "clientId" in query:
@@ -525,11 +539,19 @@ class StandIn:
                 return 200, {k: v for k, v in c.items() if k != "secret"}
             if method == "PUT":
                 keep = c["id"]
-                c.update({k: v for k, v in body.items() if k != "id"})
+                scopes = ("defaultClientScopes", "optionalClientScopes")  # a PUT leaves these
+                c.update({k: v for k, v in body.items() if k != "id" and k not in scopes})
                 c["id"] = keep
+                if c.get("serviceAccountsEnabled"):
+                    realm.enable_service_account(c)
                 if realm.normalise:
                     _normalise(c)
                 return 204, None
+        if rest == ["service-account-user"]:
+            if not c.get("serviceAccountsEnabled"):
+                return 400, None
+            realm.enable_service_account(c)
+            return 200, {"username": f"service-account-{c['clientId']}"}
         if rest == ["client-secret"]:
             return 200, {"type": "secret", "value": c.get("secret")}
         if rest == ["roles"]:
