@@ -1,0 +1,266 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The form ``hnx vault mcp`` can hold a new proposal to (docs/mcp.md, "A form for proposals"):
+named fields, most of them with a closed list of words, so that two proposals can be compared field
+by field. The lists are the site's own file; nothing is listed here.
+
+A list always has ``unknown``, and ``unknown`` asks for ``gap_<field>``: what the list is missing.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+MODES = ("report", "require")
+UNKNOWN = "unknown"
+GAP = "gap_"
+#: what ``write_proposal`` takes or writes itself; a test keeps it equal to the tool's arguments
+TOOL_NAMES = (
+    "type", "status", "title", "body", "severity", "related",
+    "modifies_access", "deletes_existing", "affects_other_systems",
+)  # fmt: skip
+_FRONT_KEYS = ("producer_tier", "agent", "date", "time", "form_problems")
+#: a key that YAML does not read as this word
+_YAML_WORDS = ("true", "false", "null", "yes", "no", "on", "off")
+_RESERVED = frozenset((*TOOL_NAMES, *_FRONT_KEYS, *_YAML_WORDS))
+TEXT_MAX = 200  # a field's max_chars when it names none, and a gap's
+_WORD_MAX = 80
+_SHOWN = 80  # characters of a given value in a problem
+_NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")
+_NOT_ONE_LINE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]")
+_TOP_KEYS = {"schema_version", "mode", "fields"}
+_TEXT_KEYS = {"max_chars", "max_words", "pattern"}
+_CONDITIONS = ("needed_when", "needed_unless")
+_FIELD_KEYS = {"name", "label", "help", "options", *_TEXT_KEYS, *_CONDITIONS}
+
+
+class FormError(ValueError):
+    """The form file is missing, broken or asks for something the tool cannot do."""
+
+
+@dataclass(frozen=True)
+class Field:
+    name: str
+    label: str = ""
+    help: str = ""
+    options: Mapping[str, str] | None = None  # word -> what it means
+    max_chars: int = TEXT_MAX
+    max_words: int | None = None
+    pattern: re.Pattern[str] | None = None
+    needed_when: Mapping[str, tuple[str, ...]] | None = None
+    needed_unless: Mapping[str, tuple[str, ...]] | None = None
+
+    @property
+    def always_needed(self) -> bool:
+        return self.needed_when is None and self.needed_unless is None
+
+    def needed(self, args: Mapping[str, Any]) -> bool:
+        """``needed_when``: ANY of its fields has one of its values; ``needed_unless``: none has.
+        Values are compared as text without case."""
+        cond = self.needed_when or self.needed_unless
+        if cond is None:
+            return True
+        holds = any(
+            isinstance(sent := args.get(name), str) and sent.casefold() in _folded(values)
+            for name, values in cond.items()
+        )
+        return holds if self.needed_when else not holds
+
+    def condition(self) -> str:
+        """When the field is needed, in words; '' when it always is."""
+        cond = self.needed_when or self.needed_unless
+        if cond is None:
+            return ""
+        parts = " or ".join(f"{n} is {' or '.join(v)}" for n, v in cond.items())
+        return f"needed {'when' if self.needed_when else 'unless'} {parts}"
+
+
+def _folded(values: Iterable[str]) -> set[str]:
+    return {v.casefold() for v in values}
+
+
+def given(value: Any) -> bool:
+    """Whether a call gave this argument: absent, null and blank text are not."""
+    return value is not None and not (isinstance(value, str) and not value.strip())
+
+
+def _shown(value: str) -> str:
+    return repr(value[:_SHOWN])
+
+
+def _text_problem(name: str, value: Any, field: Field | None = None) -> str | None:
+    """What is wrong with a free text; ``field`` None: a gap."""
+    limit = field.max_chars if field else TEXT_MAX
+    if not isinstance(value, str):
+        return f"{name} is text"
+    if len(value) > limit:
+        return f"{name} is at most {limit} characters (length sent: {len(value)})"
+    if _NOT_ONE_LINE.search(value):
+        return f"{name} is one line without control characters"
+    if field and field.max_words is not None and len(value.split()) > field.max_words:
+        return f"{name} is at most {field.max_words} words (words sent: {len(value.split())})"
+    if field and field.pattern and not field.pattern.fullmatch(value):
+        return f"{name} does not match {field.pattern.pattern}: sent {_shown(value)}"
+    return None
+
+
+@dataclass(frozen=True)
+class Form:
+    mode: str
+    fields: tuple[Field, ...]
+
+    def names(self) -> list[str]:
+        """Every argument the form adds, in the form's order: a field, then its gap."""
+        out = []
+        for f in self.fields:
+            out.append(f.name)
+            if f.options is not None:
+                out.append(GAP + f.name)
+        return out
+
+    def limit(self, name: str) -> int:
+        """The most characters the argument ``name`` may have."""
+        return next((f.max_chars for f in self.fields if f.name == name), TEXT_MAX)
+
+    def problems(self, args: Mapping[str, Any]) -> list[str]:
+        """One sentence for each field that is missing or refused."""
+        out = []
+        for f in self.fields:
+            value = args.get(f.name)
+            if not given(value):
+                if f.needed(args):
+                    why = f" ({f.condition()})" if f.condition() else ""
+                    out.append(f"{f.name} is missing{why}")
+            elif f.options is None:
+                if problem := _text_problem(f.name, value, f):
+                    out.append(problem)
+            elif not isinstance(value, str) or value not in f.options:
+                sent = f", not {_shown(value)}" if isinstance(value, str) else ""
+                out.append(f"{f.name}: only the listed words count{sent}")
+            if f.options is None:
+                continue
+            gap, said = GAP + f.name, args.get(GAP + f.name)
+            if given(said):
+                if problem := _text_problem(gap, said):
+                    out.append(problem)
+            elif value == UNKNOWN:
+                out.append(f"{gap} is missing: say in a few words which option {f.name} lacks")
+        return out
+
+
+def _one_line(value: Any, limit: int) -> bool:
+    return isinstance(value, str) and len(value) <= limit and not _NOT_ONE_LINE.search(value)
+
+
+def _options(name: str, raw: Any) -> dict[str, str]:
+    if not isinstance(raw, dict):
+        raise FormError(f"field {name}: options maps each word to what it means")
+    for word, meaning in raw.items():
+        if not (_one_line(word, _WORD_MAX) and word and word == word.strip()):
+            raise FormError(f"field {name}: an option is one word or phrase, trimmed")
+        if not _one_line(meaning, 1000):
+            raise FormError(f"field {name}: option {word}: its meaning is one line of text")
+    if UNKNOWN not in raw:
+        raise FormError(f"field {name}: its options have no {UNKNOWN}")
+    return dict(raw)
+
+
+def _condition(name: str, key: str, raw: Any) -> dict[str, tuple[str, ...]]:
+    if not (
+        isinstance(raw, dict)
+        and raw
+        and all(
+            isinstance(v, list) and v and all(isinstance(w, str) for w in v) for v in raw.values()
+        )
+    ):
+        raise FormError(f"field {name}: {key} maps a field to a list of its values")
+    return {other: tuple(values) for other, values in raw.items()}
+
+
+def _field(raw: Any) -> Field:
+    if not isinstance(raw, dict):
+        raise FormError("a field is an object")
+    name = raw.get("name")
+    if not isinstance(name, str) or not _NAME.fullmatch(name):
+        raise FormError(f"a field name is [a-z][a-z0-9_]{{0,31}}, not {_shown(str(name))}")
+    if name in _RESERVED or name.startswith(GAP):
+        raise FormError(f"field {name}: the name is already used")
+    if unknown := sorted(set(raw) - _FIELD_KEYS):
+        raise FormError(f"field {name}: unknown key(s) {_shown(', '.join(unknown))}")
+    kw: dict[str, Any] = {"name": name}
+    for key in ("label", "help"):
+        if key in raw:
+            if not _one_line(raw[key], TEXT_MAX):
+                raise FormError(f"field {name}: {key} is one line of at most {TEXT_MAX} characters")
+            kw[key] = raw[key]
+    if "options" in raw:
+        if _TEXT_KEYS & set(raw):
+            raise FormError(f"field {name}: options take no max_chars, max_words or pattern")
+        kw["options"] = _options(name, raw["options"])
+    for key in ("max_chars", "max_words"):
+        if key in raw:
+            if type(raw[key]) is not int or raw[key] < 1:
+                raise FormError(f"field {name}: {key} is a number above 0")
+            kw[key] = raw[key]
+    if "pattern" in raw:
+        try:
+            kw["pattern"] = re.compile(raw["pattern"])
+        except (re.error, TypeError):
+            raise FormError(f"field {name}: pattern is not a regular expression") from None
+    if all(k in raw for k in _CONDITIONS):
+        raise FormError(f"field {name}: needed_when or needed_unless, not both")
+    for key in _CONDITIONS:
+        if key in raw:
+            kw[key] = _condition(name, key, raw[key])
+    return Field(**kw)
+
+
+def parse(doc: Any) -> Form:
+    """The form in ``doc``. A key this server does not know is an error, never silently no rule."""
+    if not isinstance(doc, dict) or set(doc) != _TOP_KEYS:
+        raise FormError("a form has schema_version, mode and fields, and nothing else")
+    if type(doc["schema_version"]) is not int or doc["schema_version"] != 1:
+        raise FormError("schema_version is 1")
+    if doc["mode"] not in MODES:
+        raise FormError(f"mode is one of {', '.join(MODES)}")
+    if not isinstance(doc["fields"], list) or not doc["fields"]:
+        raise FormError("fields is a list with at least one field")
+    fields: dict[str, Field] = {}
+    for raw in doc["fields"]:
+        f = _field(raw)
+        if f.name in fields:
+            raise FormError(f"field {f.name} is there twice")
+        fields[f.name] = f
+    for f in fields.values():
+        for other, values in (f.needed_when or f.needed_unless or {}).items():
+            key = "needed_when" if f.needed_when else "needed_unless"
+            if other == f.name or other not in fields:
+                raise FormError(f"field {f.name}: {key} names no other field: {_shown(other)}")
+            options = fields[other].options
+            if options is None:
+                continue
+            if wrong := [v for v in values if v.casefold() not in _folded(options)]:
+                raise FormError(f"field {f.name}: {key}: {other} has no option {_shown(wrong[0])}")
+    return Form(doc["mode"], tuple(fields.values()))
+
+
+def _no_key_twice(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise FormError("a key is there twice")
+    return out
+
+
+def load(path: str | Path) -> Form:
+    """:func:`parse` of the JSON file ``path``; :class:`FormError` names the file and the reason."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+        return parse(json.loads(text, object_pairs_hook=_no_key_twice))
+    except FormError as exc:
+        raise FormError(f"proposal form {path}: {exc}") from None
+    except (OSError, ValueError, RecursionError) as exc:
+        raise FormError(f"proposal form {path} cannot be read ({type(exc).__name__})") from None

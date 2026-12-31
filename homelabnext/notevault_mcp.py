@@ -30,7 +30,8 @@ and lane (a write tool is not even listed to a lane that may not use it):
   the caller read here (``read_vault_file``, from the start to the end). The one write that may
   replace its own earlier note (:meth:`Vault.write_verdict`; docs/mcp-vault.md).
 * ``write_proposal(type, status, title, body, severity?, related?, floor answers)``: a new note under
-  ``proposed/``, only for a lane that may write there.
+  ``proposed/``, only for a lane that may write there. With a ``proposal_form`` it also takes the
+  form's fields (docs/mcp.md, "A form for proposals").
 * ``append_state_file(path, body, expected_revision, stamp_fields?)``: the same lanes; adds
   ``body`` at the end of a file too large to resend and sets front-matter keys to now.
 * ``write_state_file(path, body, expected_revision)``: only for a lane with ``state_files: true``;
@@ -74,7 +75,8 @@ Settings (YAML, :func:`load_settings`): ``root``, ``listen_host``, ``listen_port
 ``lanes`` maps ``real`` or ``shadow`` to
 ``{findings_prefix?, writable, readable?, state_files?, verdicts?, proposals?, record_file?}``),
 ``listen_loopback`` (true: also answer on loopback at ``listen_port``, for a caller that may
-only use loopback), ``findings_group_readable`` (true: findings and verdicts are created mode
+only use loopback), ``proposal_form`` (absolute path of a form file for new proposals),
+``findings_group_readable`` (true: findings and verdicts are created mode
 0640, not 0600; every other note stays 0600) and ``paths``
 (URL path to lane name, default ``{"/mcp": "real"}``). ``agent`` is ``[a-z0-9][a-z0-9_-]{0,63}``
 and is never ``claude`` or ``claude-*``.
@@ -104,7 +106,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, unquote
 
-from homelabnext import finding_contract, record_file
+from homelabnext import finding_contract, proposal_form, record_file
 from homelabnext._mcp_serve import (
     PROC_TABLES,
     peer_uid,
@@ -238,6 +240,7 @@ INSTRUCTIONS = (
 _SCOPE_SHOWN = 20  # entries named in the answer to a path outside the scope
 _HEADINGS_SHOWN = 20  # headings named when md_section finds none, or several
 _HEADING_SHOWN = 80  # characters of each
+_MEANING_SHOWN = 80  # characters of a form option's meaning in the tool's schema
 #: every tool of this server; a lane is offered some (:func:`tools_for`)
 TOOL_NAMES = frozenset({
     "read_vault_file", "md_section", "md_find", "list_vault_files", "list_proposals_waiting",
@@ -288,6 +291,8 @@ class Settings:
     findings_group_readable: bool = False
     #: agent -> its acceptance contract, held against each finding before it is written
     contracts: Mapping[str, finding_contract.Contract] = field(default_factory=dict)
+    #: the form a new proposal is held to (None: no form)
+    form: proposal_form.Form | None = None
 
     @property
     def findings_mode(self) -> int:
@@ -589,6 +594,17 @@ def _contracts(path: str, callers: Sequence[Caller]) -> dict[str, finding_contra
     return out
 
 
+def _form(path: Any, raw: Any) -> proposal_form.Form | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, str) or not raw.startswith("/") or "\x00" in raw:
+        raise SettingsError(f"{path}: proposal_form is an absolute path")
+    try:
+        return proposal_form.load(raw)
+    except proposal_form.FormError as exc:
+        raise SettingsError(f"{path}: {exc}") from None
+
+
 def load_settings(path: str | Path, contracts: str | None = None) -> Settings:
     """``contracts`` is the file of :func:`_contracts`; None: what :data:`CONTRACTS_ENV` names."""
     if contracts is None:
@@ -602,6 +618,7 @@ def load_settings(path: str | Path, contracts: str | None = None) -> Settings:
         "findings_group_readable",
         "callers",
         "paths",
+        "proposal_form",
         *_LIMITS,
     }
     check_keys(path, doc, allowed, SettingsError)
@@ -618,6 +635,7 @@ def load_settings(path: str | Path, contracts: str | None = None) -> Settings:
         raise SettingsError(f"{path}: listen_loopback is for a listen_host that is not loopback")
     return Settings(
         contracts=_contracts(contracts, callers),
+        form=_form(path, doc.get("proposal_form")),
         root=root,
         listen_host=str(host),
         listen_loopback=loopback,
@@ -1098,6 +1116,24 @@ def _floor_props() -> dict[str, Any]:
     return out
 
 
+def _form_fm(
+    form: proposal_form.Form | None, args: Mapping[str, Any], problems: Sequence[str]
+) -> str:
+    """The form's given fields as front matter lines, in the form's order. In mode report a refused
+    text is kept, cut at the field's length; what is no text is only counted."""
+    if form is None:
+        return ""
+    out = ""
+    for key in form.names():
+        value = args.get(key)
+        if isinstance(value, str) and proposal_form.given(value):
+            text = re.sub("[\ud800-\udfff]", "\ufffd", value[: form.limit(key)])
+            out += f"{key}: {_q(text)}\n"
+    if form.mode == "report":
+        out += f"form_problems: {len(problems)}\n"
+    return out
+
+
 def _slug(title: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:80].strip("-") or "untitled"
 
@@ -1486,8 +1522,52 @@ def _hold_to(tool: dict[str, Any], contract: finding_contract.Contract) -> None:
     schema["required"] = required
 
 
+def _field_prop(f: proposal_form.Field) -> dict[str, Any]:
+    """One form field as a property of ``write_proposal``."""
+    words = [w for w in (f.label, f.help) if w]
+    if f.options is not None:
+        words += [f"{w} = {m[:_MEANING_SHOWN]}" if m else w for w, m in f.options.items()]
+    else:
+        words.append(f"at most {f.max_chars} characters")
+        if f.max_words is not None:
+            words.append(f"at most {f.max_words} words")
+        if f.pattern is not None:
+            words.append(f"matches {f.pattern.pattern}")
+    if f.condition():
+        words.append(f.condition())
+    prop: dict[str, Any] = {"type": "string", "description": "; ".join(words)}
+    if f.options is not None:
+        prop["enum"] = list(f.options)
+    return prop
+
+
+def _ask_form(tool: dict[str, Any], form: proposal_form.Form) -> None:
+    """Add the form's fields to ``write_proposal``'s description and schema."""
+    schema = tool["inputSchema"]
+    for f in form.fields:
+        schema["properties"][f.name] = _field_prop(f)
+        if f.options is not None:
+            schema["properties"][proposal_form.GAP + f.name] = {
+                "type": "string",
+                "description": f"only when {f.name} is unknown: which option is missing, few words",
+            }
+    what = (
+        "a call with a missing or refused field writes nothing"
+        if form.mode == "require"
+        else "the note is written and the answer lists what was missing or refused"
+    )
+    tool["description"] += (
+        " Also fill in the form's fields. Where a field has a list, only its words count; if none "
+        f"fits, answer unknown and say in gap_<field> what is missing; do not guess: {what}."
+    )
+    if form.mode == "require":
+        schema["required"] += [f.name for f in form.fields if f.always_needed]
+
+
 def tools_for(
-    lane: Lane, contract: finding_contract.Contract | None = None
+    lane: Lane,
+    contract: finding_contract.Contract | None = None,
+    form: proposal_form.Form | None = None,
 ) -> dict[str, dict[str, Any]]:
     """The tool set of one lane: write tools only where the lane's scope allows them."""
     obj = {"type": "object", "additionalProperties": False}
@@ -1709,6 +1789,8 @@ def tools_for(
                 "required": ["type", "status", "title", "body", *FLOOR_FIELDS],
             },
         }
+        if form is not None:
+            _ask_form(tools["write_proposal"], form)
     if lane.state_files:
         tools["append_state_file"] = {
             "description": (
@@ -2879,12 +2961,18 @@ class Vault(CallerAuth):
     def write_proposal(self, scope: Scope, args: Mapping[str, Any]) -> dict[str, Any]:
         if not matches(scope.lane_scope.writable, "proposed/x.md"):
             raise ToolError("this lane cannot write proposals")
+        form = self.s.form
+        problems = form.problems(args) if form is not None else []
+        held = problems if form is not None and form.mode == "require" else []
         missing = [k for k in FLOOR_FIELDS if args.get(k) is None]
         if missing:
+            also = f". Also: {'; '.join(held)}" if held else ""
             raise ToolError(
                 f"nothing was written: add {', '.join(missing)} to this call, each yes, no or "
-                "unsure (unsure is an honest answer)"
+                f"unsure (unsure is an honest answer){also}"
             )
+        if held:
+            raise ToolError(f"nothing was written: {'; '.join(held)}")
         kind, status = _line(args.get("type"), "type"), _line(args.get("status"), "status")
         title = _line(args.get("title"), "title", TITLE_MAX)
         body, severity = _body(args.get("body")), _severity(args)
@@ -2896,10 +2984,12 @@ class Vault(CallerAuth):
         fm = (
             f"type: {_q(kind)}\nproducer_tier: local\nstatus: {_q(status)}\nagent: {_q(scope.agent)}\n"
             f"date: {now:%Y-%m-%d}\ntime: {now:%H%M}Z\nseverity: {severity}\ntitle: {_q(title)}\n"
-            f"{_floor_fm(args)}{rel_yaml}\n"
+            f"{_floor_fm(args)}{_form_fm(form, args, problems)}{rel_yaml}\n"
         )
         stem = f"{now:%Y-%m-%d}-{scope.agent}-{_slug(title)}"
         rel = self._create(scope, "proposed/", stem, ".md", f"---\n{fm}---\n\n{body}\n")
+        if form is not None and form.mode == "report":
+            return {"path": rel, "form": problems}
         return {"path": rel}
 
 
@@ -2908,7 +2998,7 @@ def handle_message(vault: Vault, scope: Scope, msg: Any) -> dict[str, Any] | Non
         msg,
         server_name=SERVER_NAME,
         instructions=INSTRUCTIONS,
-        tools=tools_for(scope.lane_scope, vault.s.contracts.get(scope.agent)),
+        tools=tools_for(scope.lane_scope, vault.s.contracts.get(scope.agent), vault.s.form),
         call=lambda name, args: getattr(vault, name)(scope, args),
         caller=scope.agent,
         all_tools=TOOL_NAMES,
@@ -3011,6 +3101,8 @@ def check(settings: Settings) -> int:
     if settings.contracts:
         held = ", ".join(sorted(settings.contracts))
         print(f"hnx vault mcp: findings held to contracts: {held}")
+    if settings.form is not None:
+        print(f"hnx vault mcp: proposals held to a form (mode {settings.form.mode})")
     return rc
 
 

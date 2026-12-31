@@ -1,6 +1,6 @@
 ---
-summary: 'The read-only stdio MCP server (hnx mcp serve) over this checkout: its tools, documents served in levels, its security model and the broker''s tool server.'
-summary_of: outline:sha256:1198addd644a89b9
+summary: 'The read-only MCP server over this checkout (hnx mcp serve), its security model, and the tool servers for the broker, notes (with a proposal form) and cases.'
+summary_of: outline:sha256:59a6733063f19c28
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # MCP server: the repository as structured answers
@@ -375,6 +375,27 @@ on read, list and write, and a note is created with `O_CREAT|O_EXCL` (`0600`, ne
 `--check` verifies `root/snapshot` and `root/outbox` are plain directories (not links) and the outbox
 is writable by this user, then prints one `ok` line per caller: exit 0, 100 for a missing or
 unwritable tree, 2 for bad settings.
+
+### A form for proposals
+
+The setting `proposal_form: /etc/example/form.json` makes `write_proposal` take named fields, so that
+two proposals can be compared field by field. Without it nothing changes. The file is JSON:
+
+```json
+{"schema_version": 1, "mode": "report", "fields": [
+  {"name": "part", "options": {"widget": "the widget service", "unknown": "none of these"}},
+  {"name": "problem", "max_words": 15},
+  {"name": "ticket", "needed_when": {"part": ["widget"]}, "pattern": "T-[0-9]+"}]}
+```
+
+A field is always needed unless it has `needed_when` (ANY named field has a named value) or
+`needed_unless` (values compared without case). `label` and `help` (at most 200) describe it. With
+`options` (which must hold `unknown`) only those words count, and `unknown` asks for `gap_<name>`: what
+the list lacks. Free text is one line, at most `max_chars` (200), with optional `max_words` and
+`pattern` (full match). Mode `require`: a call with problems writes nothing and names them all. Mode
+`report`: the note is written, the answer lists them in `form`, and refused text is kept (cut at its
+limit). Given fields go into the front matter; `report` adds `form_problems: <number>`. A broken file
+stops the start and `--check`. A release without the setting does not start with it.
 
 ## The case-management server (`hnx cases mcp`)
 
