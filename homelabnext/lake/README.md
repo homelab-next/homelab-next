@@ -237,7 +237,8 @@ data in a fixed order. *Exposed?* The lead's `lead_gap` rows and the `exposure` 
 they name; no affected asset closes the case `not_applicable`. *Seen?* The coverage state of each
 asset and technique. *Happened?* Read-only counts over the last 30 days of the event tables for the
 lead's concrete observables. Then the outcome: a detection draft, an exposure or telemetry fix, a
-review of hunt hits, or nothing.
+review of hunt hits, or nothing. A note asks first whether an affected version runs and for the vendor's
+fix when the lead has a CVE id, then for a review of hits, a rule, and missing telemetry.
 
 | Verdict | When | A proposal note |
 |---|---|---|
@@ -289,3 +290,8 @@ than `max_age_hours`, 14). Settings: the header of `blue_planner_cli.py` and
 [the fictional example](../../examples/blue/blue-planner-settings.yml). The optional `model` block
 names the site's own gateway (address, role and key file are site data); without it, or when the
 call fails or the reply is refused, the detection draft is the template's and the note says so.
+
+`proposals.form` (optional) names the site's form for proposals ([docs/mcp.md](../../docs/mcp.md), "A form
+for proposals") and what to write in its fields: a note then carries the fields of its first ask and
+`form_problems`, the number of things the form finds wrong with them. The planner files the note either
+way. The texts and words are site data; the settings are described in `planner_form.py`.

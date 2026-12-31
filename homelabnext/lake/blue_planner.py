@@ -35,14 +35,19 @@ import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from .defence_graph import STATES, DefenceGraphError, literal
+from .defence_graph import REACH, STATES, DefenceGraphError, literal
 from .tlds import RESERVED, TLDS
 
+if TYPE_CHECKING:
+    from .planner_form import NoteForm
+
 __all__ = [
+    "DECISIONS",
     "DEFAULT_HUNTS",
     "KINDS",
+    "PLACES",
     "VERDICTS",
     "Case",
     "Hunt",
@@ -64,6 +69,13 @@ VERDICTS = ("not_applicable", "covered", "gap_known", "gap_proposed", "inconclus
 #: observable kinds, most specific first (the order hunts are spent in when the budget is short)
 KINDS = ("sha256", "sha1", "md5", "ip", "domain", "cmdline", "file_name", "url_path", "cve")
 OUTCOMES = ("detection", "exposure_fix", "hunt_followup")
+#: what a note can ask a person for, the first one first
+DECISIONS = ("fix", "review", "detection", "telemetry")
+#: the values of a case that a form field of the site can name (planner_form.py)
+PLACES = (
+    "asset", "assets", "service", "product", "version", "reach", "category", "cve", "cves",
+    "technique", "missing", "logsource", "observable", "hits", "exploitation", "lead", "earlier",
+)  # fmt: skip
 
 _LEAD_ID = re.compile(r"[0-9a-f]{8,64}\Z")
 _CVE = re.compile(r"CVE-\d{4}-\d{4,7}\Z")
@@ -74,6 +86,7 @@ _TABLE = re.compile(r"[a-z][a-z0-9_]*\Z")
 _CONTROL_POINTS = (
     *range(0x00, 0x09), 0x0B, 0x0C, *range(0x0E, 0x20), *range(0x7F, 0xA0),
     0x2028, 0x2029, *range(0x202A, 0x202F), *range(0x2066, 0x206A),
+    *range(0xD800, 0xE000), 0xFFFE, 0xFFFF,  # YAML reads none of these
 )  # fmt: skip
 _CELL = str.maketrans("|[]<>`", "/()()'")
 _CONTROL = re.compile("[" + "".join(re.escape(chr(c)) for c in _CONTROL_POINTS) + "]")
@@ -854,6 +867,7 @@ class Case:
     techniques: list[str]
     lead_generated_at: datetime | None
     graph_build_id: str
+    exploitation: str = ""  # what the lead says about attacks that use it, in its own words
     gaps: list[dict[str, Any]] = field(default_factory=list)
     exposure: list[dict[str, Any]] = field(default_factory=list)
     observables: list[Observable] = field(default_factory=list)
@@ -945,6 +959,7 @@ def plan_case(
         techniques=techniques,
         lead_generated_at=lead.get("generated_at"),
         graph_build_id=str(graph_build_id),
+        exploitation=clean(lead.get("exploitation_status"), 200),
         gaps=mine,
         observables=list(found),
         skipped=list(skipped),
@@ -1052,6 +1067,83 @@ def _severity(case: Case) -> str:
     return "medium" if reach & {"internet", "wan_forwarded", "cross_vlan"} else "low"
 
 
+def decisions(case: Case) -> dict[str, str]:
+    """What the note of this case asks for: ``{decision: the ask}``, the first one first."""
+    affected = sorted(
+        {
+            f"{clean(e.get('product') or e.get('service'), 40)} on {clean(e.get('asset_id'), 40)}"
+            for e in case.exposure
+        }
+    ) or [clean(a, 40) for a in case.assets]
+    asks = {}
+    if case.cves and affected:
+        asks["fix"] = (
+            f"Approve checking whether {_some(affected)} has {_some(case.cves)}, and installing the "
+            "vendor's fix where it does."
+        )
+    if "hunt_followup" in case.outcomes:
+        asks["review"] = (
+            f"Review the {case.hits} hunt hit(s) below. A hit on a pattern taken from report text "
+            "is a thing to look at, not a finding of compromise."
+        )
+    if "detection" in case.outcomes and case.draft:
+        asks["detection"] = (
+            "Approve turning the detection draft below into a tested rule (fixtures first; a rule "
+            "that names our products or hosts belongs in the private overlay, ADR-0056 D6)."
+        )
+    needs = []
+    if "exposure_fix" in case.outcomes:
+        needs.append("bringing the missing telemetry listed below online")
+    if case.version_unknown and "fix" not in asks:
+        needs.append("recording the running version where none is known")
+    if needs:
+        asks["telemetry"] = f"Approve {' and '.join(needs)}."
+    if not asks and case.files_proposal:
+        asks["review"] = "Look at what kept this case from being judged: see Limits below."
+    return asks
+
+
+def _some(names: Sequence[str], most: int = 3) -> str:
+    more = f" and {len(names) - most} more" if len(names) > most else ""
+    return ", ".join(names[:most]) + more
+
+
+def places(case: Case, decision: str, *, earlier: str = "") -> dict[str, str]:
+    """The value of each of :data:`PLACES`; '' where the case has none. With several affected
+    services the one that can be reached from farthest away speaks for the case."""
+
+    def far(row: Mapping[str, Any]) -> int:
+        reach = row.get("reach")
+        return REACH.index(reach) if reach in REACH else len(REACH)
+
+    row = min(case.exposure, key=far, default={})
+    seen = {"detection": ("source_no_rule", "blind"), "telemetry": ("rule_no_source", "blind")}
+    gaps = [g for g in case.gaps if g.get("state") in seen.get(decision, STATES)]
+    draft = case.draft or {}
+    logsource = draft.get("logsource") or {}
+    found = next((o.value for k in _SIGMA_FIELD for o in case.observables if o.kind == k), "")
+    values = {
+        "asset": row.get("asset_id") or next(iter(case.assets), ""),
+        "assets": _some(case.assets),
+        "service": row.get("service"),
+        "product": row.get("product") or row.get("service"),
+        "version": row.get("version") or ("not recorded" if row else ""),
+        "reach": row.get("reach"),
+        "category": case.category,
+        "cve": next(iter(case.cves), ""),
+        "cves": _some(case.cves),
+        "technique": next((g["technique"] for g in gaps if g.get("technique")), ""),
+        "missing": _some(sorted({m for g in gaps for m in g.get("missing") or []})),
+        "logsource": " ".join(str(v) for _, v in sorted(logsource.items())),
+        "observable": found if draft else "",
+        "hits": case.hits,
+        "exploitation": case.exploitation,
+        "lead": case.lead_id,
+        "earlier": earlier,
+    }
+    return {name: clean(values[name], 200) for name in PLACES}
+
+
 def render_proposal(
     case: Case,
     lead: Mapping[str, Any],
@@ -1061,8 +1153,13 @@ def render_proposal(
     shadow: bool = True,
     agent: str = "blue-planner",
     caveats: Sequence[str] = (),
+    form: NoteForm | None = None,
+    earlier: str = "",
 ) -> str:
     """The proposal note of a case that needs a person: front matter, the ask, the evidence.
+
+    ``form``: the site's proposal form; the note carries the fields of its first ask.
+    ``earlier``: an earlier note of this planner about the same CVE id.
 
     Front-matter values are the planner's own (ids, enumerations, counts) except the title, which
     is the lead's topic cleaned to one bounded line and written as a quoted scalar.  Lead text in
@@ -1071,6 +1168,12 @@ def render_proposal(
         raise PlannerError(f"a {case.verdict or 'pending'} case files no proposal")
     now = now.astimezone(UTC)
     kinds = ", ".join(case.outcomes) or "none"
+    asks = decisions(case)
+    fields: dict[str, str] = {}
+    lacking: list[str] = []
+    if form and asks:
+        first = next(iter(asks))
+        fields, lacking = form.fields(first, places(case, first, earlier=earlier))
     title = f"Blue planner: {case.verdict.replace('_', ' ')} for {plain(case.topic)}"
     out = [
         "---",
@@ -1088,6 +1191,8 @@ def render_proposal(
         f"outcomes: [{kinds}]",
         f"shadow: {'true' if shadow else 'false'}",
         "tlp: amber",
+        *(f"{name}: {json.dumps(text, ensure_ascii=False)}" for name, text in fields.items()),
+        *([f"form_problems: {len(lacking)}"] if form else []),
         "related:",
         f"  - lake://cti.threat_lead/{case.lead_id}",
         f"  - lake://blue.lead_gap/{case.graph_build_id}/{case.lead_id}",
@@ -1101,23 +1206,7 @@ def render_proposal(
             "Approving it changes nothing by itself; it authorises a person or an agent to build "
             "the items below."
         )
-    asks = []
-    if "hunt_followup" in case.outcomes:
-        asks.append(
-            f"Review the {case.hits} hunt hit(s) below. A hit on a pattern taken from report text "
-            "is a thing to look at, not a finding of compromise."
-        )
-    if "detection" in case.outcomes and case.draft:
-        asks.append(
-            "Approve turning the detection draft below into a tested rule (fixtures first; a rule "
-            "that names our products or hosts belongs in the private overlay, ADR-0056 D6)."
-        )
-    if "exposure_fix" in case.outcomes:
-        asks.append(
-            "Approve the exposure and telemetry fixes below (bring the missing source online, "
-            "record or verify the running version, apply the vendor fix)."
-        )
-    out += [f"{i}. {a}" for i, a in enumerate(asks, 1)] or ["Nothing to approve; see the notes."]
+    out += [f"{i}. {a}" for i, a in enumerate(asks.values(), 1)]
     out += ["", "## The lead", _quote(lead.get("topic"), 300)]
     out.append(
         f"- lead `{case.lead_id}`, category `{clean(case.category, 40) or 'none'}`, generated "
@@ -1255,6 +1344,9 @@ def render_proposal(
     out += ["", "## Limits"]
     out += [f"- {clean(c, 300)}" for c in caveats]
     out += [f"- {clean(n, 300)}" for n in case.notes]
+    if earlier:
+        out.append(f"- An earlier note names the same CVE id: {clean(earlier, 200)}")
+    out += [f"- Proposal form: {clean(p, 300)}" for p in lacking]
     out.append(
         f"- Model use: {case.model_calls} call(s)"
         + (

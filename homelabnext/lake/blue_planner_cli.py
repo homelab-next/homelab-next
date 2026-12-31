@@ -7,7 +7,7 @@ The settings are one YAML or JSON file::
     leads:     {namespace, table, days}            the threat leads (default cti.threat_lead, 14 days)
     graph:     {max_age_hours}                     refuse to judge on a defence graph older than this (26)
     hunt:      {namespace, days, max_queries, max_observables, ignore_domains, ignore_networks, ignore_generic, tables}
-    proposals: {dir, agent, shadow, max_per_run, caveats}
+    proposals: {dir, agent, shadow, max_per_run, caveats, form}
     model:     {endpoint, role, key_file, tlp, timeout_s, max_tokens, max_calls_per_run, allow_plaintext}
     max_cases_per_run: leads judged in one run (default 20)
     deadline_s:        seconds one statement may run (default 300)
@@ -23,6 +23,9 @@ come from the settings, never from this code.  With no ``model`` the detection d
 template's.  A model call that fails or returns something that is not an acceptable draft costs
 nothing but the improvement: the template stands and the note says so.
 
+``proposals.form`` is optional: which fields of the site's proposal form a note carries, and with
+which words (:mod:`homelabnext.lake.planner_form`).
+
 ``run`` exits 0 when every lead it took was judged, 2 on bad settings, 100 when the lake or the
 defence graph could not be read or a hunt could not be run (could not measure: no case is recorded
 for a lead that was not fully judged, so the next run takes it again).  ``fresh`` exits 0 when the
@@ -37,12 +40,13 @@ import json
 import os
 import re
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, ClassVar
 
 from . import blue_planner as bp
+from . import planner_form
 from .defence_cli import CREDENTIAL_REF, _Engine
 from .defence_cli import _settings as _lake_settings
 from .defence_graph import LIVE, DefenceGraphError, _q, freshness, literal
@@ -125,7 +129,8 @@ class PlannerStore(TableStore):
         rows = self._run(
             "SELECT lead_id, topic, category, cves, matches_our_stack, "
             "transform(attack_techniques, t -> t.observable) AS observables, "
-            "exposure_fix, detection_logic, telemetry_needed, source_urls, generated_at "
+            "exposure_fix, exploitation_status, detection_logic, telemetry_needed, source_urls, "
+            "generated_at "
             f"FROM {self.read}.{_q(namespace)}.{_q(table)} "
             f"WHERE status = 'ok' AND generated_at >= {since}"
         )
@@ -248,6 +253,14 @@ def _already_filed(base: Path, agent: str, lead_id: str) -> str:
     return names[0] if names else ""
 
 
+def _same_cve(case: bp.Case, name: str, filed: Iterable[str]) -> str:
+    """The newest earlier note about the CVE id ``name`` ends with, or ``''``."""
+    if not case.cves:
+        return ""
+    tail = f"-{case.cves[0].lower()}.md"
+    return max((n for n in filed if n.endswith(tail) and n != name), default="")
+
+
 def run(
     ns: argparse.Namespace,
     *,
@@ -312,6 +325,10 @@ def _run(
         raise usage("settings: proposals.dir is required (or give --dry-run)")
     if not dry and not base.is_dir():
         raise usage(f"settings: proposals.dir {base} is not a directory")
+    try:
+        form = planner_form.load(prop["form"]) if prop.get("form") else None
+    except planner_form.PlannerFormError as exc:
+        raise usage(f"settings: {exc}") from None
     ask = None
     model_cfg = cfg.get("model")
     if model_cfg:
@@ -463,6 +480,7 @@ def _run(
 
         text = name = ""
         if case.files_proposal:
+            name = bp.proposal_name(case, day=now, agent=agent)
             text = bp.render_proposal(
                 case,
                 lead,
@@ -471,8 +489,9 @@ def _run(
                 shadow=shadow,
                 agent=agent,
                 caveats=prop.get("caveats") or (),
+                form=form,
+                earlier=_same_cve(case, name, filed.values()),
             )
-            name = bp.proposal_name(case, day=now, agent=agent)
             earlier = _already_filed(base, agent, lead_id) if base is not None else ""
             if earlier:
                 case.notes.append(
@@ -484,6 +503,7 @@ def _run(
             if out_dir is not None:
                 out_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
                 _write_note(out_dir, name, text)
+            filed[lead_id] = name
             filed_now += 1
         if not dry:
             store.insert(
