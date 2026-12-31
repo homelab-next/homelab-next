@@ -5,6 +5,7 @@ the next pass starts, and what the role installs."""
 import importlib.util
 import io
 import json
+import os
 import sys
 import urllib.error
 import urllib.parse
@@ -249,6 +250,48 @@ def test_the_role_installs_the_program_the_timer_and_owner_only_keys(tmp_path):
     assert keys.stat().st_mode & 0o777 == 0o600 and _fake("ingest") in keys.read_text()
     assert SECRET_VALUES["status-token"] in keys.read_text() and _fake("ingest") not in r.stdout
     assert len(list((tmp_path / "units").iterdir())) == 2
+
+
+def _systemctl(tmp_path, state: str, start: int = 0) -> dict:
+    """PATH with a systemctl that logs its calls, says ``state`` and ends a start with ``start``."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    cli = bin_dir / "systemctl"
+    cli.write_text(
+        f"""#!/bin/sh
+echo "$*" >> {tmp_path}/calls
+case "$1" in
+  is-failed) echo {state} ;;
+  start) exit {start} ;;
+  show) printf 'LoadState=loaded\\nActiveState=active\\nUnitFileState=enabled\\nResult=exit-code\\n' ;;
+esac
+"""
+    )
+    cli.chmod(0o755)
+    return {"PATH": f"{bin_dir}:{os.environ['PATH']}"}
+
+
+@pytest.mark.parametrize("state, start, code, starts", [
+    ("inactive", 0, 0, 1),  # nothing failed: the second install starts nothing
+    ("failed", 0, 0, 2),  # a pass fell into this role's restart of the stack: repeated
+    ("failed", 1, 2, 1),  # and it fails again: the install says so
+])  # fmt: skip
+def test_an_install_repeats_a_failed_pass(tmp_path, state, start, code, starts):
+    env = {
+        **SECRETS,
+        secret_env_name(INGEST): _fake("ingest"),
+        **_systemctl(tmp_path, state, start),
+    }
+    given = _feed(tmp_path, **{v("start"): True})
+    r = run_role(tmp_path, ROLE, "failed_runs", given, env=env)
+    assert r.returncode == code, r.stdout + r.stderr
+    if code == 0:  # the first install starts the new unit once, the second only a failed one
+        r = run_role(tmp_path, ROLE, "failed_runs", given, env=env)
+        assert r.returncode == 0, r.stdout + r.stderr
+    calls = (tmp_path / "calls").read_text().splitlines()
+    assert (
+        sum(c.startswith("start ") and c.endswith("failed-runs.service") for c in calls) == starts
+    )
 
 
 def test_the_role_refuses_a_receiver_without_tls(tmp_path):

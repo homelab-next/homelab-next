@@ -75,6 +75,16 @@
         daemon_reload: "{{ stackstorm_failed_runs_units is changed }}"
       when: stackstorm_start | bool and not ansible_check_mode
 
+    # this role restarts the stack the feed reads: a pass that fell into the restart is failed until
+    # the timer's next one, long enough for an alert (2026-12-31). A changed unit runs once too.
+    - name: Repeat a pass that failed, or run a changed one once (role unit_first_run)
+      ansible.builtin.include_role:
+        name: unit_first_run
+      vars:
+        unit_first_run_unit: hnx-st2-failed-runs.service
+        unit_first_run_enabled: "{{ stackstorm_start | bool }}"
+        unit_first_run_changed: "{{ stackstorm_failed_runs_units is changed }}"
+
 - name: Stop a failed-run feed that was turned off
   when: not stackstorm_failed_runs_enabled | bool
   block:
