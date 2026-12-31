@@ -9,6 +9,7 @@ import json
 import math
 import re
 import threading
+import types
 
 import pytest
 import yaml
@@ -500,3 +501,50 @@ def test_a_visitor_who_is_not_signed_in_gets_no_machine_and_no_alert(lab, served
     assert headers["Cache-Control"] == "no-store"
     assert request(served(with_map=False), "/lab-map", headers=AUTHORIZED)[0] == 404
     assert request(base, "/lab-map", headers=AUTHORIZED, method="POST")[0] in (404, 405, 501)
+
+
+CHECKS = spec(
+    "checks",
+    service="status-hub",
+    capability="status-hub",
+    mapping={"builtin": "invariants-results"},
+)
+
+
+@pytest.mark.parametrize(
+    "evidence, on",
+    [
+        ("1 container off its pin: node-c web-1", ("node-c",)),
+        ("job@Data-B and core-a are late.", ("data-b", "core-a")),
+        ("late: core-a, data-b, node-c, app-01", ()),  # more than three: the whole lab's
+        ("nothing was found", ()),
+        ("node-c-02 and /etc/node-c/conf and node-c.yml differ", ()),
+        ("core-a differs from data-b, unlike before", ()),
+        ("node-c is ok, core-a is not", ()),
+        ("node-c is late. Newest row now: core-a 19 min", ("node-c",)),
+    ],
+)
+def test_a_check_stands_on_the_machine_its_finding_names(registry, evidence, on):
+    places = Places(registry, [CHECKS], MACHINES)
+    assert places.of("checks", "K-1", evidence=evidence) == on
+
+
+def test_the_sites_word_for_a_check_goes_before_its_finding(registry):
+    places = Places(registry, [CHECKS], MACHINES, said={"checks/K-1": ["app-01"]})
+    assert places.of("checks", "K-1", evidence="node-c is late") == ("app-01",)
+
+
+@pytest.mark.parametrize(
+    "evidence",
+    [
+        "2 off: box-a, box-b and 3 more",
+        ("off: box-a, box-b " + "x" * 300)[:300],
+        # the count is larger than the list: cut without a word
+        "8 under 99 of 100 hourly checks: box-a, box-b, c, d, e. Now: 0",
+    ],
+)
+def test_a_list_that_is_not_said_whole_names_no_machine(evidence):
+    registry = types.SimpleNamespace(hosts={}, services={}, non_primary={})
+    places = Places(registry, (), ("box-a", "box-b"))
+    assert places.in_evidence("2 off: box-a, box-b") == ("box-a", "box-b")
+    assert places.in_evidence(evidence) == ()

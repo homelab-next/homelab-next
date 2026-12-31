@@ -243,6 +243,9 @@ status_hub_lab_map_src: ""
 # cards with Send an agent and Dismiss (where those are set up), the working agents and the map; the
 # home page it replaces is at /hud/home. It needs status_hub_lab_map_src; false: / as before
 status_hub_lab_map_start: false
+# the IANA zone of the times a person reads on the start page and the Lab map page (hnx status serve
+# --time-zone), for example Europe/Vienna; records, files and logs stay UTC. An unknown name stops the hub
+status_hub_time_zone: UTC
 # the HUD's value history (one SQLite file the collector writes and the hub reads); empty: no history
 status_hub_hud_history: ""
 # the lab's own views (a file on the controller replacing the built-in two-entry menu)

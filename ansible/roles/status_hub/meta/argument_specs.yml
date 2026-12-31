@@ -201,6 +201,10 @@ argument_specs:
         type: bool
         description: "The hub's start page over the lab map (hnx status serve --lab-map-start): the signed-in viewer's / shows problem cards, the working agents and the map; the old home page stays at /hud/home. Needs status_hub_lab_map_src."
         default: false
+      status_hub_time_zone:
+        type: str
+        description: "The IANA zone of the times a person reads on the start page and the Lab map page (hnx status serve --time-zone); records and logs stay UTC. The hub does not start with a name the host's zone data does not know."
+        default: UTC
       status_hub_registers_dir:
         type: path
         description: "A directory of register files (kanban.yml, lessons.yml, runbooks.yml, invariants.yml) the hub serves as pages (hnx status serve --registers); empty: none."

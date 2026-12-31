@@ -20,14 +20,16 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 
+from . import card_words as C
 from . import dismiss, messages, products, webapp
 from . import hud as H
 from . import hud_words as W
 from . import lab_map as L
 from . import lab_map_agents as AG
 from .agent_runs import KINDS, RUN_ROUTE, _name, _problem_word, _took
+from .clocktime import LocalClock
 from .hud_words import esc
-from .model import iso, parse_iso
+from .model import parse_iso
 
 __all__ = ["CSP", "ROWS", "StartPage", "steps_of"]
 
@@ -99,8 +101,89 @@ def _keys(rows: Sequence[H.Item]) -> set[tuple[str, str]]:
     return out
 
 
-def _plain(i: H.Item, ctx: H.Ctx) -> str:
-    """What a card says: the plain sentence alone, since the machine is its heading.  The item's
+def _plain(i: H.Item, ctx: H.Ctx, on: Sequence[str] = ()) -> str:
+    """:func:`_short` as a sentence: two lines at most, with its period."""
+    return C.fit(C.ended(_short(i, ctx, on)))
+
+
+def _short(i: H.Item, ctx: H.Ctx, on: Sequence[str]) -> str:
+    """What a card says: the site's sentence for a check that does not hold, an alarm or a
+    number over its line (:mod:`.card_words`), else :func:`_full`.  ``on``: the machines the card
+    is headed with."""
+    full = _full(i, ctx)
+    if i.kind != "status":
+        return full
+    r = ctx.readings[i.key]
+    spec = ctx.specs.get(r.source)
+    builtin = str(spec.mapping.get("builtin") or "") if spec is not None else ""
+    red = ctx.source_words(r.source).get("red") or {}
+    evidence = str(_row_of(i, ctx).get("summary") or "")
+    forms = C.said_of(red.get(r.item) or red.get("*"), evidence)
+    wrong = r.state in ("fail", "warn")
+    if builtin == products.ALERTS_BUILTIN:
+        rule = r.item.partition(":")[0].partition("@")[0]
+        host = str((ctx.details.get(r.key) or {}).get("host") or ", ".join(on))
+        every = red.get(rule) or red.get(r.item) or red.get("*")
+        if said := C.alarm_words(every, r.sentence, host):
+            return said
+        return C.without_machines(full.partition(";")[0], on)
+    if builtin == products.AUTOMATION_SHADOW and (said := C.trial_words(full)):
+        return said
+    values = {"machines": ", ".join(on)}
+    if builtin == "invariants-results" and wrong:
+        title = ctx.item_title(r.source, r.item) or r.item
+        line = C.failed_line(evidence)
+        # how old a run or a reading is can be the check's own subject: the site says so with a
+        # form for just that finding
+        bound = [f for f in forms if not isinstance(f, str)]
+        if line == "measuring" and (said := C.fill(bound, values)):
+            return said
+        if line in ("measuring", "unmeasured"):
+            return C.unmeasured_words(title)
+        if line == "unknown":
+            return C.NOT_SO + title
+        summary = evidence
+        n = C.found_count(summary)
+        values["one"] = "One" if n == 1 else ""
+        values["count"] = str(n) if n is not None and n != 1 else ""
+        values["what"] = C.listed(summary, set(ctx.names.hosts.values()))
+        if said := C.fill(forms, values):
+            return said
+        # the register's own words for a broken check, where the reading leads with them
+        if r.sentence.startswith(W.CHECK) and not r.name.startswith(FAILED):
+            return r.name
+        return C.NOT_SO + title
+    if wrong and builtin != products.AUTOMATION_SHADOW:
+        limit = ctx.limits.get(r.source, W.Limit(None))
+        value = _row_of(i, ctx).get("value")
+        if said := C.number_words(value, limit, r.state, builtin, r.name, forms):
+            return said
+        if said := C.fill(forms, values):
+            return said
+    return full
+
+
+def _row_of(i: H.Item, ctx: H.Ctx) -> Mapping[str, Any]:
+    """The observation a card of one reading is of."""
+    rows = (o for o in ctx.obs if f"{o.get('source')}/{o.get('module')}/{o.get('item')}" == i.key)
+    return next(rows, {})
+
+
+def _whole_words(i: H.Item, ctx: H.Ctx) -> str:
+    """The card's title: the full text, and for a check its evidence and id."""
+    said = _full(i, ctx)
+    if i.kind != "status":
+        return said
+    r = ctx.readings[i.key]
+    spec = ctx.specs.get(r.source)
+    if spec is None or spec.mapping.get("builtin") != "invariants-results":
+        return said
+    evidence = ctx.names.text(str(_row_of(i, ctx).get("summary") or ""))
+    return " \u00b7 ".join(x for x in (said, evidence, f"id {r.item}") if x)
+
+
+def _full(i: H.Item, ctx: H.Ctx) -> str:
+    """The whole text of a card: the plain sentence alone, since the machine is its heading.  The item's
     name instead where it has no sentence of its own, and before it where the sentence is only a
     figure or the reason of a failed check.  A check that does not hold is named by what is wrong
     (:func:`.hud_words.wrong_first`), so its name is the sentence."""
@@ -284,7 +367,7 @@ def _machines(i: H.Item, board: L.Board) -> tuple[list[L.Row], str]:
     names = list(dict.fromkeys(n for r in rows for n in r.machines))
     if not names:
         where = L.WHOLE
-    elif len(names) <= 2:
+    elif len(names) <= 3:
         where = ", ".join(names)
     else:
         where = f"{len(names)} machines"
@@ -360,6 +443,7 @@ class StartPage:
             f"</head><body>{body}</body></html>\n"
         )
         headers = {"Content-Security-Policy": CSP, "Referrer-Policy": "same-origin"}
+        page = board.clock.said(page, board.now)
         return 200, H.HTML, page.encode("utf-8", "backslashreplace"), headers
 
     # ------------------------------------------------------------ the top line
@@ -411,7 +495,7 @@ class StartPage:
         return (
             f'<header><h1>Lab</h1>{approvals}<a class="home" href="{H.ALL_PAGES}">All pages</a>'
             f'<p class="counts">{"".join(chips)}</p>'
-            f'<span class="clock">As of {iso(board.now)[11:16]} UTC</span></header>'
+            f'<span class="clock">As of {board.clock.now_words(board.now)}</span></header>'
         )
 
     # ------------------------------------------------------------ Dismiss and Undo
@@ -527,7 +611,7 @@ class StartPage:
         i, signs = fold
         level = _worst(fold)
         rows, where = _machines(i, board)
-        words = _plain(i, ctx)
+        words = _plain(i, ctx, list(dict.fromkeys(n for r in rows for n in r.machines)))
         named = esc(i.title)  # the whole name, for those who hear the page
         sent, why = H.card_send(ctx, i)
         # One that went for a sign is on this problem: no second one, and its words, with the way
@@ -563,7 +647,7 @@ class StartPage:
             f'<b><a href="{esc(detail)}" title="{named}" aria-label="{esc(where)}: {named}">'
             f"{esc(where)}</a></b> "
             f'<span class="ago2">{L.age(board.now, i.since)}</span></p>'
-            f'<p class="t" title="{esc(words)}"><span class="sr">{L.LEVELS[level][1]}: </span>'
+            f'<p class="t" title="{esc(_whole_words(i, ctx))}"><span class="sr">{L.LEVELS[level][1]}: </span>'
             f"{esc(words)}</p>{self._signs(i, signs, ctx, address)}{foot}</div></li>"
         )
 
@@ -643,7 +727,8 @@ class StartPage:
             job = f'<p class="job2">{esc(a.job)}</p>' if a.job else ""
             listed = steps if opened else steps[:ROWS]
             rows = "".join(
-                _row(s, now if n == 0 and s["running"] else 0) for n, s in enumerate(listed)
+                _row(s, now if n == 0 and s["running"] else 0, board.clock)
+                for n, s in enumerate(listed)
             )
             foot = ""
             if opened:
@@ -654,7 +739,7 @@ class StartPage:
                     else '<span class="said">Its full page is there once it has finished.</span>'
                 )
                 foot = (
-                    f'<p class="first">started {iso(a.started)[11:19]} UTC</p><p class="more">'
+                    f'<p class="first">started {board.clock.started(a.started)}</p><p class="more">'
                     f'<a class="btn" href="{esc(address.to(close=a.session))}">Show fewer \u25b4</a>'
                     f"{page}</p>"
                 )
@@ -746,7 +831,7 @@ def steps_of(
     return steps
 
 
-def _row(step: Mapping[str, Any], now: float) -> str:
+def _row(step: Mapping[str, Any], now: float, clock: LocalClock) -> str:
     """One row; ``now``: the time, for the step that is going on, else 0."""
     cls = KINDS[step["kind"]][0]
     words = step["words"] or (THINKING if step["kind"] == "model-call" else _name(step))
@@ -760,7 +845,7 @@ def _row(step: Mapping[str, Any], now: float) -> str:
     else:  # a step whose end nobody reported says no time
         took = "" if step["running"] else _took(step["duration_ms"])
     return (
-        f'<li class="{"now" if now else ""}"><span class="hh">{iso(step["at"])[11:19]}</span>'
+        f'<li class="{"now" if now else ""}"><span class="hh">{clock.seconds(step["at"])}</span>'
         f'<i class="{cls}"></i><span>{esc(words)}{flag}</span><span class="du">{took}</span></li>'
     )
 
@@ -779,7 +864,7 @@ border-radius:9px;scroll-margin-top:60px}
 .it p,.just p{margin:0}.w b{font-size:16px}.w b a{color:var(--ink);text-decoration:none}
 .ago2{color:var(--mute);font-size:13px;margin-left:6px;white-space:nowrap}
 .it .t{font-size:15px;line-height:1.35;margin:2px 0 7px;overflow-wrap:anywhere;
-display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .do{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0}
 .it .do{margin-top:auto}.it .signs{font-size:13px;margin:0 0 7px;overflow-wrap:anywhere}
 .signs ul{margin:4px 0 0;padding-left:18px}
@@ -805,7 +890,7 @@ border-radius:8px;padding:8px 12px 10px;scroll-margin-top:60px}
 .pulse{width:9px;height:9px;border-radius:50%;background:var(--c);flex:none}
 .job2{margin:3px 0 6px;font-size:14px;color:#d4d4d8;overflow-wrap:anywhere}
 .run ol{list-style:none;margin:0;padding:0}
-.run li{display:grid;grid-template-columns:4.6rem 10px minmax(0,1fr) auto;gap:8px;align-items:center;
+.run li{display:grid;grid-template-columns:5.4rem 10px minmax(0,1fr) auto;gap:8px;align-items:center;
 font-size:14px;padding:4px 0;border-top:1px solid #1d1d21;color:#c9c9d0;overflow-wrap:anywhere}
 .run li.now{color:var(--ink);font-weight:700}
 .hh{color:var(--mute);font-size:12.5px;font-weight:400;font-variant-numeric:tabular-nums}
@@ -835,7 +920,7 @@ grid-template-columns:clamp(330px,23vw,410px) minmax(0,1fr) clamp(300px,21vw,360
 #items{grid-template-columns:minmax(0,1fr);order:0}
 .start{display:flex;flex-direction:column;align-items:stretch}
 .start .nowcol{order:0}.start .stage{order:1}.start .cards{order:2}}
-@media (max-width:700px){h1{font-size:18px}.clock{display:none}.it .t{-webkit-line-clamp:unset}
+@media (max-width:700px){h1{font-size:18px}.clock{display:none}
 .said{flex:1 0 100%}}
 """
 )
