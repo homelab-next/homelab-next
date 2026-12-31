@@ -529,6 +529,7 @@ WORKED = {
     "firewall.block-ip": (6, "needs_approval"),
     "user.disable": (6, "needs_approval"),
     "host.isolate": (5, "needs_approval"),
+    "alert.close": (2, "auto"),
     "data.delete-records": (4, "needs_approval"),
     "data.delete-protected": (9, "operator_only"),
     "host.power-off": (9, "operator_only"),

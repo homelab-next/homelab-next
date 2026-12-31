@@ -104,6 +104,13 @@
       "lane": "gate-canary",
       "requires_approval": false,
       "risk": {"reversibility": 0, "blast_radius": 0, "sensitivity": 0, "reach": 0}
+    },
+    {
+      "action": "alert.close",
+      "tier": "write",
+      "handler": "handlers/alert-close.sh",
+      "requires_approval": false,
+      "risk": {"reversibility": 1, "blast_radius": 0, "sensitivity": 1, "reach": 0}
     }
   ],
   "lanes": [
@@ -119,6 +126,7 @@
   ],
   "handler_docs": [
     "handlers/agent-job-submit.handler.json",
+    "handlers/alert-close.handler.json",
     "handlers/case-open.handler.json",
     "handlers/checks-probe.handler.json",
     "handlers/checks-run.handler.json",
@@ -151,6 +159,13 @@
         "container.restart"
       ],
       "max_tier": "execute"
+    },
+    {
+      "profile": "profile:hub-close",
+      "actions": [
+        "alert.close"
+      ],
+      "max_tier": "write"
     }
   ],
   "approvers": [
@@ -164,6 +179,10 @@
     {
       "user": "stanley",
       "profile": "profile:workflow-agents"
+    },
+    {
+      "user": "hnx-hub-closer",
+      "profile": "profile:hub-close"
     }
   ]
 }

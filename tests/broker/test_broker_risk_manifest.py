@@ -56,6 +56,7 @@ _RESTART = {"service.restart": (4, "auto_notify", HOLD, HOLD)}
 EXPECTED = {
     TABLE: {
         "agent.job.submit": (2, "auto", "auto", HOLD),
+        "alert.close": (2, "auto", "auto", HOLD),  # held while the emergency switch is on
         "case.open": (2, "auto", "auto", "auto"),
         "container.triage": (1, "auto", "auto", "auto"),
         # a low score and still a person's yes for each run: it is not relaxable
