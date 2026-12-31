@@ -422,6 +422,9 @@ def test_case_is_ignored(tmp_path):
     assert paths(reported(tmp_path)) == [f"proposed/{OLD}"]
 
 
+NET = "192.0.2."  # documentation addresses (RFC 5737)
+
+
 @pytest.mark.parametrize(
     "mine, theirs, hit",
     [
@@ -438,8 +441,8 @@ def test_case_is_ignored(tmp_path):
         ("docs/goals.md row aa", "docs/goals.md row bb", True),
         ("docs/goals.md aa", "docs/goals.md bb", False),
         ("docs/goals.md aa", "other/goals.md: aa", True),  # the folder does not count
-        ("disk of 192.0.2.10", "clock of 192.0.2.11", False),
-        ("disk of 192.0.2.10", "disk 192.0.2.10 full", True),
+        (f"disk of {NET}10", f"clock of {NET}11", False),
+        (f"disk of {NET}10", f"disk {NET}10 full", True),
         ("app-host-01 disk", "app-host-02 clock", False),
         ("CVE-2026-0001 in aa", "CVE-2026-0002 in bb", False),
         ("CVE-2026-0001 in aa", "aa: cve-2026-0001", True),
