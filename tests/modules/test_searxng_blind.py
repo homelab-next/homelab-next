@@ -52,6 +52,18 @@ def test_web_results_are_not_blind_and_no_query_text_is_written(tmp_path):
     assert "secret" not in (tmp_path / "x.prom").read_text()
 
 
+def test_an_engine_whose_links_name_no_host_is_named_and_its_links_do_not_count(tmp_path):
+    broken = [
+        {"url": u, "engines": ["b"]} for u in ("http:///go/v1/abc", "/go/v1/abc", "http://[x")
+    ]
+    m = run_canary(tmp_path, {"results": broken}, queries=("one",))
+    assert (metric(m, "engines_without_host"), metric(m, "blind_queries")) == (1, 1)
+    assert m['searxng_canary_engine_without_host{engine="b"}'] == "1"
+    whole = run_canary(tmp_path, {"results": WEB}, queries=("one",))
+    assert metric(whole, "engines_without_host") == 0
+    assert not [k for k in whole if "engine_without_host{" in k]
+
+
 @pytest.mark.parametrize("body", ["not json", {"x": 1}])
 def test_no_result_document_counts_as_blind(tmp_path, body):
     m = run_canary(tmp_path, body)
