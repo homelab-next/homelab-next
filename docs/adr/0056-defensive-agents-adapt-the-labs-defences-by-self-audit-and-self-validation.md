@@ -130,7 +130,8 @@ LL-452, LL-460 and LL-494 (RAPTOR's lake writer reported wrong or duplicated row
    `source`, `rule`, `hunt`, `finding`, `proposal`, `test_outcome`; `attrs` JSON; `task_id`) and
    `blue.case_edge` (`src`, `dst`, `rel`: `affects`, `runs_on`, `observed_by`, `covered_by`,
    `hunted_by`, `found`, `proposes`, `tested_by`). Nodes are appended, never edited; a correction is
-   a new node with a `supersedes` edge. Verdicts: `not_applicable`, `covered`, `gap_proposed`,
+   a new node with a `supersedes` edge. Verdicts: `not_applicable`, `covered`, `gap_known`
+   (a gap with nothing for a person to decide: recorded, no note), `gap_proposed`,
    `suspected_compromise` (pages the operator), `inconclusive` (goes to the digest).
 5. **Planner**: a deterministic state machine that owns the case graph, with model calls only at
    named steps. It does not chat with workers and never receives raw untrusted text, only
