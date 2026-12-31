@@ -578,6 +578,12 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         "map page (docs/status.md, section 'Lab map page')",
     )
     p.add_argument(
+        "--lab-map-start",
+        action="store_true",
+        help="with --lab-map: the signed-in viewer's / shows problem cards, the working agents and "
+        "the map; the home page it replaces is at /hud/home",
+    )
+    p.add_argument(
         "--file-results",
         help="the folder file-results.json is delivered into: serve the page of files handed to "
         "the malware sandbox (docs/status.md, section 'Files handed in page')",
@@ -1471,7 +1477,13 @@ def _lab_map_site(args, hud, reg, agents=None):
     from .names import guest_names
 
     guests = guest_names(getattr(args, "guests", None))
-    return LabMapSite(args.lab_map, hud, reg, guests=guests, agents=agents)
+    runs = _agent_runs_site(args, hud.clock)
+    site = LabMapSite(args.lab_map, hud, reg, guests=guests, agents=agents, runs=runs)
+    if getattr(args, "lab_map_start", False):
+        from .start_page import StartPage
+
+        hud.start = StartPage(site)
+    return site
 
 
 def _app_site(hud, approvals, brief, views, registers=None):

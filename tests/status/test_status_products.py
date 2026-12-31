@@ -180,14 +180,17 @@ def test_prometheus_alerts_pending_unlabelled_overrides_and_duplicates():
         alert("NoSeverity"),  # unmapped is never healthy: fail
         alert("Watchdog", severity="none"),  # always firing by design
         alert("Disk", severity="warning", instance="a"),
-        alert("Disk", severity="warning", instance="b"),
-        alert("Ticket", severity="ticket"),
+        alert("Disk", severity="warning", instance="b", host="box-2"),
+        alert("Ticket", severity="ticket", host="box-1"),
     ]}}  # fmt: skip
-    got = _items(prometheus_alerts(doc, {"states": {"ticket": "warn"}}, "src"))
+    drafts = prometheus_alerts(doc, {"states": {"ticket": "warn"}}, "src")
+    got = _items(drafts)
     assert got["NoSeverity"] == "fail" and got["Watchdog"] == "ok" and got["Ticket"] == "warn"
     assert "Slow" not in got
     disks = sorted(k for k in got if k.startswith("Disk@"))
     assert len(disks) == 2 and all(got[k] == "warn" for k in disks)
+    # a ``host`` label is kept as what the alert is about, also where two series share a name
+    assert [d.details for d in drafts if d.details] == [{"host": "box-2"}, {"host": "box-1"}]
     by_instance = _items(prometheus_alerts(doc, {"item": "instance"}, "src"))
     assert by_instance["Disk:a"] == by_instance["Disk:b"] == "warn"
 

@@ -33,6 +33,25 @@
       },
       "description": "Gaps a reader should know of: what the page does not see of a machine."
     },
+    "counting_checks": {
+      "type": "array", "uniqueItems": true, "maxItems": 20,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["check", "counts"],
+        "properties": {
+          "check": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}/[^\\x00-\\x1f]{1,200}$(?!\\n)", "description": "A check's reading as <source>/<item>: one that only counts what another source lists."},
+          "counts": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}(/[^\\x00-\\x1f]{1,200})?$(?!\\n)", "description": "What it counts: a status source, such as the firing alarms, or <source>/<item> for only that item and its series (one alarm rule)."}
+        }
+      },
+      "description": "For the start page: such a check gets no problem card of its own while a reading of the source it counts has one, so that one problem is one card. Its colour on the map and in the lists stays."
+    },
+    "same_endpoint": {
+      "type": "object", "additionalProperties": false, "required": ["targets"],
+      "properties": {
+        "alarms": {"type": "array", "uniqueItems": true, "maxItems": 8, "items": {"$ref": "#/$defs/source"}, "description": "Sources whose items are <rule>:<HOST:PORT or URL>, such as the firing alarms. Their card leads."},
+        "targets": {"type": "array", "uniqueItems": true, "maxItems": 8, "items": {"$ref": "#/$defs/source"}, "description": "Sources of down targets and probes, whose items are HOST:PORT or a URL."}
+      },
+      "description": "For the start page: cards of these sources about one HOST:PORT are one card while a down target or probe is among them."
+    },
     "agent_cards": {
       "type": "array", "minItems": 1, "maxItems": 6, "items": {"$ref": "#/$defs/agent_card"},
       "description": "The cards beside the map for the scheduled agents, in their order. Without this key the page draws no card, no badge and nothing else about agents beyond what Send an agent did."

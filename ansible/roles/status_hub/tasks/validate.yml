@@ -100,6 +100,13 @@
       status_hub_views_file (the signed-in home page)
   when: status_hub_lab_map_src | length > 0
 
+- name: Validate the start page's setting
+  ansible.builtin.assert:
+    that:
+      - status_hub_lab_map_src | length > 0
+    fail_msg: "status_hub: status_hub_lab_map_start needs status_hub_lab_map_src (the page draws the lab map)"
+  when: status_hub_lab_map_start | bool
+
 - name: Validate the Approvals page's settings
   ansible.builtin.assert:
     that:

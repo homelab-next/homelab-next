@@ -53,6 +53,7 @@ import hashlib
 import math
 import re
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from .mapping import Draft, MappingError, age_text, clean_item, clean_summary, raw_text
@@ -167,7 +168,7 @@ def _unique(drafts: list[tuple[str, Mapping[str, Any], Draft]]) -> list[Draft]:
     out = []
     for name, labels, d in drafts:
         item = name if counts[name] == 1 else clean_item(f"{name}@{_digest(labels)}", name)
-        out.append(Draft(item, d.state, d.summary, d.module, d.link, d.value, d.work))
+        out.append(replace(d, item=item))
     return out
 
 
@@ -260,9 +261,15 @@ def prometheus_alerts(payload: Any, mapping: Mapping[str, Any], fallback_item: s
         since = str(a.get("activeAt") or "")[:19]
         summary = f"{severity or 'no severity'}: {text}" + (f" (since {since}Z)" if since else "")
         item = clean_item(name, fallback_item)
-        drafts.append(
-            (item, labels, Draft(item, table.get(severity, "fail"), clean_summary(summary)))
+        # ``host``: what the alert is about, where ``instance`` may be the machine that measures
+        subject = clean_summary(raw_text(labels.get("host"))) if labels.get("host") else ""
+        draft = Draft(
+            item,
+            table.get(severity, "fail"),
+            clean_summary(summary),
+            details={"host": subject} if subject else None,
         )
+        drafts.append((item, labels, draft))
     return _unique(drafts)
 
 
@@ -446,6 +453,27 @@ def _step_result(ex: Mapping[str, Any]) -> Mapping[str, Any]:
     outer = ex.get("result")
     inner = outer.get("result") if isinstance(outer, Mapping) else None
     return inner if isinstance(inner, Mapping) else {}
+
+
+#: the summary :func:`automation_shadow` writes, for the page that says it as a sentence
+_SHADOW_SAID = re.compile(
+    r"([0-9]+) would-act, ([0-9]+) quiet, ([0-9]+) failed(?:, ([0-9]+) other)? in the last "
+    r"([^;]+); first .*?( \(the newest pages only: [^)]*\))?"
+)
+
+
+def shadow_failures(summary: str) -> str:
+    """``1 of 334 runs failed in the last 7 days`` for a rule-in-trial summary with a failure;
+    else "", also for any other text."""
+    m = _SHADOW_SAID.fullmatch(summary)
+    if m is None or int(m[3]) == 0:
+        return ""
+    runs = sum(int(m[n] or 0) for n in (1, 2, 3, 4))
+    span = m[5]
+    if days := re.fullmatch(r"([0-9]+)d 0h", span):
+        span = "day" if days[1] == "1" else f"{days[1]} days"
+    of = "the newest " if m[6] else ""
+    return f"{m[3]} of {of}{runs} run{'' if runs == 1 else 's'} failed in the last {span}"
 
 
 def automation_shadow(

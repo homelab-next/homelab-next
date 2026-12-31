@@ -8,12 +8,13 @@ the signed-in home page reads (:meth:`.hud.HudSite.context`), and which machine 
 is worked out by :mod:`.lab_map_places`.
 
 The rules of a light.  Red is ``fail``, yellow is ``warn``.  ``unknown``, ``stale`` and a machine
-nothing measures are a dashed question mark, never the look of a healthy machine, and a question
-mark outranks a warning.  Every light has its own shape.  Nothing is dropped: each reading stands
+nothing measures are a dashed question mark, never the look of a healthy machine.  A warning
+outranks the question mark: a machine with both shows the warning.  Every light has its own shape.  Nothing is dropped: each reading stands
 on a machine or under "Whole lab", and the page says both counts.
 
 With ``agent_cards`` in the layout the page also shows the scheduled agents (:mod:`.lab_map_agents`),
-and with ``session_cards`` the working sessions (:mod:`.lab_map_sessions`).
+and with ``session_cards`` the working sessions (:mod:`.lab_map_sessions`).  The hub's start page
+(:mod:`.start_page`) draws this map with problem cards over it.
 """
 
 from __future__ import annotations
@@ -66,8 +67,8 @@ MAX_LAYOUT_BYTES = 256 * 1024
 WHOLE = "Whole lab"
 Response = tuple[int, str, bytes, dict[str, str]]
 
-#: level -> (rank, word); a question mark outranks a warning
-LEVELS = {"alert": (3, "Alert"), "silent": (2, "No reading"), "warning": (1, "Warning")}
+#: level -> (rank, word); a warning outranks a question mark
+LEVELS = {"alert": (3, "Alert"), "warning": (2, "Warning"), "silent": (1, "No reading")}
 _LEVEL = {"fail": "alert", "warn": "warning", "stale": "silent", "unknown": "silent", "ok": "fine"}
 _STATE_WORD = {"alert": "Alert", "warning": "Warning", "silent": "No reading", "fine": "OK"}
 NO_AGENT = "No agent on record there"
@@ -108,6 +109,10 @@ class Layout:
     tools: Mapping[str, AG.Tool] = field(default_factory=dict)
     tool_words: Mapping[str, str] = field(default_factory=dict)
     session_cards: tuple[SL.Card, ...] = ()  # none: no working sessions on the page
+    #: (check, source it counts): see ``counting_checks`` of the schema
+    counting: tuple[tuple[str, str], ...] = ()
+    #: (sources of alarms, sources of down targets and probes): see ``same_endpoint``
+    endpoints: tuple[tuple[str, ...], tuple[str, ...]] = ((), ())
 
     @property
     def machines(self) -> list[Machine]:
@@ -152,6 +157,10 @@ def load_layout(path: str | Path) -> Layout:
         tuple(doc.get("measured_by") or ()),
         dict(doc.get("places") or {}),
         tuple(doc.get("notes") or ()),
+        counting=tuple((c["check"], c["counts"]) for c in doc.get("counting_checks") or ()),
+        endpoints=tuple(
+            tuple((doc.get("same_endpoint") or {}).get(k) or ()) for k in ("alarms", "targets")
+        ),
     )
     try:
         cards, tools = AG.cards_of(doc, [m.name for m in layout.machines])
@@ -264,9 +273,13 @@ class LabMapSite:
         *,
         guests: Mapping[int, str] | None = None,
         agents: Any = None,
+        runs: Any = None,
     ) -> None:
+        """``runs``: the Agent runs pages (:class:`.agent_runs.AgentRunsSite`), so that the start
+        page links a run that they have."""
         self.hud = hud
         self.agents = agents
+        self.runs = runs
         self._events: tuple[Any, list[dict[str, Any]]] = (None, [])
         self._session_events: tuple[Any, list[dict[str, Any]]] = (None, [])
         self.layout: Layout | None = None
@@ -286,9 +299,10 @@ class LabMapSite:
         )
 
     # ------------------------------------------------------------ what is read
-    def board(self, doc: Mapping[str, Any]) -> Board:
+    def board(self, doc: Mapping[str, Any], ctx: Any = None) -> Board:
+        """``ctx``: the reading of the hub to draw, where the caller has one already."""
         assert self.layout is not None
-        ctx = self.hud.context(doc)
+        ctx = ctx or self.hud.context(doc)
         rows: list[Row] = []
         read: set[str] = set()
         for row in ctx.obs:
@@ -334,12 +348,14 @@ class LabMapSite:
             )
             if "alert" in levels:
                 light.level = "alert"
+            elif "warning" in levels:
+                light.level = "warning"
             elif "silent" in levels or (light.rows and not light.measured):
                 light.level = "silent"
             elif not light.rows:
                 light.level = "" if light.machine.planned else "never"
             else:
-                light.level = "warning" if "warning" in levels else "fine"
+                light.level = "fine"
         agent, sent_to = self._sent(ctx)
         return Board(ctx.now, rows, lights, agent, sent_to, self._roster(), self._sessions())
 
@@ -375,6 +391,10 @@ class LabMapSite:
                 file=sys.stderr,
             )
             return AG.Roster(self.layout.cards, error=AG.UNREADABLE)
+
+    def events_of(self, session: str) -> list[dict[str, Any]]:
+        """The events of one session, from the last read of the agents."""
+        return [e for e in self._events[1] if e["session_id"] == session]
 
     def _sessions(self) -> SL.Sessions | None:
         """The working sessions of the last day; a store that cannot be read is said on the
@@ -455,6 +475,8 @@ class LabMapSite:
             params = urllib.parse.parse_qs(query, max_num_fields=4)
             machine = (params.get("machine") or [""])[0]
             board = self.board(doc)
+            if params.get("readings") == ["silent"]:
+                return _page(self.layout.title, _unread(self.layout, board), cards=cards)
             if machine or "readings" in params:
                 return _page(self.layout.title, _readings(self.layout, board, machine))
             return _page(
@@ -562,7 +584,16 @@ def _level_word(level: str) -> str:
     )
 
 
-def _svg(layout: Layout, board: Board) -> str:
+@dataclass(frozen=True)
+class Middle:
+    """What the middle of the map says in place of the readings of the whole lab."""
+
+    level: str
+    said: tuple[str, ...]  # the counts, one to a line; none: nothing is wrong
+    newest: str = ""  # since when the newest red one is
+
+
+def _svg(layout: Layout, board: Board, middle: Middle | None = None) -> str:
     angles, groups = _places(layout)
     out = [
         f'<svg class="map" viewBox="-{_BOX} -{_BOX} {2 * _BOX} {2 * _BOX}" role="group" '
@@ -645,20 +676,23 @@ def _svg(layout: Layout, board: Board) -> str:
                 f'transform="translate({_n(lx)} {_n(ly)})" data-light="{level}">{lamp(level)}</g>'
             )
         out.append("</a>")
-    whole = _worst_first([r for r in board.whole if r.level != "fine"])
-    level = whole[0].level if whole else "fine"
+    if middle is None:
+        whole = _worst_first([r for r in board.whole if r.level != "fine"])
+        said = tuple(_counts(whole).split(_AND)) if whole else ()
+        middle = Middle(whole[0].level if whole else "fine", said, _newest_red(whole))
+    level = middle.level
     # with the agents' number in the middle too, "Whole lab" stands higher
     lamp_at, size, title, first, step = (
         (-52, 1.7, 14, 52, 34) if roster is None else (-92, 1.2, -52, -22, 26)
     )
     out.append(
         f'<a class="whole" href="{ROUTE}?readings=all" aria-label="Whole lab">'
-        f'<g class="lamp {level}{_pulse(level, _newest_red(whole), board.now)}" '
+        f'<g class="lamp {level}{_pulse(level, middle.newest, board.now)}" '
         f'transform="translate(0 {lamp_at}) scale({size})" data-light="{level}">{lamp(level)}</g>'
         f'<text class="big" y="{title}">{WHOLE}</text>'
     )
     # a count to a line: one line of all of them would be wider than the ring's inside
-    for i, said in enumerate((_counts(whole) or "nothing wrong").split(_AND)):
+    for i, said in enumerate(middle.said or ("nothing wrong",)):
         out.append(f'<text class="sub" y="{first + i * step}">{esc(said)}</text>')
     out.append("</a>")
     if roster is not None:
@@ -888,6 +922,47 @@ def _table(board: Board, rows: Sequence[Row]) -> str:
             "</span></li>"
         )
     return f'<ul class="all">{"".join(out)}</ul>' if out else "<p>Nothing is read about it.</p>"
+
+
+def unread(board: Board) -> tuple[list[tuple[str, str]], list[Row]]:
+    """What has no reading: ``(machine, why)`` for each machine with a question mark, or whose
+    red or yellow light stands over one, and the readings that belong to no single machine and
+    cannot be read."""
+    machines = []
+    for name, light in board.lights.items():
+        silent = [r for r in light.rows if r.level == "silent"]
+        if light.level in ("alert", "warning"):
+            if silent or not light.measured:
+                why = "; ".join(r.words for r in silent) if silent else NOT_MEASURED
+                machines.append((name, why))
+            continue
+        if light.level not in ("silent", "never"):
+            continue
+        if light.level == "never":
+            why = "Nothing measures it"
+        elif not light.measured:
+            why = NOT_MEASURED
+        else:
+            why = "; ".join(r.words for r in light.wrong)
+        machines.append((name, why))
+    return machines, [r for r in board.whole if r.level == "silent"]
+
+
+def _unread(layout: Layout, board: Board) -> str:
+    machines, whole = unread(board)
+    rows = [(_href(name), name, why) for name, why in machines]
+    rows += [(f"{ROUTE}?readings=all#whole", WHOLE, r.words) for r in whole]
+    items = "".join(
+        f'<li class="reading silent">{icon("silent")}<span class="body">'
+        f'<a href="{esc(href)}">{esc(who)}</a><span class="here">{esc(why)}</span></span></li>'
+        for href, who, why in rows
+    )
+    return (
+        f'<header><h1>{esc(layout.title)}</h1><a class="home" href="/">Hub</a>'
+        f'<span class="clock">As of {iso(board.now)[11:16]} UTC</span></header>'
+        f'<main class="readings"><h2>Without a reading</h2>'
+        f"{f'<ul>{items}</ul>' if items else '<p>Everything has a reading.</p>'}</main>"
+    )
 
 
 def _readings(layout: Layout, board: Board, machine: str) -> str:

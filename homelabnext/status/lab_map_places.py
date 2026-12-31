@@ -5,15 +5,17 @@ An observation names no machine, so it is worked out from the registry, the gues
 the reading itself.  Nothing new is collected.  The first rule that applies wins:
 
 1. the site's word for this one reading (``places`` of the layout, ``<source>/<item>``);
-2. a source whose events name a machine (``mapping.details`` with ``host`` or ``address``): that
+2. a firing alert whose ``host`` label names a machine of the map: that one.  The label says
+   what the alert is about; its ``instance`` may be the machine that only measures it;
+3. a source whose events name a machine (``mapping.details`` with ``host`` or ``address``): that
    machine, and nothing else.  An event that names no machine the map knows is the whole lab's;
-3. a UPS source made from the site model: every machine that UPS feeds;
-4. a machine the item itself names: ``job@host``, ``host/thing``, a guest's name or number, an
+4. a UPS source made from the site model: every machine that UPS feeds;
+5. a machine the item itself names: ``job@host``, ``host/thing``, a guest's name or number, an
    address, a registry name or a web address;
-5. the site's word for the source (``places``, ``<source>``);
-6. the machine the registry puts the source's own service on.  Not for the hub's own sources: they
+6. the site's word for the source (``places``, ``<source>``);
+7. the machine the registry puts the source's own service on.  Not for the hub's own sources: they
    are about the whole lab, not about the machine the hub runs on;
-7. none: the whole lab.
+8. none: the whole lab.
 
 ``()`` is "the whole lab".  A machine that is not on the map is never returned, so a reading can
 not vanish into a place nobody draws.
@@ -82,6 +84,10 @@ class Places:
         if spec is None:
             return ()
         if item != "_source":
+            if spec.mapping.get("builtin") == ALERTS_BUILTIN:
+                subject = self._machine(str((details or {}).get("host") or ""))
+                if on := self._on_map((subject,)):
+                    return on
             if _names_machines(spec):
                 for fact in ("host", "address"):
                     if hit := self._machine(str((details or {}).get(fact) or "")):

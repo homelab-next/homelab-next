@@ -229,6 +229,10 @@ status_hub_file_results_dir: ""
 # home page (approvals and a hud: block in status_hub_views_file). The menu entry (panel: lab-map)
 # only once a release that knows this variable is installed.
 status_hub_lab_map_src: ""
+# the start page (hnx status serve --lab-map-start): the signed-in viewer's / shows what is wrong as
+# cards with Send an agent and Dismiss (where those are set up), the working agents and the map; the
+# home page it replaces is at /hud/home. It needs status_hub_lab_map_src; false: / as before
+status_hub_lab_map_start: false
 # the HUD's value history (one SQLite file the collector writes and the hub reads); empty: no history
 status_hub_hud_history: ""
 # the lab's own views (a file on the controller replacing the built-in two-entry menu)

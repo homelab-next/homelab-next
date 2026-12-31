@@ -1,6 +1,6 @@
 ---
 summary: 'The status hub, read-only but for a few writes: sources, collector, mTLS edge, Approvals, messages, registers, phone app, send an agent, memory page.'
-summary_of: outline:sha256:f9fc26168b9d249a
+summary_of: outline:sha256:96135288c47b1fb0
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Status hub: one read-only place for activity and status
@@ -1284,13 +1284,14 @@ machines that are only planned, and notes on what the hub does not see of a mach
 | Light | When | Shape |
 |---|---|---|
 | red | a reading is `fail` | a disc with an exclamation mark, a ring around the machine |
-| question mark | a reading is `stale` or `unknown`, or nothing measures the machine | a dashed circle with `?` |
 | yellow | a reading is `warn` | a triangle |
+| question mark | a reading is `stale` or `unknown`, or nothing measures the machine | a dashed circle with `?` |
 | no light to speak of | every reading is `ok` | a small grey dot |
 
 A machine shows its worst light, in that order. `measured_by` names the sources that say a machine
 is measured at all (the one that asks whether it answers); a machine with no reading from them shows
-the question mark even when other readings of it are fine. A red light that is new pulses for one
+the question mark even when other readings of it are fine. A warning stands above the question mark:
+a machine with both is yellow. A red light that is new pulses for one
 minute, except for a reader who asks for reduced motion. A machine that is switched off is `fail` for
 a source that reports it down, so it shows red; the question mark is for a reading that stopped
 coming.
@@ -1299,7 +1300,13 @@ coming.
 out from the registry, the guest directory and the reading; the layout's `places` says the rest.
 What belongs to no single machine stands under "Whole lab" in the middle, and the page says how many
 readings are on machines and how many under "Whole lab". `?readings=all` lists every one of them, and
-`?machine=NAME` those of one machine.
+`?machine=NAME` those of one machine. `?readings=silent` lists the machines that lack a reading and
+why (those with a question mark, and a red or yellow one that lacks one too), and the whole lab's
+readings that cannot be read.
+
+A firing alert with a `host` label that names a machine of the map stands on that machine: the label
+says what the alert is about, where `instance` may be the machine that only measures it. A rule
+whose numbers are read on another machine sets `host` in its `labels`.
 
 The list says "... was sent" only when the ledger of "Send an agent" (below) shows a job for that
 failure, and "No agent on record there" otherwise. It never says that something was repaired. Agents
@@ -1413,6 +1420,60 @@ The token is the systemd credential `token_credential` names, or the environment
 nothing. Each part switches off alone: the cards (the layout key), the sender (the role's list), the
 reporter (its service). A hub older than this refuses a batch that carries `target`, so upgrade the
 hub first.
+
+#### Start page
+
+With `hnx status serve --lab-map FILE --lab-map-start` (role: `status_hub_lab_map_start`, off by
+default) `GET /` shows a signed-in viewer what is wrong, who is working and the map. Without the
+setting `/` is as before. With it the home page it replaces is at `/hud/home`, and "All pages"
+(`/hud/pages`) links it beside the menu. A signed-out visitor gets the public page, as before. If the
+start page cannot be built, `/` shows the old page and says so.
+
+- **Problem cards**, red first, then yellow. They are the home page's own cards (a source that
+  cannot be read, a reading, or several folded into one), with the machine, how long, the plain
+  sentence (the item's name where it has none, or the sentence is only a figure), and who is on it. There is no card for what has no reading: those are a count at the top
+  with the list behind it (`/lab-map?readings=silent`).
+- **Send an agent** and **Dismiss** are those of the home page: the same routes, door, checks and
+  settings ([The closed list of writes](#the-closed-list-of-writes-and-their-door)). Without the
+  sender, or an agent named for the source, or for a viewer who may not send, there is no button.
+  One that was sent says "Agent sent" and does nothing.
+- **Dismiss asks why** in the same card: "Known, leave it" and "Not a problem" hide it until it gets
+  worse or comes back (seven days at most), "Fixed" for one day. The word goes to the access log
+  (`reason`); the dismissal itself keeps only when it ends. Undo stands under the top line and in the
+  list behind "N dismissed".
+- **A security alert has no Dismiss** (ADR-0065 decision 5). Its card links to the product that
+  holds it, where the site named one, else to the reading.
+- **One problem, one card.** A check named in the layout's `counting_checks` with what it counts
+  (a source, or `<source>/<item>` for one alarm rule) gets no card while that has one as bad as
+  its own, unless an agent was sent to the check or it waits for a person. It stays red on the map
+  and in the lists. Where `counts` is a whole source, a check that is red for another reason of
+  that source is hidden too. Cards of the `same_endpoint` sources about one `HOST:PORT` are one
+  while a down target or probe is among them (two URLs with different paths are two services, and a
+  bare `HOST:PORT` joins the worst): the worst reading's sentence leads, an alarm's before a
+  target's, then the oldest,
+  and "and N more signs of the same" lists the others. Send an agent on it is for the leading
+  reading, as on the home page. Dismiss takes the whole card: the form names each reading the card
+  lists (12 beside the first at most), and each is checked and dismissed as on its own, so one that
+  may not be, or that changed, stays and leads a new card, as does a later sign. Undo is one reading
+  at a time. An alarm that the map puts on another machine (its `host` label) stays its own card.
+- **The counts** in the middle of the map are those of the top line: the cards. `/lab-map` counts
+  there what stands on no machine, as before.
+- **Alarms that cannot be read.** A source of the views' category `alarms` that cannot be read, or
+  never was, has a card, "The alarms cannot be read since …" or "The alarms have never been read",
+  since no card of an alarm of it can show. A red card stays red; else it is yellow. A card that
+  stands for other sources too keeps what it says of them, and has no Dismiss when it cannot name
+  them all.
+- **A rule in trial** with a failure is said as `NAME: 1 of 334 runs failed in the last 7 days`; the
+  stored summary is as before.
+- **Working now**: a card for each working agent, its newest step on top, four of them until "Show
+  all N steps". The steps are made from the agent's reports (a model call, a tool call, a request to
+  the broker). A tool call reads as the layout's `agent_tool_words` say, else its name; a model call
+  reads "Thinking"; the full page is linked once
+  the run file has the run. A working session (`session_cards`) is one line, with no steps and no
+  page. The scheduled agents' cards stand beside the map as on the Lab map page.
+
+There is no script. What is unfolded and which card asks why are in the address, and the page
+reloads that address every 30 seconds, so nothing a person opened closes.
 
 ### Baselines page
 
@@ -2572,6 +2633,10 @@ and an *Undo*. *Undo* removes only your own. The pages work without a script.
   has no `ok` record, so there it is three reads that worked without the item. A read that failed
   does not count, and a run of the collector without a new read is no read;
 - a folded card gets a new member, or what it names is now marked `security`.
+
+**On the start page** ([Start page](#start-page)) the form sends `why` (`known`, `fixed`,
+`not-a-problem`) in place of `how`; each word stands for one of the two ends, and is written to the
+access log. A form with both, or neither, is refused.
 
 **With "Send an agent".** A dismissed item an agent is on stays off your lists until the agent asks
 for an approval, needs your hands or gives up; what you had already seen when you dismissed it does
