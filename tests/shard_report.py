@@ -423,6 +423,7 @@ def _check_deal(group: str, n: int, reports: list[dict]) -> list[str]:
 def _check_group(
     group: str,
     reports: list[dict],
+    near: list[tuple[float, str]],
     shared_limits: tuple[float, dict[str, float]] | None = None,
 ) -> tuple[list[str], dict[str, float]]:
     problems: list[str] = []
@@ -496,10 +497,11 @@ def _check_group(
             else:
                 limit = (r.get("shared_budgets") or {}).get(suite, r.get("shared_budget"))
             if limit is not None and WARN_AT * limit < secs <= FAIL_AT * limit:
-                print(
-                    warning(
+                near.append(
+                    (
+                        secs / limit,
                         f"{group}: {suite}: shard {r['shard']}/{n} spent {secs:.1f}s setting up shared fixtures, "
-                        f"{secs / limit:.0%} of the {limit:.1f}s per shard budget"
+                        f"{secs / limit:.0%} of the {limit:.1f}s per shard budget",
                     )
                 )
             if limit is not None and not secs <= FAIL_AT * limit:
@@ -527,6 +529,7 @@ def merge(
     """Every problem with the reports, as lines; the per-suite table goes to stdout."""
     by_group: dict[str, list[dict]] = {}
     problems: list[str] = []
+    near: list[tuple[float, str]] = []  # (share of the budget, warning)
     for r in reports:
         if r.get("format") != FORMAT:
             problems.append(f"a report in format {r.get('format')!r}, not {FORMAT}")
@@ -535,7 +538,7 @@ def merge(
     if groups is not None and sorted(by_group) != sorted(groups):
         problems.append(f"groups reported {sorted(by_group)}, expected {sorted(groups)}")
     for group, rs in sorted(by_group.items()):
-        found, totals = _check_group(group, rs, shared_limits)
+        found, totals = _check_group(group, rs, near, shared_limits)
         problems += found
         print(f"{group}: {len(rs)} shards, seconds per shard:", end="")
         for r in sorted(rs, key=lambda r: r["shard"]):
@@ -554,12 +557,16 @@ def merge(
                 f" call {phases['call']:.0f}s, teardown {phases['teardown']:.0f}s)"
             )
             if budget * WARN_AT < secs <= budget * FAIL_AT:  # never red
-                print(
-                    warning(
+                near.append(
+                    (
+                        secs / budget,
                         f"{group}: {suite} takes {secs:.0f}s, {secs / budget:.0%} of its "
-                        f"{budget:.0f}s budget (suite_budgets in pyproject.toml)"
+                        f"{budget:.0f}s budget (suite_budgets in pyproject.toml)",
                     )
                 )
+    # the nearest to red first: GitHub shows ten warnings of a step and drops the rest
+    for _, text in sorted(near, key=lambda kv: -kv[0]):
+        print(warning(text))
     return problems
 
 

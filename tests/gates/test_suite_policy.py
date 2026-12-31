@@ -1085,6 +1085,18 @@ def test_the_merge_warns_about_shared_setup_over_its_budget_and_under_twice_it(m
     )
 
 
+def test_the_merge_prints_the_warning_nearest_to_red_first(monkeypatch, capsys):
+    """GitHub shows ten warnings of a step: the worst group once stood behind them (LL-927)."""
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    budgets = {"small": 10.0, "big": 100.0, "s": 20.0}
+    times = {"big": 45.0, "small": 9.0, "s": 14.0}  # 90 %, 180 % and, less its fixtures, 10 %
+    reports = [{**_report(i, times, {"s": 13.0}), "budgets": budgets} for i in (1, 2)]
+    assert shard_report.merge(reports) == []
+    out = capsys.readouterr().out
+    said = [ln.split("WARNING: 3.12: ")[1] for ln in out.splitlines() if "WARNING" in ln]
+    assert [s.split()[0] for s in said] == ["small", "big", "s:", "s:"], said
+
+
 def test_the_merge_sums_work_and_checks_shared_setup_per_shard(capsys):
     ok = [_report(1, {"s": 15.0}, {"s": 10.0}), _report(2, {"s": 15.0}, {"s": 10.0})]
     assert shard_report.merge(ok) == []  # 30s raw, 10s of work, under 20s
