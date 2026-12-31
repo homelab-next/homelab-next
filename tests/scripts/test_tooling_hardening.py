@@ -78,6 +78,63 @@ def test_ca_file_is_an_option(register):
     )
 
 
+# --- an imported or restored table counts only when the objects its metadata names are there ----
+META = "s3://bucket/soc/t/metadata/"
+
+
+class _Catalog:
+    """Answers every table with the same metadata, as the source and as the target."""
+
+    def __init__(self):
+        self.metadata = {
+            "current-snapshot-id": 2,
+            "table-uuid": "u",
+            "location": "s3://bucket/soc/t",
+            "current-schema-id": 0,
+            "snapshots": [
+                {"snapshot-id": 1, "manifest-list": META + "snap-1.avro"},
+                {"snapshot-id": 2, "manifest-list": META + "snap-2.avro"},
+            ],
+            "statistics": [{"snapshot-id": 1, "statistics-path": META + "old.stats"}],
+            "partition-statistics": [{"snapshot-id": 2, "statistics-path": META + "part.stats"}],
+        }
+
+    def api_base(self, warehouse):
+        return "/v1/" + warehouse
+
+    def _call(self, method, path, body=None):
+        assert method == "GET", "the check only reads"
+        return 200, {"metadata-location": META + "v2.metadata.json", "metadata": self.metadata}
+
+
+def _verified(register, *gone):
+    names = ["v2.metadata.json", "snap-1.avro", "snap-2.avro", "old.stats", "part.stats"]
+    keys = {"soc/t/metadata/" + n for n in names if n not in gone}
+    entry = register.Entry("soc", "t", META + "v2.metadata.json")
+    cat = _Catalog()
+    rows = register.verify(cat, "w", cat, "w", [entry], keys)
+    return rows[0], register.render(rows, 1)[1]
+
+
+def test_a_table_whose_objects_are_all_there_is_verified(register):
+    row, ok = _verified(register)
+    assert (row.status, row.notes, ok) == ("ok", [], True)
+
+
+@pytest.mark.parametrize("gone", ["old.stats", "part.stats", "snap-2.avro", "v2.metadata.json"])
+def test_a_table_fails_when_one_object_a_writer_opens_is_gone(register, gone):
+    # reads and row counts still pass without a statistics file; the first INSERT does not
+    row, ok = _verified(register, gone)
+    assert (row.status, ok) == ("MISSING", False)
+    assert row.detail.endswith(META + gone)
+
+
+def test_a_missing_manifest_list_of_an_old_snapshot_is_a_note_only(register):
+    row, ok = _verified(register, "snap-1.avro")
+    assert (row.status, ok) == ("ok", True)
+    assert row.notes == ["history: 1 of 1 older objects absent from the object store"]
+
+
 # --- B-F15: --work must be the caller's own, private directory ---------------------------------
 def test_a_missing_work_directory_is_fine(orch, tmp_path):
     assert orch.work_problem(tmp_path / "new") is None
