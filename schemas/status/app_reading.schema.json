@@ -415,6 +415,55 @@
               }
             }
           ]
+        },
+        "close": {
+          "type": "object",
+          "description": "The form of \"Close this alert\" (ADR-0072): only for an alert that can be closed now and a person who may.",
+          "additionalProperties": false,
+          "required": [
+            "item",
+            "occurrence",
+            "token",
+            "reasons",
+            "note_max",
+            "what"
+          ],
+          "properties": {
+            "item": {
+              "type": "string"
+            },
+            "occurrence": {
+              "type": "string"
+            },
+            "token": {
+              "type": "string"
+            },
+            "reasons": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "value",
+                  "said"
+                ],
+                "properties": {
+                  "value": {
+                    "type": "string"
+                  },
+                  "said": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "note_max": {
+              "type": "integer"
+            },
+            "what": {
+              "type": "string"
+            }
+          }
         }
       }
     },

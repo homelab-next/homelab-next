@@ -23,6 +23,7 @@ SCHEMAS = [
 #: leaving this set is a reviewed change
 DRAFTS = {
     "status/answers.schema.json",  # ADR-0072 part 1: nobody has read the file for real yet
+    "status/case_alerts.schema.json",  # ADR-0072 part 2: no exporter runs it for real yet
     "agent/run_pack_request.schema.json",  # ADR-0068 step 2: no controller sends it yet
     "agent/run_pack_result.schema.json",  # ADR-0068 step 2: no controller reads it yet
     "agent/run_report_outcome.schema.json",  # ADR-0068 step 4: no controller reads it yet

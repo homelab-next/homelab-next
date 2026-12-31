@@ -498,6 +498,8 @@ class AppSite:
         self.registers = registers
         #: the site that takes answers (:mod:`.answers`); set where the server has one
         self.answers: Any = None
+        #: "Close this alert" (:mod:`.close_site`), the same
+        self.closer: Any = None
         self.names = names or AppNames()
         #: the parts this hub has (:data:`homelabnext.status.appshell.FEATURES`)
         self.features = tuple(k for k in FEATURES if getattr(self, _PART[k]) is not None)
@@ -546,9 +548,14 @@ class AppSite:
                 code, said = self._home(document, user, self._sending(client, headers, user), actor)
                 if code == 200:
                     said |= self._decide(client, headers, user, said["requests"])
+                    self._mark_closable(said["lanes"], self._closing(client, headers, user))
             elif route == READING:
                 sending = self._sending(client, headers, user)
                 code, said = self._reading(q, document, user, sending, actor)
+                if code == 200 and (who := self._closing(client, headers, user)):
+                    for one in said["readings"]:
+                        if offer := self.closer.offer(one["id"], who):
+                            one["close"] = offer
             elif route == BRIEF:
                 code, said = self._brief()
             elif route == SITE:
@@ -580,6 +587,25 @@ class AppSite:
         if site is None:
             return None
         return site, user if site.approvals.may_decide(client, headers, user) else ""
+
+    def _closing(self, client: str | None, headers: Any, user: str) -> str:
+        """Who may close an alert here: empty for nobody."""
+        site = self.closer
+        if site is None or not site.approvals.may_decide(client, headers, user):
+            return ""
+        return user
+
+    def _mark_closable(self, lanes: Sequence[Mapping[str, Any]], who: str) -> None:
+        """A card or a member of a card that is one open alert says so: the app then draws the way
+        to its page."""
+        if not who:
+            return
+        can = self.closer.closable_readings()
+        for item in (i for lane in lanes for i in lane["items"]):
+            for one in (item, *item.get("members", ())):
+                reading = one.get("reading")
+                if reading and (reading["source"], reading["item"]) in can:
+                    one["closable"] = True
 
     # -- readings ---------------------------------------------------------
     # -- dismiss and undo -------------------------------------------------

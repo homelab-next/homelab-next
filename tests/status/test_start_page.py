@@ -7,25 +7,29 @@ from __future__ import annotations
 import html
 import json
 import re
+import socket
 import threading
 import types
 import urllib.parse
+from dataclasses import replace
 
 import pytest
 from agent_helpers import AUTHORIZED, front_door, request
 from test_app import BOTH as APPROVER
 from test_approvals import KEY, SETTINGS, FakeBroker
-from test_lab_map import LAYOUT, NET, _registry, d, words
+from test_case_alerts import alert, record
+from test_lab_map import LAYOUT, NET, SPECS, _registry, d, words
 from test_lab_map_agents import METRICS, WITH_AGENTS, Fleet
 from test_lab_map_sessions import SESSION_CARDS, Desk
 
-from homelabnext.status import Draft, cli, dismiss, products
+from homelabnext.status import Draft, cli, dismiss, mapping, products
 from homelabnext.status import hud as H
 from homelabnext.status import hud_words as W
 from homelabnext.status import lab_map as L
 from homelabnext.status.agent_runs import AgentRunsSite
 from homelabnext.status.agents import ActivityStore
 from homelabnext.status.approvals import ApprovalsSite
+from homelabnext.status.close_site import PAGE, CloseSite
 from homelabnext.status.dismiss import DismissSite
 from homelabnext.status.hud_store import HudStore
 from homelabnext.status.model import iso
@@ -219,6 +223,49 @@ def test_a_security_alert_has_no_dismiss_and_a_way_to_where_it_is_closed(world):
     world.hud.opens = {"named-alerts": ("https://cases.example.com/x", "Open the case manager")}
     card = card_with(world.root(), "a disk is wearing out")
     assert link(card, "Open the case manager") == "https://cases.example.com/x"
+
+
+def case_alert(world, tmp_path, sock_dir, request, *, closer_on=True, **over):
+    """One case-store alert under the security source, and the hub's closer as ``serve`` sets it."""
+    spec = next(s for s in SPECS if s.id == "named-alerts")
+    spec = replace(spec, mapping={"builtin": "case-alerts", "module": "alerts"})
+    built = record([alert(7, alert_title="an invented sign-in", **over)])
+    now = world.clock()
+    built.update(generated_at=mapping.iso(now), valid_until=mapping.iso(now + 900))
+    world.rec("named-alerts", *mapping.case_alerts(built, spec.mapping, now))
+    listener = socket.socket(socket.AF_UNIX)
+    listener.bind(str(sock_dir / "c.sock"))
+    listener.listen()
+    request.addfinalizer(listener.close)
+    if closer_on:
+        world.hud.closer = CloseSite(
+            world.approvals, [spec], socket=sock_dir / "c.sock", state=tmp_path / "state.json"
+        )
+    world.hud.opens = {"named-alerts": ("https://cases.example.com/a?id={id}", "Open the case")}
+    return card_with(world.root(), "an invented sign-in")
+
+
+def test_an_open_security_alert_has_its_close_button(world, tmp_path, short_sock_dir, request):
+    card = case_alert(world, tmp_path, short_sock_dir, request)
+    there = link(card, "Close this alert")
+    assert there == f"{PAGE}?item=named-alerts%2Fmetrics%2F7"
+    assert link(card, "Open the case") is None and link(card, "Dismiss") is None
+    # the list and the reading's own page carry it too
+    for query in ("source=named-alerts", "source=named-alerts&item=7"):
+        _code, _type, body, _head = world.hud.handle(H.LIST, query, world.doc(), user=ME)
+        assert "Close this alert</a>" in body.decode("utf-8"), query
+
+
+def test_an_alert_in_a_case_leads_to_the_case_manager(world, tmp_path, short_sock_dir, request):
+    card = case_alert(world, tmp_path, short_sock_dir, request, cases=[{"case_id": 1}])
+    assert link(card, "Open the case") == "https://cases.example.com/a?id=7"
+    assert link(card, "Close this alert") is None
+
+
+def test_with_the_closer_off_no_card_offers_to_close(world, tmp_path, short_sock_dir, request):
+    card = case_alert(world, tmp_path, short_sock_dir, request, closer_on=False)
+    assert link(card, "Close this alert") is None
+    assert link(card, "Open the case") == "https://cases.example.com/a?id=7"
 
 
 # ---------------------------------------------------------------- the working agents

@@ -510,6 +510,7 @@ def make_server(
     sender: Any = None,
     memory: Any = None,
     answers: Any = None,
+    closer: Any = None,
     releases: Any = None,
     max_connections: int = DEFAULT_MAX_CONNECTIONS,
     max_per_client: int | None = None,
@@ -561,6 +562,9 @@ def make_server(
     ``memory``: a :class:`homelabnext.status.memory_page.MemorySite` adds ``/memory`` (approver
     group only) and, for an approver, its menu entry on every page; with its ``pick``, also
     ``POST /memory/pick``.
+
+    ``closer``: a :class:`homelabnext.status.close_site.CloseSite` adds ``GET /hud/alert`` and
+    ``POST /alert/close``, the latter served only while the closer's socket is there.
 
     ``answers``: a :class:`homelabnext.status.answers.AnswerSite` adds ``POST /question/answer``
     (approver group only) and draws the form on ``/kanban?question=`` and in the app.
@@ -663,6 +667,10 @@ def make_server(
         if app is not None:
             app.answers = answers
         answers.registers.answers = answers
+    if closer is not None:
+        writers[door.CLOSE] = (lambda *a: closer.approvals.refuse(*a), closer.write)
+        if app is not None:
+            app.closer = closer
     if not set(writers) <= set(door.WRITES):
         raise ValueError("a write outside the closed list (door.WRITES)")
 
@@ -808,7 +816,9 @@ def make_server(
             route, _, query = self.path.partition("?")
             client = self._client()
             # a link never acts
-            if route in writers and (route.startswith("/item/") or route == door.ANSWER):
+            if route in writers and (
+                route.startswith("/item/") or route in (door.ANSWER, door.CLOSE)
+            ):
                 self._reply(405, "text/plain; charset=utf-8", b"POST only\n", {"Allow": "POST"})
                 return
             if route in ("/", "/index.html") and hud is not None and agents is not None:
@@ -912,6 +922,7 @@ def make_server(
                 withheld = [
                     s
                     for s in (
+                        closer,  # its confirm page lies below the HUD's
                         hud,
                         strategy,
                         projects,
@@ -934,7 +945,11 @@ def make_server(
                 doc = document()
                 for site in withheld:
                     kw = {}
-                    if site is answers:
+                    if site is closer:
+                        user = decision.user or ""
+                        may = closer.approvals.may_decide(client, self.headers, user)
+                        kw = {"user": user, "may": may}
+                    elif site is answers:
                         user = decision.user or ""
                         may = answers.approvals.may_decide(client, self.headers, user)
                         kw = {"user": user, "may": may}
@@ -975,9 +990,10 @@ def make_server(
         def do_POST(self) -> None:
             route = self.path.partition("?")[0]
             writer = writers.get(route)
-            if route == door.DISPATCH and writer is not None and not sender.ready():
+            service = {door.DISPATCH: sender, door.CLOSE: closer}.get(route)
+            if writer is not None and service is not None and not service.ready():
                 if self._guard():  # as every POST that is not served, with the sentence why
-                    self._reply(405, *sender.away(), {"Allow": "GET, HEAD"})
+                    self._reply(405, *service.away(), {"Allow": "GET, HEAD"})
                 return
             if writer is None:
                 self._refuse()

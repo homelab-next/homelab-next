@@ -105,6 +105,10 @@ uncalled:
     workflows/broker.manifest.json (pinned by workflows/handlers/agent-job-submit.handler.json) when
     a StackStorm rule in live mode submits agent work; a manifest is data, not a caller the scanner
     reads
+  workflow-broker-alert-close: >-
+    the workflow broker's handler for alert.close: the broker runs it through
+    workflows/broker.manifest.json (pinned by workflows/handlers/alert-close.handler.json) when
+    hnx status closer asks for it; a manifest is data, not a caller the scanner reads
   workflow-broker-case-open: >-
     the workflow broker's handler for case.open: the broker runs it through
     workflows/broker.manifest.json (pinned by workflows/handlers/case-open.handler.json) when a

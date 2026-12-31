@@ -25,6 +25,22 @@
       not a wildcard (and the allowed host names it needs off loopback), an unprivileged port,
       secrets as secret: references, a positive retention and a one-line title
 
+- name: Validate the closer's settings
+  ansible.builtin.assert:
+    that:
+      - status_hub_closer_user is match('^[a-z_][a-z0-9_-]{0,31}\Z')
+      - status_hub_closer_user not in ['root', status_hub_user, status_hub_group, status_hub_sender_user, status_hub_memory_reader_user]
+      - status_hub_closer_config_dir is match('^/[A-Za-z0-9._/-]+\Z')
+      - status_hub_closer_config_dir not in [status_hub_config_dir, status_hub_sender_config_dir]
+      - status_hub_closer_broker_socket is match('^/[A-Za-z0-9._/-]+\Z')
+      - status_hub_closer_max_per_hour | int > 0
+      - status_hub_collect | bool
+      - status_hub_approvals_socket | length > 0
+    fail_msg: >-
+      status_hub: the closer needs a user of its own (not the hub's, the sender's or the memory reader's), absolute paths,
+      a positive cap per hour, the collector (status_hub_collect) and the Approvals page (status_hub_approvals_socket)
+  when: status_hub_closer | bool
+
 - name: Validate the sender's settings
   ansible.builtin.assert:
     that:

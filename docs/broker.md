@@ -1,6 +1,6 @@
 ---
 summary: 'The broker service: allow, deny or needs-approval decisions, lanes, handlers, approvals, Code Mode tokens, the risk gate, running it, MCP tools.'
-summary_of: outline:sha256:331e64e437052e55
+summary_of: outline:sha256:9e875094a36383cb
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Broker service
@@ -1220,6 +1220,7 @@ The workflow decision table, `workflows/broker.manifest.json`:
 |---|---|---|---|---|---|---|---|---|---|---|
 | `agent.job.submit` | write | 1 | 0 | 1 | 0 | 2 | `auto` | `auto` | `needs_approval` | a queued job can be cancelled; what the agent then does is judged action by action |
 | `case.open` | write | 1 | 0 | 0 | 1 | 2 | `auto` | `auto` | `auto` | a case can be closed; exempt class `case_open` |
+| `alert.close` | write | 1 | 0 | 1 | 0 | 2 | `auto` | `auto` | `auto` | one alert a call, which the case manager can open again; a person pressed |
 | `notify.page` | write | 1 | 0 | 0 | 2 | 3 | `auto_notify` | `auto` | `auto` | it reaches the phone; the policy overrides: a page is its own notice |
 | `notify.post` | write | 1 | 0 | 0 | 1 | 2 | `auto` | `auto` | `auto` | a message to the operator: exempt class `notify`, so paging keeps working |
 | `dns.block-domains` | execute | 1 | 3 | 2 | 1 | 7 | `needs_approval` | `needs_approval` | `needs_approval` | the resolver serves the fleet |
@@ -1456,6 +1457,41 @@ handler never opens a case.
 
 The packs `new-critical-alert` and `phishing-report` call `case.open` with a title of their own for a
 SIEM event. This handler refuses such params; a site that binds those two supplies its own.
+
+### Closing one alert
+
+The action `alert.close`.
+
+The status hub's one button on a security alert ([status hub](status.md#close-one-alert), ADR-0072).
+The action (`workflows/handlers/alert-close.sh`, code in `homelabnext/alert_close.py`) reads the alert
+again and then makes one write: status Closed, the resolution (found by name), a note "Closed from the
+hub by PERSON: REASON" with the person's note, and the reason in the alert's context. It refuses an
+alert that is unknown, already closed, in a case, of a customer whose number the site has not listed, or changed
+since the person saw it, and a reason whose resolution the case manager does not have.
+
+**What the site adds.**
+
+- A caller `hnx-hub-closer` with the profile `profile:hub-close`, granted `alert.close` alone (in the
+  repository's manifest). It is never an approval relay. The action needs no approval: the broker
+  trusts this service for "a person pressed". Add the profile to the risk policy's `applies_to`
+  before the hub offers the button (`status_hub_closer`), so that the emergency switch holds it.
+- `/etc/hnx-alert-close/settings.yml`, readable by the handler's user:
+
+  ```yaml
+  cases_url: https://cases.example.test
+  customers: [2]                         # customer numbers: only their alerts are closed
+  cases_ca_file: /etc/hnx-alert-close/ca.pem   # only for a private CA
+  ```
+
+- The secret `CLOSE_CASES_KEY`, delivered to this handler by name: the key of an account of its own
+  with the rights `alerts_read` and `alerts_write`, no other, and no access to any case. With a
+  leaked key somebody could read, edit, close, reopen, merge and escalate the alerts of those
+  customers, and neither delete one nor reach a case. The daily check
+  (`hnx status close-check`) turns red on a change no `alert.close` explains, and when not one
+  `alert.close` that ended well has its change.
+
+The product takes no condition on a write, so the handler reads right before it writes; a change in
+that instant can be lost.
 
 ### Restarting a container (`container.restart`)
 

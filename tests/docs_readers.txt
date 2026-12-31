@@ -5,6 +5,7 @@
 # from the tests' own source and fails when one is missing here: add it, sorted, one path a line.
 tests/agent/test_agent_schemas.py
 tests/agent_ops/test_agent_ops.py
+tests/broker/test_alert_close.py
 tests/broker/test_broker_preconditions.py
 tests/broker/test_broker_recall_gates.py
 tests/broker/test_broker_relay.py

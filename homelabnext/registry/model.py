@@ -950,6 +950,7 @@ _KIND_BUILTINS = {
     "broker-pending": ("poll-file", {"module", "warn_after_s"}),
     "job-last-run": ("poll-file", {"module", "warn_after_s"}),
     "drill-records": ("poll-file", {"module", "warn_after_s", "fail_after_s"}),
+    "case-alerts": ("poll-file", {"module"}),
     "orchestrator-queue": ("poll-http-json", {"module", "warn_after_s", _PLAIN}),
     "agentmetry-audit": ("poll-http-json", {"module", "warn_after_s", _PLAIN}),
     "prometheus-alerts": ("poll-prometheus", {"module", "states", "item"}),

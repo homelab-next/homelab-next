@@ -5595,6 +5595,24 @@
     },
     {
       "exit": {
+        "0": "answered; a refusal included, and then nothing was written",
+        "1": "it could not work (settings or key), or the write got no success and may have happened"
+      },
+      "id": "workflow-broker-alert-close",
+      "inputs": "the validated params as JSON on stdin (alert_id, digest, reason, person, note); the CLOSE_CASES_KEY secret (the closing account's key); the site's settings file",
+      "kind": "tool",
+      "language": "shell",
+      "outputs": "one JSON document on stdout (closed, or refused and why)",
+      "owner": "broker",
+      "path": "workflows/handlers/alert-close.sh",
+      "purpose": "Broker handler for alert.close; reads one alert of the case store and closes it with the reason a person picked on the hub.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
         "0": "answered; status and reason say what happened, a refusal included",
         "1": "it could not work (settings, key, the metrics service or the case store); nothing is known to have been opened"
       },

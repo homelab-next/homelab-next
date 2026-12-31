@@ -1,0 +1,38 @@
+{
+  "schema": "homelabnext.status.case-alerts/1.0",
+  "generated_at": "2027-01-15T08:00:00Z",
+  "valid_until": "2027-01-15T08:15:00Z",
+  "open": 2,
+  "alerts": [
+    {
+      "id": "42",
+      "title": "invented: many failed sign-ins on example-host",
+      "severity": "high",
+      "status": "New",
+      "customer": "example",
+      "time": "2027-01-15T07:58:00.000000",
+      "changes": 1,
+      "in_case": false,
+      "digest": "00000000000000000000000000000000"
+    },
+    {
+      "id": "41",
+      "title": "invented: a new administrator account",
+      "severity": "medium",
+      "status": "In progress",
+      "customer": "example",
+      "time": "",
+      "changes": 3,
+      "in_case": true,
+      "digest": "ffffffffffffffffffffffffffffffff"
+    }
+  ],
+  "account": "example-closer",
+  "changes_since": "2026-12-16T08:00:00Z",
+  "changes": [
+    {
+      "alert": "40",
+      "at": 1799999000.5
+    }
+  ]
+}

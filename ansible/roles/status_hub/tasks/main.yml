@@ -43,6 +43,21 @@
         append: true
       register: status_hub_sender_member
 
+# the same for the closer's socket
+- name: Create the closer's group and let the hub join it
+  when: status_hub_closer | bool
+  block:
+    - name: Create the closer's group
+      ansible.builtin.group:
+        name: "{{ status_hub_closer_user }}"
+        system: true
+    - name: Add the hub to the closer's group
+      ansible.builtin.user:
+        name: "{{ status_hub_user }}"
+        groups: ["{{ status_hub_closer_user }}"]
+        append: true
+      register: status_hub_closer_member
+
 # the same for the memory reader's socket
 - name: Create the memory reader's group and let the hub join it
   when: status_hub_memory_reader | bool
@@ -67,11 +82,14 @@
     mode: "{{ item.mode }}"
   loop:
     - {path: "{{ status_hub_config_dir }}", owner: root, mode: "0750"}
-    # with the sender: its group may pass through (never list) to state.json; setgid keeps the group on the next one
+    # with the sender or the closer: one group may pass through (never list) to state.json, the sender's when it is on
+    # (the closer then joins it); setgid keeps the group on the next one
     - path: "{{ status_hub_state_dir }}"
       owner: "{{ status_hub_user }}"
-      group: "{{ status_hub_sender_user if status_hub_sender | bool else status_hub_group }}"
-      mode: "{{ '2710' if status_hub_sender | bool else '0700' }}"
+      group: >-
+        {{ status_hub_sender_user if status_hub_sender | bool
+           else status_hub_closer_user if status_hub_closer | bool else status_hub_group }}
+      mode: "{{ '2710' if status_hub_sender | bool or status_hub_closer | bool else '0700' }}"
   loop_control:
     label: "{{ item.path }}"
 
@@ -273,6 +291,7 @@
          or (status_hub_lab_map_delivered is defined and status_hub_lab_map_delivered is changed)
          or status_hub_tls_files is changed
          or (status_hub_sender_member is defined and status_hub_sender_member is changed)
+         or (status_hub_closer_member is defined and status_hub_closer_member is changed)
          or (status_hub_memory_reader_member is defined and status_hub_memory_reader_member is changed))
          else 'started' }}
   when: status_hub_start | bool
@@ -367,6 +386,23 @@
     enabled: false
     state: stopped
   when: not status_hub_sender | bool and status_hub_sender_left.stat.exists and status_hub_start | bool
+
+- name: Close one alert (the closer's user, socket and unit)
+  ansible.builtin.include_tasks: closer.yml
+  when: status_hub_closer | bool
+
+- name: Look for a closer's unit left from before it was switched off
+  ansible.builtin.stat:
+    path: "{{ status_hub_systemd_dir }}/hnx-hub-closer.service"
+  register: status_hub_closer_left
+  when: not status_hub_closer | bool
+
+- name: Stop a closer that is switched off
+  ansible.builtin.systemd_service:
+    name: hnx-hub-closer.service
+    enabled: false
+    state: stopped
+  when: not status_hub_closer | bool and status_hub_closer_left.stat.exists and status_hub_start | bool
 
 - name: The memory reader (its user, key, socket and unit)
   ansible.builtin.include_tasks: memory_reader.yml

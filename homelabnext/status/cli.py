@@ -91,6 +91,7 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from homelabnext._mcp_serve import sigterm_ends_at_once
 from homelabnext.notify.ceiling import ceiling_arg
@@ -366,6 +367,12 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         "--agent-reports; give what serve is given)",
     )
     p.add_argument(
+        "--close-ledger",
+        metavar="FILE",
+        help="with --messages on: what 'hnx status closer' closed (read only), so that each "
+        "close sends one message",
+    )
+    p.add_argument(
         "--agent-reports",
         metavar="FILE",
         help="with --sender-ledger: the agents config serve reads (its --agents). Only the reports "
@@ -423,6 +430,11 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         "POST /item/dispatch (needs approvals: in --agents, --views and --sender-ledger)",
     )
     p.add_argument("--sender-ledger", help="the sender's ledger, read to say what was sent")
+    p.add_argument(
+        "--closer-socket",
+        help="the socket of 'hnx status closer': serve the page 'Close this alert' and POST "
+        "/alert/close (needs approvals: in --agents)",
+    )
     p.add_argument(
         "--answers",
         metavar="FILE",
@@ -601,6 +613,12 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         "Kanban page reads (`hnx status rfi-feed --help`)",
         add_help=False,
     )
+    sub.add_parser(
+        "close-check",
+        help="every change the case store shows under the closing account has its alert.close in "
+        "the broker's audit (`hnx status close-check --help`)",
+        add_help=False,
+    )
     p = sub.add_parser(
         "probe-tls",
         help="check the hub's TLS listener: refused without a client certificate (the role's "
@@ -710,6 +728,24 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         "serve's --agent-answers)",
     )
     p = sub.add_parser(
+        "closer",
+        help="close one security alert with a reason for the hub (a Unix socket only the hub's "
+        "user is answered on; docs/status.md, 'Close one alert')",
+    )
+    common(p, state=True, site=False)
+    p.add_argument("--socket", required=True, help="the socket to listen on")
+    p.add_argument("--hub-user", required=True, help="the one user answered (a name or a uid)")
+    p.add_argument("--broker-socket", required=True, help="the broker's socket")
+    p.add_argument(
+        "--ledger", required=True, help="what was closed (a state file, this service's own)"
+    )
+    p.add_argument(
+        "--max-per-hour",
+        type=_positive_int,
+        default=None,
+        help="alerts the hub may ask to close in an hour (default 30)",
+    )
+    p = sub.add_parser(
         "memory-reader",
         help="ask one other machine for a page of memory entries for the hub (a Unix socket only "
         "the hub's user is answered on; docs/status.md, 'The memory reader')",
@@ -727,6 +763,10 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
             return rfi_feed.main(argv[1:], clock=clock)
         except SystemExit as exc:
             return 2 if exc.code else 0
+    if argv and argv[0] == "close-check":  # no registry either: see homelabnext.status.close_check
+        from . import close_check
+
+        return close_check.main(argv[1:], clock=clock)
     try:
         args = ap.parse_args(argv)
     except SystemExit as exc:
@@ -794,6 +834,8 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         return _preview(args, reg, specs, doc, clock)
     if args.cmd == "sender":
         return _sender(args, specs, clock)
+    if args.cmd == "closer":
+        return _closer(args, specs, clock)
     from .agents.config import AgentsConfigError
 
     try:
@@ -949,8 +991,10 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         sender = _send_site(
             args, specs, views, approvals, orchestration, site, hud and hud.dismissals
         )
+        closer = _close_site(args, specs, approvals)
         if hud is not None:
             hud.sender = sender
+            hud.closer = closer
         srv = make_server(
             document,
             host=args.bind or LOOPBACK,
@@ -974,6 +1018,7 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
             sender=sender,
             memory=_memory_site(args, approvals),
             answers=_answer_site(args, registers, approvals, clock, views, reg),
+            closer=closer,
             maps=maps,
             hud=hud,
             lab_map=_lab_map_site(args, hud, reg, site),
@@ -1363,6 +1408,49 @@ def _send_site(args, specs, views, approvals, orchestration, agents, dismissals=
     )
 
 
+def _close_site(args, specs, approvals):
+    """ "Close this alert", with ``--closer-socket``; without the Approvals page's door there is
+    none, and that is said."""
+    if not args.closer_socket:
+        return None
+    if approvals is None:
+        print(
+            "hnx status serve: --closer-socket: no button without approvals: in --agents",
+            file=sys.stderr,
+        )
+        return None
+    from .close_site import CloseSite
+
+    return CloseSite(approvals, specs, socket=args.closer_socket, state=args.state)
+
+
+def _closer(args, specs, clock: Callable[[], float]) -> int:
+    from homelabnext.broker.client import BrokerClient
+
+    from .closer import BROKER_TIMEOUT_S, DEFAULT_MAX_PER_HOUR, Closer
+
+    def made():
+        return Closer(
+            specs,
+            state=args.state,
+            ledger=args.ledger,
+            broker=BrokerClient(args.broker_socket, timeout_s=BROKER_TIMEOUT_S),
+            max_per_hour=args.max_per_hour or DEFAULT_MAX_PER_HOUR,
+            clock=clock,
+        )
+
+    return _service(args, "closer", made)
+
+
+def _announce_closes(args, views, sender, clock: Callable[[], float]) -> int:
+    if not getattr(args, "close_ledger", None):
+        return 0
+    from .closer import announce
+
+    told = Path(args.state).with_name("alerts-told.json")
+    return announce(args.close_ledger, told, views, sender, clock())
+
+
 def _memory_site(args, approvals):
     """The memory page, with ``--memory-reader-socket``; without the Approvals page's door there is
     none, and that is said."""
@@ -1509,13 +1597,40 @@ def _positive_int(text: str) -> int:
     return value
 
 
-def _sender(args, specs, clock: Callable[[], float]) -> int:
+def _service(args, name: str, made: Callable[[], Any]) -> int:
+    """Run one of the hub's small services (``made()``) on its socket until it is stopped."""
     import logging
     import pwd
 
-    from homelabnext.broker.client import BrokerClient
     from homelabnext.broker.server import supported
     from homelabnext.state import StateError
+
+    from .sender import serve
+
+    if not supported():
+        print(f"hnx status {name}: needs SO_PEERCRED (Linux)", file=sys.stderr)
+        return 2
+    try:
+        user = args.hub_user
+        hub_uid = int(user) if user.isdigit() else pwd.getpwnam(user).pw_uid
+    except KeyError:
+        print(f"hnx status {name}: no such user {args.hub_user!r}", file=sys.stderr)
+        return 2
+    logging.basicConfig(level=logging.INFO, format=f"hnx status {name}: %(message)s")
+    service = made()
+    try:
+        with sigterm_ends_at_once():
+            serve(service, args.socket, hub_uid)
+    except KeyboardInterrupt:
+        pass
+    except (OSError, StateError) as exc:
+        print(f"hnx status {name}: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
+def _sender(args, specs, clock: Callable[[], float]) -> int:
+    from homelabnext.broker.client import BrokerClient
 
     from .sender import (
         BROKER_TIMEOUT_S,
@@ -1523,40 +1638,23 @@ def _sender(args, specs, clock: Callable[[], float]) -> int:
         DEFAULT_HOLD_S,
         DEFAULT_MAX_PER_HOUR,
         Sender,
-        serve,
     )
 
-    if not supported():
-        print("hnx status sender: needs SO_PEERCRED (Linux)", file=sys.stderr)
-        return 2
-    try:
-        user = args.hub_user
-        hub_uid = int(user) if user.isdigit() else pwd.getpwnam(user).pw_uid
-    except KeyError:
-        print(f"hnx status sender: no such user {args.hub_user!r}", file=sys.stderr)
-        return 2
-    logging.basicConfig(level=logging.INFO, format="hnx status sender: %(message)s")
-    sender = Sender(
-        specs,
-        state=args.state,
-        views=args.views,
-        ledger=args.ledger,
-        broker=BrokerClient(args.broker_socket, timeout_s=BROKER_TIMEOUT_S),
-        max_per_hour=args.max_per_hour or DEFAULT_MAX_PER_HOUR,
-        hold_s=args.hold_s or DEFAULT_HOLD_S,
-        action=args.action or DEFAULT_ACTION,
-        answers_shown=args.answers_shown,
-        clock=clock,
-    )
-    try:
-        with sigterm_ends_at_once():
-            serve(sender, args.socket, hub_uid)
-    except KeyboardInterrupt:
-        pass
-    except (OSError, StateError) as exc:
-        print(f"hnx status sender: {exc}", file=sys.stderr)
-        return 2
-    return 0
+    def made():
+        return Sender(
+            specs,
+            state=args.state,
+            views=args.views,
+            ledger=args.ledger,
+            broker=BrokerClient(args.broker_socket, timeout_s=BROKER_TIMEOUT_S),
+            max_per_hour=args.max_per_hour or DEFAULT_MAX_PER_HOUR,
+            hold_s=args.hold_s or DEFAULT_HOLD_S,
+            action=args.action or DEFAULT_ACTION,
+            answers_shown=args.answers_shown,
+            clock=clock,
+        )
+
+    return _service(args, "sender", made)
 
 
 def _memory_reader(args) -> int:
@@ -1816,6 +1914,8 @@ def _messages(
     for part in (
         # only where it reaches somebody: a shadow line must not mark an answer as told
         lambda: announce(said, views, sender) if said is not None and live else 0,
+        # the same: the close is told by the first pass that reaches somebody
+        lambda: _announce_closes(args, views, sender, clock) if live else 0,
         lambda: messages.announce(store, views, sender) if store is not None else 0,
         lambda: len(messages.send(hub, views, notifier, people, muted=quiet, read=read())),
     ):

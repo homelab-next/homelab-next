@@ -1,6 +1,6 @@
 ---
 summary: 'The status hub, read-only but for a few writes: sources, collector, mTLS edge, Approvals, messages, registers, phone app, send an agent, memory page.'
-summary_of: outline:sha256:96135288c47b1fb0
+summary_of: outline:sha256:e39905827e99e6ad
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Status hub: one read-only place for activity and status
@@ -95,6 +95,7 @@ Built-in mappers for sources this repository has:
 | `orchestrator-queue` | the LLM orchestrator's `GET /admin/queue-summary` (`poll-http-json`, section 7) | `queued`, `running` (live work), `history` |
 | `agentmetry-audit` | Agentmetry's `GET /api/v1/audit/status` (`poll-http-json`, section 7) | `audit-trail`: warn when off, empty, or silent past `warn_after_s` |
 | `prometheus-alerts` | Prometheus `GET /api/v1/alerts` (`poll-prometheus` only, section 7) | one per firing alert, by severity |
+| `case-alerts` | the record `hnx cases alerts-record` writes (`poll-file`; [Close one alert](#close-one-alert)) | one per open alert, `<alert id>`: critical and high fail, medium warn, low and informational ok; a record past `valid_until` is an error, never a calm list |
 | `job-last-run` | a directory of last-run records (`poll-file`, below), or one record, or a list of them | one per job and host, `<job id>@<host>`: fail when the run failed, warn when the next one is overdue |
 | `table-snapshot-age` | a lake catalog's REST `LoadTableResult` for one table (`poll-http-json`; registry 2.12) | one item (`mapping.item`): the age of the newest snapshot against `warn_after_s` and `fail_after_s`; no snapshot is warn |
 | `backup-snapshot-age` | a backup server datastore's snapshot list, `GET /api2/json/admin/datastore/<store>/snapshots` (`poll-http-json`; registry 2.12) | one per backup group, `<type>/<id>`: the newest snapshot's age against the same limits; a failed verification is fail; an empty datastore is fail. With `mapping.expected` (2.18, the groups the guest records declare) a declared group with no snapshot is fail, and an undeclared group is shown as a leftover with no backup policy, not red |
@@ -2240,8 +2241,9 @@ route and no menu entry. Only the approver group gets the page or its menu entry
 
 `homelabnext.status.door.WRITES` is every `POST` the hub may answer: `/approvals/decide`,
 `/settings/notify`, `/item/dismiss` and `/item/undo` (with the item store on), `/item/dispatch`
-(with the sender configured), `/memory/pick` (with [picking on the memory page](#the-memory-page)) and
-`/question/answer` (with [answers](#answering-a-question) on). One that is not configured answers `405`, like every other `POST`; a test walks
+(with the sender configured), `/memory/pick` (with [picking on the memory page](#the-memory-page)),
+`/question/answer` (with [answers](#answering-a-question) on) and `/alert/close` (with
+[closing](#close-one-alert) on). One that is not configured answers `405`, like every other `POST`; a test walks
 the routes to hold that. A write passes one door, the same code for each: the host guard, the front
 door and an approver group, a canonical username, the same-origin check, a form body of a bounded
 length with exactly the route's fields, then its form token; one access-log line per attempt, a
@@ -2831,6 +2833,47 @@ approval:** it answers its own question, calls no broker and starts nothing.
   After 4 hours (`--answers-late-hours`) an answer nobody picked up says so. Nothing is sent for it.
 - **Copies.** The nightly copy takes the person store through SQLite while answers are on. The hub
   removes no row.
+
+### Close one alert
+
+`hnx status closer` (role: `status_hub_closer`, off) lets an approver close **one** security alert of
+the case manager, with a reason
+([ADR-0072](adr/0072-the-hub-takes-an-answer-and-asks-to-close-one-alert.md) part 2). There is no bulk
+close, no silencing, no case closing and no reopening from the hub.
+
+- **The alerts.** `hnx cases alerts-record --config FILE --out FILE [--account LOGIN]`, run where
+  `hnx cases mcp` runs and with its read-only account, writes the open alerts with their ids
+  (`schemas/status/case_alerts.schema.json`). Run it every few minutes: after 15 the record is old.
+  Bring the file to the hub as any named record (`hnx-status-reader --record`), and register a source
+  with `mapping: {builtin: case-alerts}`, marked `security` in the views. The hub holds no key for it.
+- **Where the button is.** On the alert's own page and on its cards and rows in the app (press and
+  hold, 0.9 s), and on `GET /hud/alert?item=<source>/<module>/<id>`, a confirm page. Only for a
+  person who may decide on the Approvals page. An alert in a case has no button.
+- **The reasons.** *Harmless* (resolution *Legitimate*), *Our own test* and *Repaired* (both *True
+  Positive Without Impact*), with a note of at most 500 characters. The note is in the case manager
+  and, as a parameter of the action, in the broker's audit record: write no password there.
+- **The way.** `POST /alert/close` (`token`, `item`, `occurrence`, `reason`, `note`), through the
+  door, to the closer on a socket only the hub's user is answered on. It takes the alert's id from
+  the hub's own state, never from the form, and asks the broker for `alert.close`
+  ([Closing one alert](broker.md#closing-one-alert)). At most 30 an hour
+  (`status_hub_closer_max_per_hour`).
+- **Messages.** Each close sends one loud message that names the alert by id, severity, reason and
+  person; never its title or the note. A hub whose messages are not on still closes, and marks the
+  message told only once a pass with messages on has sent it.
+- **No clear answer.** The page says it is not known whether the alert was closed, and the message
+  says "may have been closed". Look in the case manager.
+- **Reopening** is done in the case manager. Closing silences nothing: the same finding tomorrow is a
+  new alert.
+- **Switching off.** `status_hub_closer: false` stops the service: no button, and the write answers
+  `405`. For good, also remove the broker's grant and disable the closing account.
+- **The daily check.** `hnx status close-check --record FILE --audit DIR` reads the record made with
+  `--account <the closing account's login>` and the broker's audit directory, on a host where one
+  user may read both. Exit 1: a change of that account in the last 7 days has no `alert.close`,
+  so somebody else may hold its key; or not one `alert.close` that ended well has its change, so
+  the wrong account is watched or nothing was closed. One without a change beside others that have
+  theirs is named and not red: the handler refused that press (the alert had changed, say), and
+  the audit does not keep what a handler answered.
+  Exit 100: it could not be measured.
 
 ### The phone app
 

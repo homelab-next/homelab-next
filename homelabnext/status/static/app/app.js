@@ -2,7 +2,8 @@
 // The phone app of the status hub (docs/status.md, "The phone app").  It asks the hub's JSON
 // routes (homelabnext/status/app.py) and draws what they say.  What it changes: a person's
 // decision on a request, posted as the website's own closed form to POST /approvals/decide, and,
-// on a hub that takes them, a person's answer to a question (POST /question/answer).  No
+// on a hub that takes them, a person's answer to a question (POST /question/answer) and a
+// press that closes one security alert with a reason (POST /alert/close).  No
 // answer of the hub is written anywhere.  Rules it keeps:
 //  * A decision is made from the opened request or from its card in the list, by a press that cannot
 //    happen by itself, on a copy less than a minute old.  Nobody has to scroll or open for it,
@@ -49,6 +50,8 @@
   const DECIDE = "/approvals/decide";
   const ANSWER = "/question/answer"; // an answer to a question; it approves nothing
   const MAX_ANSWER = 1000;
+  const CLOSE = "/alert/close"; // close one security alert with a reason
+  const CLOSE_WORDS = "Close this alert";
   // Dismiss and Undo are one tap each, posted as the website's own closed forms
   const DISMISS = "/item/dismiss";
   const UNDO = "/item/undo";
@@ -715,7 +718,8 @@
     clearTimeout(hold.timer);
     hold.node.classList.remove("on");
     const words = hold.node.querySelector("span");
-    if (words) words.textContent = hold.key.startsWith("answer ") ? "Keep holding to send" : "Keep holding to approve";
+    const more = { answer: "send", close: "close" }[hold.key.split(" ")[0]] || "approve";
+    if (words) words.textContent = "Keep holding to " + more;
     hold = null;
   }
 
@@ -1623,6 +1627,131 @@
     return parts;
   }
 
+  // ---------------------------------------------------------------- close one alert
+  const closes = new Map(); // the alert's reading -> what is picked, typed and what became of a press
+  const AGAIN = "This alert changed while you were on it. Read it again before you close it.";
+
+  /** As answerTo: another digest means another alert, so the pick goes and the words stay. */
+  function closeOf(form_) {
+    let c = closes.get(form_.item);
+    if (c && c.digest === form_.occurrence) return c;
+    const touched = Boolean(c) && c.phase !== "done" && Boolean(c.reason || c.note);
+    c = { digest: form_.occurrence, reason: "", note: c ? c.note : "", phase: "", ok: false,
+      said: touched ? AGAIN : "", cls: "say", since: touched ? performance.now() : null };
+    closes.set(form_.item, c);
+    if (touched) {
+      release();
+      disarm();
+      setTimeout(show, READ_MS);
+    }
+    return c;
+  }
+
+  /** One POST, never sent again by itself; what became of the alert is then read from the hub. */
+  async function sendClose(item) {
+    const here = place();
+    const url = here.name === "reading" ? readingData(here.source, here.item) : null;
+    const entry = url && held.get(url);
+    const one = entry && (entry.doc.readings || []).find((r) => r.close && r.close.item === item);
+    const c = closes.get(item);
+    if (stopped || !one || !c || !c.reason || c.digest !== one.close.occurrence || c.phase === "sending") return;
+    const fields = { token: one.close.token, item, occurrence: c.digest, reason: c.reason, note: c.note };
+    Object.assign(c, { phase: "sending", said: "" });
+    release();
+    disarm();
+    discard();
+    show();
+    let status = 0, said = "", ok = false;
+    try {
+      await patient(async (signal) => {
+        const answer = await write(CLOSE, fields, signal);
+        status = answer.type === "opaqueredirect" ? 401 : answer.status;
+        if (status === 401) return;
+        const text = await answer.text();
+        let doc = null;
+        try {
+          doc = JSON.parse(text);
+        } catch (err) {
+          /* a refusal is plain text */
+        }
+        if (status === 200 && doc && typeof doc.said === "string") {
+          ok = doc.ok === true;
+          said = doc.said;
+        } else if (status === 405) {
+          said = "The service that closes alerts cannot be reached, nothing was closed.";
+        } else if (status >= 400 && status < 500) {
+          const line = text.trim().split("\n")[0].replace(/^refused: /, "").slice(0, 200).replace(/\.$/, "");
+          said = "Nothing was closed: " + (line && !line.startsWith("<") ? line : "no reason was given") + ".";
+        }
+      });
+    } catch (err) {
+      /* no answer: nothing is known */
+    }
+    if (status === 401) {
+      barred("out", 401);
+      return;
+    }
+    Object.assign(c, { phase: "done", ok, cls: ok ? "say g" : "say r",
+      said: said || "We don't know whether it was closed. What the lab has recorded is shown here." });
+    discard();
+    held.delete(url); // what is recorded is read anew before anything is said of it
+    held.delete(HOME);
+    show();
+    ask();
+  }
+
+  /** Press and hold, as Approve. */
+  function holdClose(form_, c, ready) {
+    const key = "close " + form_.item + " " + c.digest;
+    const again = armed && armed.key === key;
+    const node = button("btn hold wide" + (hold && hold.key === key ? " on" : ""), (e) => {
+      if (e.detail !== 0 || hold) return; // a tap or a click does nothing: the finger has to stay
+      if (armed && armed.key === key) {
+        disarm();
+        sendClose(form_.item);
+        return;
+      }
+      disarm();
+      armed = { key, timer: setTimeout(() => { armed = null; show(); }, ARM_MS) };
+      show();
+    }, mute(el("i", "")), el("span", "", again ? "Press again to close" : "Hold to close this alert"));
+    const described = { "aria-describedby": "closehow" };
+    return keyed("hold " + key, set(node, ready ? described : { ...described, disabled: "" }));
+  }
+
+  /** What stands below the reading of an open alert, for a person who may close it. */
+  function closePart(one) {
+    const form_ = one.close;
+    if (!form_) {
+      // closed or changed since: what was said of the press stays on the page of its alert
+      const c = closes.get(one.id);
+      return c && c.said ? keyed("closed " + one.id, set(el("div", c.cls, c.said), { role: "status" })) : null;
+    }
+    const c = closeOf(form_);
+    const told_ = c.said ? keyed("closed " + one.id, set(el("div", c.cls, c.said), { role: "status" })) : null;
+    if (c.phase === "done" && c.ok) return told_; // the list is read again soon: no second press
+    const wait = c.since !== null && performance.now() - c.since < READ_MS;
+    const choices = form_.reasons.map((r) => keyed("reason " + r.value, set(
+      button("card opt" + (c.reason === r.value ? " on" : ""), () => {
+        c.reason = r.value;
+        release();
+        disarm();
+        show();
+      }, el("div", "t", r.said)), { role: "radio", "aria-checked": String(c.reason === r.value) })));
+    const box = set(el("textarea", "answer"), { id: "closenote", maxlength: String(form_.note_max), rows: "3" });
+    box.value = c.note;
+    return keyed("close " + one.id, el("div", "",
+      keyed("pick", heading(CLOSE_WORDS)), keyed("what", el("p", "m", form_.what)), choices,
+      keyed("label", set(el("label", "m", "A note, if you want one. Never write a password here."), { for: "closenote" })),
+      keyed("note " + one.id, box),
+      holdClose(form_, c, Boolean(c.reason) && c.phase !== "sending" && !wait),
+      keyed("closehow", set(el("p", "m", "Press and hold. With a keyboard or a screen reader, press twice within 5 seconds."), { id: "closehow" })),
+      told_));
+  }
+
+  /** The way from a list to the alert's own page, where it is closed. */
+  const closeLink = (reading_) => way(address("/app/reading", reading_), "btn", CLOSE_WORDS);
+
   // ---------------------------------------------------------------- send an agent
   const DISPATCH = "/item/dispatch";
   const MAX_NOTE = 500;
@@ -1780,6 +1909,7 @@
         () => press(DISMISS, { ...item.dismiss, how: "worse", back: "home" }, HOME, goneFrom(item.id))),
       send && send.ask && askButton(item),
       send && readRequest(send, "btn"),
+      item.closable && closeLink(item.reading),
     ].filter(Boolean);
     const buttons = acts.length ? el("div", "btns", acts) : null; // a link holds no button: they stand beside it
     const to = inApp(item);
@@ -1915,7 +2045,9 @@
       const line = row(onward(i), i.title, joined(send && send.said ? send.said : i.who ? "Who: " + i.who : i.sentence, i.when),
         tag(i.tag, i.state));
       // a link holds no button: it stands below the line, and so does why there is none
-      const below = send && send.ask ? el("div", "btns", askButton(i)) : whyNone(i.send_why);
+      const ask_ = send && send.ask ? askButton(i) : null;
+      const close_ = i.closable ? closeLink(i.reading) : null;
+      const below = ask_ || close_ ? el("div", "btns", ask_, close_) : whyNone(i.send_why);
       return keyed(i.id, below ? el("div", "rowed", line, below) : line);
     }));
     return [heading(title, count), count ? list : el("div", "card", el("p", "", calm)),
@@ -2412,8 +2544,11 @@
       const key = send && send.ask ? cardKey(send.ask.item) : cardKey(found.id);
       const bar = busy(key) ? asking() : send && send.ask ? button("btn pri wide", open(send), sendWords(send)) : null;
       const members = found.members.map((m) => {
-        if (m.reading) return keyed(m.reading.source + " " + m.reading.item,
-          row(way(address("/app/reading", m.reading)), m.name, m.sentence, tag(m.tag, m.state)));
+        if (m.reading) {
+          const line = row(way(address("/app/reading", m.reading)), m.name, m.sentence, tag(m.tag, m.state));
+          return keyed(m.reading.source + " " + m.reading.item,
+            m.closable ? el("div", "rowed", line, el("div", "btns", closeLink(m.reading))) : line);
+        }
         const own = m.send && m.send.ask ? cardKey(m.send.ask.item) : null;
         return found.members.length < 2 ? null : keyed("source " + m.name, el("div", "card", tag(m.tag, m.state),
           el("div", "t", m.name), el("p", "", m.sentence), own ? pressed(own, m.send) : null, sentBox(m.send), foundBox(m.found, now), whyNone(m.send_why),
@@ -2460,7 +2595,7 @@
         foundBox(one && one.found, now),
         doc.sent_said ? el("div", "say g", el("b", "", doc.sent_said)) : null,
         doc.dismissed_why ? el("div", "say", doc.dismissed_why) : null,
-        list.map((one) => [reading(one, now), dismissPart(one, data)]), pinning] };
+        list.map((one) => [reading(one, now), closePart(one), dismissPart(one, data)]), pinning] };
     },
 
     lost: () => ({
@@ -2894,6 +3029,7 @@
         if (node.isConnected && !node.disabled && !document.hidden
           && Math.abs(node.getBoundingClientRect().top - top) <= SLIP_PX) {
           if (id === "answer") sendAnswer(second, "answer");
+          else if (id === "close") sendClose(second);
           else submit(id, op);
         }
       }, HOLD_MS),
@@ -2915,6 +3051,14 @@
     if (e.repeat && e.target instanceof Element && e.target.closest("button.hold")) e.preventDefault();
   });
   document.addEventListener("input", (e) => {
+    if (e.target.id === "closenote") {
+      const here = place();
+      const entry = held.get(readingData(here.source, here.item));
+      for (const r of (entry && entry.doc.readings) || []) {
+        if (r.close && closes.has(r.close.item)) closes.get(r.close.item).note = e.target.value;
+      }
+      return;
+    }
     if (e.target.id === "answertext") {
       const a = asks.get(place().id);
       if (a) {

@@ -1182,6 +1182,8 @@ class HudSite:
         self.messages: Any = None
         #: "Send an agent" (:class:`.send_site.SendSite`), None without the sender service
         self.sender: Any = None
+        #: "Close this alert" (:mod:`.close_site`), set where the server has one
+        self.closer: Any = None
         #: Dismiss and Undo (:class:`.dismiss.DismissSite`), None without the item store
         self.dismissals: Any = None
         #: what ``/`` shows instead (:class:`.start_page.StartPage`), None: the home page
@@ -2211,7 +2213,8 @@ class HudSite:
             what = f'<p class="what">{esc(r.what)}</p>' if r.what else ""
             out.append(
                 f"<h2>{state_html(r.state)} {esc(r.name)}</h2>{flash}{lead}"
-                f'{self._send_html(ctx, r, q, sender_of)}<dl class="facts">{table}</dl>'
+                f"{self._send_html(ctx, r, q, sender_of)}{self.closer.link(r.key) if self.closer else ''}"
+                f'<dl class="facts">{table}</dl>'
                 f"{ctx.trend_html(r, t.trend)}{what}{self._on_reading(facts, shown, actor, r)}"
                 "<details><summary>Technical text</summary>"
                 f"<p><code>{esc(t.technical)}</code></p>"
@@ -2262,6 +2265,7 @@ class HudSite:
             f'{state_html(r.state)} <span class="rs">{esc(r.sentence)}</span>{head}</summary>'
             f'<div class="body">{limit}{normal}{trend}{body}'
             f'<div><a href="{esc(reading_href(r))}">details</a></div>'
+            f"{self.closer.link(r.key) if self.closer else ''}"
             f"<div>Last read {esc(W.ago(now, r.observed_at))} ago</div>{about}"
             f"<div>Source <code>{esc(r.source)}</code></div></div></details>"
         )

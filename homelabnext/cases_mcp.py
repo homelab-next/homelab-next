@@ -35,6 +35,9 @@ Why it cannot write or reach anything else:
 Settings (YAML, :func:`load_settings`): ``url`` (``https://host[:port]``), ``token_file``,
 ``ca_file?``, ``server_name?``, ``listen_host``, ``listen_port``, ``path`` (default ``/mcp``),
 ``timeout_s`` (20), ``max_bytes`` (4 MiB), ``content_cap`` (16384). Unknown keys are refused.
+
+``hnx cases alerts-record --config FILE --out FILE [--account LOGIN]`` writes the open alerts for
+the status hub with the same settings and reads (:mod:`homelabnext.case_alerts`).
 """
 
 from __future__ import annotations
@@ -44,16 +47,18 @@ import json
 import re
 import ssl
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from homelabnext import case_alerts
 from homelabnext._mcp_serve import (
     command_line,
     read_token_file,
@@ -681,10 +686,41 @@ def serve(settings: Settings, store: CaseStore) -> int:
     return serve_until_stopped(make_server(settings, store), "hnx cases mcp", settings.path)
 
 
+def record(
+    config: str,
+    out: str,
+    account: str = "",
+    store: CaseStore | None = None,
+    clock: Callable[[], float] = time.time,
+) -> int:
+    """``alerts-record``: 0 written, 2 settings, 100 when the case store could not be read (the
+    file of before stays, and stops counting at its ``valid_until``)."""
+    try:
+        store = store or CaseStore(load_settings(config))
+    except SettingsError as exc:
+        print(f"hnx cases alerts-record: {exc}", file=sys.stderr)
+        return 2
+    try:
+        case_alerts.write(out, case_alerts.build(store._get, account, clock()))
+    except (ToolError, OSError, ValueError, KeyError, TypeError) as exc:
+        said = str(exc) if isinstance(exc, ToolError | OSError) else type(exc).__name__
+        print(f"hnx cases alerts-record: {said}", file=sys.stderr)
+        return 100
+    return 0
+
+
 def main(argv: list[str]) -> int:
     """``hnx cases mcp --config FILE [--check]``: exit 0 (served until stopped, or checked), 2 on
     usage or settings (a token file that is missing or not owner-only included), 100 when
-    ``--check`` could not read the alerts."""
+    ``--check`` could not read the alerts.
+
+    ``hnx cases alerts-record --config FILE --out FILE [--account LOGIN]``: the open alerts as
+    one record for the status hub (:mod:`homelabnext.case_alerts`)."""
+    match list(argv):
+        case ["alerts-record", "--config", config, "--out", out]:
+            return record(config, out)
+        case ["alerts-record", "--config", config, "--out", out, "--account", account]:
+            return record(config, out, account)
     parsed = command_line(list(argv), "hnx cases mcp", main.__doc__)
     if isinstance(parsed, int):
         return parsed
