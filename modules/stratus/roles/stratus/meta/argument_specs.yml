@@ -38,7 +38,7 @@ argument_specs:
       stratus_version:
         type: str
         description: The CLI's exact release (x.y.z). Never "latest". Raise stratus_sha256 with it.
-        default: "2.38.2"
+        default: "2.39.0"
       stratus_sha256:
         type: dict
         description: The sha256 of the release's Linux archive per architecture (x86_64 and arm64); the download is refused unless it matches.
@@ -52,8 +52,8 @@ argument_specs:
             description: sha256 of stratus-red-team_Linux_arm64.tar.gz.
             required: true
         default:
-          x86_64: 2e2448f42dc5ab44aaef602ed2a8d9b7220a82f987d2a06620cf341a192873b4
-          arm64: 20cd30efdbe1e1e6335bbb31dd0e17ba8395e9951693eb91b1fa4d2a8430c252
+          x86_64: c353f5d5618a9e833945e1ad6b6bb30f499776c3d5264db2bb9867bc18fabb51
+          arm64: 44ecf2c4e406c7dbe0e760de1731807cc71acc12a26bfa670bf2596a884faac5
       stratus_release_repository:
         type: str
         description: The base URL the release archive is fetched from (<base>/v<version>/<archive>).

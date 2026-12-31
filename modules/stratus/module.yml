@@ -54,7 +54,7 @@ config:
   stratus_version:
     type: string
     description: the pinned CLI release (stratus_version); its Linux archive checksums are pinned beside it (stratus_sha256)
-    default: "2.38.2"
+    default: "2.39.0"
     overlay: optional
   aws_credentials:
     type: secret

@@ -17,7 +17,7 @@ names. Use outside the lab requires explicit permission.
 | | |
 |---|---|
 | Kind | feature, no slot, no registry row, no public route |
-| Release | 2.38.2 (`stratus_version`), the Linux archives' sha256 pinned beside it (`stratus_sha256`) |
+| Release | 2.39.0 (`stratus_version`), the Linux archives' sha256 pinned beside it (`stratus_sha256`) |
 | Host role | `server`: kind `vm`, **exposure `isolated`**, baseline `base`, 1 vCPU, 2 GB, 10 GB |
 | Role | `stratus` (role interface v1) |
 | Requires | `cap:secrets` (the access key, read by name at deploy time) |

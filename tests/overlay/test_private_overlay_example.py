@@ -526,7 +526,7 @@ def test_a_lab_without_modules_is_checked_too(tmp_path):
 
 
 def test_zizmor_accepts_the_templates():
-    """docs/private-overlay.md says the templates pass zizmor (checked with 1.31.1, offline)."""
+    """docs/private-overlay.md says the templates pass zizmor (checked with 1.33.1, offline)."""
     require_tool("zizmor")
     r = subprocess.run(
         ["zizmor", "--offline", "--no-progress", *map(str, TEMPLATES)],

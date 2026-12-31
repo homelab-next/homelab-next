@@ -13,22 +13,22 @@ raptor_python_min: "3.13"
 raptor_semgrep_version: "1.189.0"
 # Tools an operator runs by hand (README, "Tools installed"). Each release download is checked against
 # its sha256: move a version together with its sum, from the release's own checksum file.
-raptor_gosec_version: "2.22.5"
+raptor_gosec_version: "2.30.0"
 # gosec_<version>_linux_amd64.tar.gz
-raptor_gosec_sha256: "4b2c79d71054d44d4b96408823dbe80c1a5aac154ca0b3bc5e76dce93c96a791"
+raptor_gosec_sha256: "3fcce2c4e802ff4169217874602a7df355e9a37bcb6ffaa34b08f3d5f336cdfb"
 # the Go gosec loads code with: empty, the distribution's own; a backports release (trixie-backports), and
 # golang-go comes from there, nothing else does
 raptor_golang_apt_release: ""
 # off: CodeQL's terms allow only some uses (README)
 raptor_codeql_enabled: false
-raptor_codeql_version: "2.19.4"
+raptor_codeql_version: "2.27.7"
 # codeql-bundle-linux64.tar.gz of codeql-bundle-v<version>
-raptor_codeql_sha256: "f2a7356a1826b844827d03b5cf00e75aa57d7d02f64e83132eafe28a4a878638"
+raptor_codeql_sha256: "3305b7323394d5a0e31b1804bdb6869ecb79417d14b8a7d1ae66e5fdc347ff60"
 # off: Snyk sends what it tests to its own cloud (README)
 raptor_snyk_enabled: false
-raptor_snyk_version: "1.1298.1"
+raptor_snyk_version: "1.1309.1"
 # snyk-linux of v<version>
-raptor_snyk_sha256: "9fef71f4c12094b5682996f1970f1184d4b048b1faa20f67094ab1407b3d8afc"
+raptor_snyk_sha256: "728976a87371c5c631bd51a2d6f7d8dfcdcb59033cb020894c2ea85acb498d15"
 raptor_user: hnx-raptor
 raptor_group: hnx-raptor
 raptor_data_root: /var/lib/hnx-modules/raptor
