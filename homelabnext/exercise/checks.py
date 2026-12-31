@@ -102,6 +102,8 @@ CHECKS: dict[str, Check] = {
         ("/home/{m}", "/home/{m}/.ssh"),
     ),
     "service-env-file": Check("T1574.006", "persistence", "/etc/default/{m}"),
+    "udev-rule": Check("T1546.017", "persistence", "/etc/udev/rules.d/{m}.rules"),
+    "kernel-module-list": Check("T1547.006", "persistence", "/etc/modules-load.d/{m}.conf"),
     "ssh-refused": Check("T1110.001", "credential-access", ""),
     "dns-listed-name": Check("T1071.004", "command-and-control", ""),
 }

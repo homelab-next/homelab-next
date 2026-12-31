@@ -259,7 +259,8 @@ def this_host():
 
 def moved(text, root):
     """The real shell text, with every folder it writes in moved under ``root``."""
-    for d in ("/etc/cron.d", "/etc/systemd/system", "/etc/profile.d", "/etc/default", "/home"):
+    etc = ("cron.d", "systemd/system", "profile.d", "default", "udev/rules.d", "modules-load.d")
+    for d in (*(f"/etc/{e}" for e in etc), "/home"):
         (root / d[1:]).mkdir(parents=True, exist_ok=True)
         text = text.replace(f"{d}/", f"{root}{d}/")
     return text
