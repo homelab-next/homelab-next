@@ -12,6 +12,10 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOL = ROOT / "tools" / "precheck_modules.py"
+sys.path.insert(0, str(TOOL.parent))
+import precheck_modules
+
+ci_local = precheck_modules.ci_local  # the copy the tool uses
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -101,6 +105,30 @@ def test_shared_code_is_left_to_ci_and_said(repo):
 def test_a_changed_test_file_runs_alone(repo):
     (repo / "tests/status/test_other.py").write_text("def test_it():\n    assert True\n")
     assert _listed(_run(repo, "--list")) == ["tests/status/test_other.py"]
+
+
+def test_the_tests_run_as_on_a_runner_and_no_secret_gets_on_the_command_line(
+    monkeypatch, tmp_path, capsys
+):
+    monkeypatch.setattr(ci_local.Host, "_probe_netns", staticmethod(lambda: True))
+    monkeypatch.setattr(ci_local, "seat_dirs", lambda keep: ([f"{tmp_path}/hnx-installed"], []))
+    monkeypatch.setenv("PATH", "/home/someone/.local/bin:/usr/bin")
+    monkeypatch.setenv("GH_TOKEN", "made-up-value")
+    monkeypatch.setenv("PYTEST_XDIST_AUTO_NUM_WORKERS", "3")
+    argv, _ = precheck_modules.as_on_a_runner(["pytest", "tests/x.py"], tmp_path / "work")
+    assert argv[-2:] == ["pytest", "tests/x.py"] and "--net" in argv and "--mount" in argv
+    assert f"none {tmp_path}/hnx-installed" in argv[argv.index("-c") + 1]
+    assert "PYTEST_XDIST_AUTO_NUM_WORKERS=3" in argv  # this run's share of the machine
+    assert not [a for a in argv if "made-up-value" in a or "/home/someone" in a]
+    assert f"{tmp_path}/hnx-installed" in capsys.readouterr().out
+
+
+def test_without_the_right_to_hide_anything_the_tests_run_as_they_are_and_it_says_so(
+    monkeypatch, tmp_path, capsys
+):
+    monkeypatch.setattr(ci_local.Host, "_probe_netns", staticmethod(lambda: False))
+    assert precheck_modules.as_on_a_runner(["pytest"], tmp_path) == (["pytest"], None)
+    assert "CI's do not" in capsys.readouterr().out
 
 
 @pytest.mark.static

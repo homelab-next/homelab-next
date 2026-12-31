@@ -96,7 +96,9 @@ private-overlay and hygiene scans, `no_raw_endpoints`, `product_name_lint`, `rol
 the changelog check, the invariants register's fast criteria, gofmt, vet and staticcheck when `orchestrator/`
 changed and Go is installed, the `static` pytest rules, and the direct tests of the changed modules and
 roles from every test folder (`tools/precheck_modules.py`: the changed test files, and those whose name or
-text names the module or role; it prints which ran, and that CI runs the rest; in CI it runs nothing). It
+text names the module or role; it prints which ran, and that CI runs the rest; in CI it runs nothing). Where
+`sudo -n unshare` is allowed they run as on CI's runner: no network, its PATH, and the folders that installed modules left on your
+machine hidden; elsewhere it says that they see your machine. It
 ends with `precheck: OK in Ns`, or `precheck: FAILED in Ns: <targets>` naming each failed target
 (each target's output is grouped above). The base is the merge base with `origin/main` (fetch
 first); `BASE=<rev>` overrides it, and with no `origin/main` the ratchets are skipped and it says
