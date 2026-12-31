@@ -764,3 +764,294 @@ def test_a_table_that_differs_is_one_line_and_takes_no_row(dirs, engine):
     sent = [parse_using(s)[0] for s in engine.statements]
     assert any(s.startswith("SHOW COLUMNS") for s in sent)
     assert not any(s.startswith("INSERT") for s in sent)
+
+
+# --- what the newest hunt changed, counted --------------------------------------------------------
+
+HUNTS_QUERY = MODULE / "queries" / "new-since-last-hunt.sql"
+NOW = datetime(2026, 3, 6, tzinfo=UTC).timestamp()
+CONFIG = "Custom.Linux.Persistence.ConfigHunt"
+MARKER = "zzmarker"
+EVERY = {
+    ("Linux.Sys.Users", ""): "accounts",
+    ("Linux.Sys.Groups", ""): "groups",
+    ("Linux.Sys.Crontab", "CronTabs"): "scheduled jobs",
+    ("Linux.Sys.SUID", ""): "files that run as root",
+    (CONFIG, "SSHAuthorizedKeys"): "sign-in keys",
+    (CONFIG, "Sudoers"): "sudo rules",
+    (CONFIG, "PAMConfig"): "sign-in settings",
+    (CONFIG, "LdSoPreload"): "preloaded libraries",
+    (CONFIG, "RcLocalInitdMotd"): "start scripts",
+    (CONFIG, "KernelModules"): "kernel modules",
+    (CONFIG, "SystemdUnitFiles"): "start files",
+    (CONFIG, "Unheard"): "other items",
+    ("Linux.New.Thing", ""): "other items",
+}
+
+
+def found_row(hunt, day, what, n, *, client="C.1", host="web-01"):
+    artifact, source = what
+    text = f"{MARKER}-{n}"
+    row = {"Line": text, "Content": text, "OSPath": f"/{text}", "Command": text}
+    return {**line(hunt, day, row, client=client, source=source, host=host), "artifact": artifact}
+
+
+def two_hunts(dirs, new, *, before=(), per=1, **who):
+    """A first hunt that read every source in ``new``, and a second with ``per`` rows of each."""
+    parts = sorted({f"{a}/{s}" if s else a for a, s in [*new, *before]})
+    kept = ("Linux.Sys.Users", "")
+    for hunt, rows in (
+        ("H.A", [found_row("H.A", 1, kept, 0, **who)]
+         + [found_row("H.A", 1, w, "old", **who) for w in before]),
+        ("H.B", [found_row("H.B", 2, kept, 0, **who)]
+         + [found_row("H.B", 2, w, i, **who) for w in new for i in range(1, per + 1)]),
+    ):  # fmt: skip
+        write(dirs[0], hunt, rows)
+        mark(dirs[0], hunt, sources=sorted({*parts, kept[0]}))
+
+
+def counted(dirs, lake, now=NOW, query=HUNTS_QUERY, prom=True, opener=None):
+    target = dirs[1].with_name("hunts.prom") if prom else None
+    doc = SENDER.send(
+        dirs[0], dirs[1], opener or (lambda: lake), marks=marks_of(dirs[0]), clock=lambda: now,
+        query=query, prom=target,
+    )  # fmt: skip
+    return doc, (target.read_text() if target and target.exists() else "")
+
+
+def notes(text):
+    return sorted(
+        x.split('what="')[1].rsplit('"', 1)[0]
+        for x in text.splitlines()
+        if x.startswith(f"hnx_{MID}_hunt_note{{")
+    )
+
+
+@pytest.mark.parametrize("per", [1, 3])
+def test_every_kind_is_counted_and_the_quiet_ones_are_named(dirs, lake, per):
+    two_hunts(dirs, list(EVERY), per=per)
+    doc, text = counted(dirs, lake)
+    changes = doc["changes"]
+    assert (changes["hunt_id"], changes["time"], changes["cut"]) == ("H.B", 1772409600, False)
+    assert "error" not in changes and json.loads(dirs[1].read_text())["changes"] == changes
+    got = {(c["kind"], c["change"]): c["count"] for c in changes["counts"]}
+    want = {(kind, "new"): per for kind in EVERY.values()}
+    want["other items", "new"] = 2 * per
+    assert got == want and {c["host"] for c in changes["counts"]} == {"web-01"}
+    one = {
+        "accounts": "account", "groups": "group", "scheduled jobs": "scheduled job",
+        "files that run as root": "file that runs as root", "sign-in keys": "sign-in key",
+        "sudo rules": "sudo rule", "sign-in settings": "sign-in setting",
+        "preloaded libraries": "preloaded library", "start scripts": "start script",
+        "kernel modules": "kernel module",
+    }  # fmt: skip
+    assert notes(text) == sorted(f"{per} new {one[k] if per == 1 else k} on web-01" for k in one)
+    assert f'hunt_changes{{machine="web-01",kind="start files",change="new"}} {per}\n' in text
+    assert f"\nhnx_{MID}_hunt_changes_timestamp_seconds 1772409600\n" in text
+    assert dirs[1].with_name("hunts.prom").stat().st_mode & 0o777 == 0o644
+
+
+def test_only_counts_leave_the_comparison(dirs, lake, capsys):
+    two_hunts(dirs, list(EVERY), before=list(EVERY), per=2)
+    counted(dirs, lake, query=None)
+    seen = []
+
+    class Watching:
+        def query(self, sql, params=None):
+            found = lake.query(sql, params)
+            seen.extend(found)
+            return found
+
+        write_batch = lake.write_batch
+
+    dirs[1].unlink()  # everything is sent again, and then compared
+    doc, text = counted(dirs, lake, opener=Watching)
+    assert {c["change"] for c in doc["changes"]["counts"]} == {"new", "gone"}
+    held = [dirs[1].read_text(), text, str(seen), *capsys.readouterr()]
+    assert MARKER in str(stored(lake)) and not any(MARKER in x for x in held)
+
+
+def test_gone_first_look_missing_and_first_hunt_are_counted(dirs, lake):
+    for hunt, found in SAMPLE.files().items():
+        write(dirs[0], hunt, found)
+        read = {f"Linux.Example/{x}" for x in ("CronTabs", "SSHAuthorizedKeys")}
+        read |= {f"Linux.Example/{x['source']}" for x in found}
+        mark(dirs[0], hunt, sources=sorted(read))
+    doc, text = counted(dirs, lake)
+    got = {(c["host"], c["kind"], c["change"]): c["count"] for c in doc["changes"]["counts"]}
+    assert got["host-2", "machine", "machine-missing"] == 1
+    assert got["host-5", "machine", "first-hunt"] == 1
+    assert got["host-1", "other items", "gone"] == 2
+    assert got["host-1", "other items", "first-look"] == 1
+    assert notes(text) == ["host-2 did not answer", "host-3 did not answer"]
+
+
+def test_a_first_look_counts_the_rows_not_compared(dirs, lake):
+    hunted(dirs, "H.A", 1, sources=[TABS])
+    hunted(dirs, "H.B", 2, ("/e/one", "1"), ("/e/two", "2"), sources=[TABS, SCRIPTS])
+    doc, text = counted(dirs, lake)
+    assert doc["changes"]["counts"] == [
+        {"host": "host-a", "kind": "scheduled jobs", "change": "first-look", "count": 2}
+    ]
+    assert notes(text) == []
+
+
+@pytest.mark.parametrize(
+    "host, label",
+    [
+        ("web-01.example.com", "web-01.example.com"),
+        ('web"} 1\nx', "unnamed"),
+        ("-web", "unnamed"),
+        ("web_01", "unnamed"),
+        ("a" * 64, "unnamed"),
+        ("", "unnamed"),
+        ("web-01\n", "unnamed"),
+    ],
+)
+def test_an_odd_host_name_is_no_label(dirs, lake, host, label):
+    two_hunts(dirs, [("Linux.Sys.Users", "")], host=host)
+    doc, text = counted(dirs, lake)
+    assert [c["host"] for c in doc["changes"]["counts"]] == [label]
+    assert notes(text) == [f"1 new account on {label}"]
+
+
+def test_label_values_are_escaped():
+    assert SENDER._label('a\\b"c\nd') == 'a\\\\b\\"c\\nd'
+
+
+class Deaf:
+    """A lake that takes the rows and then fails the comparison."""
+
+    def __init__(self, lake, answer):
+        self.lake, self.answer, self.write_batch = lake, answer, lake.write_batch
+
+    def query(self, sql, params=None):
+        if "AS found" in sql:
+            return self.answer()
+        return self.lake.query(sql, params)
+
+
+def refused():
+    class EngineError(LakeError):
+        error_name = "PERMISSION_DENIED"
+
+    raise EngineError(f"a message that quotes {MARKER}")
+
+
+@pytest.mark.parametrize(
+    "answer, said",
+    [
+        (refused, "EngineError PERMISSION_DENIED"),
+        (lambda: [{"odd": 1}], "KeyError"),
+        (lambda: [{"change": "odd", "hostname": "a"}], "ValueError"),
+    ],
+)
+def test_a_failed_comparison_keeps_the_sending_and_the_old_numbers_old(dirs, lake, answer, said):
+    two_hunts(dirs, [("Linux.Sys.Users", "")])
+    first, text = counted(dirs, lake)
+    write(dirs[0], "H.C", [found_row("H.C", 3, ("Linux.Sys.Users", ""), 9)])
+    doc, after = counted(dirs, lake, opener=lambda: Deaf(lake, answer))
+    assert doc["problems"] == [] and doc["hunts"]["H.C"]["pending_since"] is None
+    assert doc["changes"] == {**first["changes"], "error": said} and after == text
+
+
+def test_a_failed_comparison_is_made_again_with_nothing_new_to_send(dirs, lake):
+    two_hunts(dirs, [("Linux.Sys.Users", "")])
+    failed, text = counted(dirs, lake, opener=lambda: Deaf(lake, refused))
+    assert "error" in failed["changes"] and text == ""
+    doc, after = counted(dirs, lake, now=NOW + 900)
+    assert "error" not in doc["changes"] and doc["changes"]["hunt_id"] == "H.B"
+    assert notes(after) == ["1 new account on web-01"]
+    assert json.loads(dirs[1].read_text())["changes"] == doc["changes"]
+
+
+def test_a_first_comparison_that_fails_claims_nothing(dirs, lake):
+    two_hunts(dirs, [("Linux.Sys.Users", "")])
+    doc, text = counted(dirs, lake, query=dirs[1].with_name("no-such.sql"))
+    assert doc["problems"] == [] and doc["changes"] == {"error": "FileNotFoundError"}
+    assert text == ""
+
+
+def test_a_hunt_outside_the_window_is_no_answer(dirs, lake):
+    two_hunts(dirs, [("Linux.Sys.Users", "")])
+    doc, text = counted(dirs, lake, now=NOW + 30 * 86400)
+    assert doc["changes"] == {"error": "LookupError"} and text == ""
+
+
+def test_the_window_is_14_days(dirs, lake):
+    two_hunts(dirs, [("Linux.Sys.Users", "")])
+    doc, _ = counted(dirs, lake, now=datetime(2026, 3, 15, 12, tzinfo=UTC).timestamp())
+    # the first hunt is older than that: the second has nothing to be compared with
+    assert {c["change"] for c in doc["changes"]["counts"]} == {"first-look", "first-hunt"}
+
+
+def test_a_metrics_file_that_cannot_be_written_is_said_and_fails_nothing(dirs, lake):
+    two_hunts(dirs, [("Linux.Sys.Users", "")])
+    target = dirs[1].with_name("hunts.prom")
+    target.mkdir(parents=True)
+    doc = SENDER.send(
+        dirs[0], dirs[1], lambda: lake, marks=marks_of(dirs[0]), clock=lambda: NOW,
+        query=HUNTS_QUERY, prom=target,
+    )  # fmt: skip
+    assert doc["problems"] == [] and doc["changes"]["error"] == "IsADirectoryError"
+    assert doc["changes"]["counts"]
+
+
+def test_a_second_run_without_a_new_hunt_compares_nothing(dirs, lake):
+    two_hunts(dirs, [("Linux.Sys.Users", "")])
+    first, _ = counted(dirs, lake)
+    target = dirs[1].with_name("hunts.prom")
+    target.unlink()
+
+    def never():
+        raise AssertionError("the lake is not asked")
+
+    doc, after = counted(dirs, lake, now=NOW + 900, opener=never)
+    assert doc["changes"] == first["changes"] and after == "" and not target.exists()
+
+
+def test_cut_lines_are_said_and_the_newest_come_first(dirs, lake, monkeypatch):
+    two_hunts(dirs, list(EVERY), before=[("Linux.Sys.Users", "")])
+    monkeypatch.setattr(SENDER, "MAX_GROUPS", 3)
+    doc, _ = counted(dirs, lake)
+    assert doc["changes"]["cut"] is True
+    assert [c["change"] for c in doc["changes"]["counts"]] == ["new"] * len(
+        doc["changes"]["counts"]
+    )
+    assert len(doc["changes"]["counts"]) <= 3
+
+
+def test_the_run_takes_the_query_beside_the_schemas_and_the_metrics_file(
+    dirs, lake, tmp_path, monkeypatch, capsys
+):
+    two_hunts(dirs, [("Linux.Sys.Users", "")])
+    etc = tmp_path / "etc"
+    etc.mkdir()
+    for name, value in (
+        ("RESULTS_DIR", dirs[0]), ("STATUS_FILE", dirs[1]), ("MARKS_DIR", marks_of(dirs[0])),
+        ("SCHEMA_DIR", etc / "schemas"), ("PROM_FILE", tmp_path / "out.prom"),
+    ):  # fmt: skip
+        monkeypatch.setenv(f"HNX_VL_{name}", str(value))
+    monkeypatch.setattr(SENDER, "_lake_opener", lambda schemas: lambda: lake)
+    monkeypatch.setattr(SENDER.send, "__kwdefaults__", {
+        **SENDER.send.__kwdefaults__, "clock": lambda: NOW})  # fmt: skip
+    assert SENDER.main(["run"]) == 0  # the query is not there yet
+    assert "newest hunt changed: FileNotFoundError" in capsys.readouterr().err
+    (etc / SENDER.QUERY_NAME).write_text(HUNTS_QUERY.read_text())
+    dirs[1].unlink()
+    assert SENDER.main(["run"]) == 0 and (tmp_path / "out.prom").exists()
+
+
+def test_a_newest_hunt_with_an_odd_id_is_a_broken_answer(dirs, lake):
+    write(dirs[0], "H.A", [line("H.A", 1, {"Command": "x"})])
+
+    class Odd:
+        write_batch = lake.write_batch
+
+        def query(self, sql, params=None):
+            if "max(time) AS time" in sql:
+                return [{"hunt_id": 'H.B"x', "time": EPOCH}]
+            return lake.query(sql, params)
+
+    doc, text = counted(dirs, lake, opener=Odd)
+    assert doc["changes"] == {"error": "ValueError"} and text == ""

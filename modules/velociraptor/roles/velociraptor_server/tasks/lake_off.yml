@@ -34,6 +34,14 @@
     - "{{ velociraptor_server_lake_script }}"
     # the key of the masked rows' items: a later sender could not read this user's file
     - "{{ velociraptor_server_data_root }}/lake/item.key"
+    - "{{ velociraptor_server_data_root }}/lake/hnx_velociraptor_hunts.prom"
+
+- name: Remove the metrics of what the hunts changed
+  ansible.builtin.file:
+    path: "{{ velociraptor_server_lake_textfile_dir }}/{{ item }}"
+    state: absent
+  loop: [hnx_velociraptor_hunts.prom, .hnx_velociraptor_hunts.tmp]
+  when: velociraptor_server_lake_textfile_dir != ''
 
 - name: Reload systemd (the units are gone)
   ansible.builtin.command:

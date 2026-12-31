@@ -181,6 +181,10 @@ argument_specs:
         type: path
         description: "The sender's settings, credentials and table schema."
         default: /etc/hnx-modules/velociraptor-lake
+      velociraptor_server_lake_textfile_dir: &lake_textfile_dir
+        type: str
+        description: "The node exporter's textfile directory for what the newest hunt changed; empty publishes no metrics."
+        default: ""
   health:
     short_description: "Fail unless the container is healthy, both ports answer as they should, the authority is the recorded one and the hunt principal holds only collect rights."
     options:
@@ -228,6 +232,7 @@ argument_specs:
       velociraptor_server_lake_manage_accounts: *lake_manage_accounts
       velociraptor_server_lake_python: *lake_python
       velociraptor_server_lake_config_dir: *lake_config_dir
+      velociraptor_server_lake_textfile_dir: *lake_textfile_dir
   readiness:
     short_description: "Fail unless the container engine is ready, the inputs and the allow-list are valid and the administrator's password resolves in its form."
     options:
@@ -275,6 +280,7 @@ argument_specs:
       velociraptor_server_lake_manage_accounts: *lake_manage_accounts
       velociraptor_server_lake_python: *lake_python
       velociraptor_server_lake_config_dir: *lake_config_dir
+      velociraptor_server_lake_textfile_dir: *lake_textfile_dir
   backup:
     short_description: "Copy the server state (configuration and authority, datastore) as a listed export, then name the data root for the backup."
     options:
@@ -322,6 +328,7 @@ argument_specs:
       velociraptor_server_lake_manage_accounts: *lake_manage_accounts
       velociraptor_server_lake_python: *lake_python
       velociraptor_server_lake_config_dir: *lake_config_dir
+      velociraptor_server_lake_textfile_dir: *lake_textfile_dir
   restore:
     short_description: "Check an export (listing, sizes, sha256, no link) and restore the configuration and datastore from it, the server stopped meanwhile; a populated target is moved aside."
     options:
@@ -369,6 +376,7 @@ argument_specs:
       velociraptor_server_lake_manage_accounts: *lake_manage_accounts
       velociraptor_server_lake_python: *lake_python
       velociraptor_server_lake_config_dir: *lake_config_dir
+      velociraptor_server_lake_textfile_dir: *lake_textfile_dir
       velociraptor_server_restore_source:
         type: path
         description: Directory holding an export (etc/, datastore/ and listing.jsonl).
@@ -420,6 +428,7 @@ argument_specs:
       velociraptor_server_lake_manage_accounts: *lake_manage_accounts
       velociraptor_server_lake_python: *lake_python
       velociraptor_server_lake_config_dir: *lake_config_dir
+      velociraptor_server_lake_textfile_dir: *lake_textfile_dir
       velociraptor_server_target_image:
         type: str
         description: "repository:tag@sha256:<digest> to move to."
@@ -471,3 +480,4 @@ argument_specs:
       velociraptor_server_lake_manage_accounts: *lake_manage_accounts
       velociraptor_server_lake_python: *lake_python
       velociraptor_server_lake_config_dir: *lake_config_dir
+      velociraptor_server_lake_textfile_dir: *lake_textfile_dir

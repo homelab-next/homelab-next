@@ -21,6 +21,11 @@ ExecStartPre=-+/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ veloci
 # named literally: a scheduled exec the script catalog resolves
 ExecStart=/usr/local/libexec/homelabnext/hnx-velociraptor-lake run
 ExecStopPost=-+/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ velociraptor_server_last_run_dir }} --group {{ velociraptor_server_last_run_group }} --job timer:velociraptor_server/lake --unit %n --calendar "{{ velociraptor_server_lake_schedule }}" --delay 0
+{% if velociraptor_server_lake_textfile_dir != '' %}
+# published by root after a good run (the sender gets no right on the exporter's folder): beside, then renamed, so the exporter
+# never reads half a file. The source is the sender's to write, so it is never followed as a link
+ExecStartPost=+/usr/bin/sh -c 'f={{ velociraptor_server_data_root }}/lake/hnx_velociraptor_hunts.prom; t={{ velociraptor_server_lake_textfile_dir }}/.hnx_velociraptor_hunts.tmp; if test -e "$$f"; then /usr/bin/dd if="$$f" of="$$t" iflag=nofollow oflag=nofollow status=none && /usr/bin/chmod 0644 "$$t" && /usr/bin/mv -f "$$t" {{ velociraptor_server_lake_textfile_dir }}/hnx_velociraptor_hunts.prom; fi'
+{% endif %}
 TimeoutStartSec=30min
 Nice=10
 UMask=0027

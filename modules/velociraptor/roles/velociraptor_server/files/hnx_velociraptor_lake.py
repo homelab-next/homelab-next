@@ -6,8 +6,8 @@
 #   purpose: Append the rows of the baseline hunts' result files to endpoint_forensics.hunts through the lake library, credentials masked, and record for each hunt how many of its rows the lake holds.
 #   owner: platform
 #   trigger: [role:velociraptor_server, timer:velociraptor_server/lake]
-#   inputs: "run; environment HNX_VL_* and HNX_SECRET_*, the endpoints HNX_ENDPOINT_LAKE_QUERY; the results and marks directories of the hunt cycle; runs under the hnx runtime release python"
-#   outputs: rows written through LakeClient.write_batch; the status file (per hunt, counts only); one line per problem on stderr, never a row or a value
+#   inputs: "run; environment HNX_VL_* and HNX_SECRET_*, the endpoints HNX_ENDPOINT_LAKE_QUERY; the results and marks directories of the hunt cycle; new-since-last-hunt.sql beside the schemas directory; runs under the hnx runtime release python"
+#   outputs: rows written through LakeClient.write_batch; the status file (per hunt, counts only; what the newest hunt changed, counted by host and kind); with HNX_VL_PROM_FILE those counts as metrics; one line per problem on stderr, never a row or a value
 #   installs_to: /usr/local/libexec/homelabnext/hnx-velociraptor-lake
 #   exit:
 #     "0": every row of every result file is in the lake
@@ -37,7 +37,11 @@ guessed.
 ``uid`` is a hash of the masked row.  So is ``item``, by which two hunts are compared, except where
 something was masked: there the masked text can be equal where the row changed, so ``item`` is an
 HMAC-SHA256 of the row (or the file's line) before masking, with a random key this sender makes
-once beside its status file (0600) and never sends or prints."""
+once beside its status file (0600) and never sends or prints.
+
+After a run that sent a hunt in full, what the newest hunt changed is counted by
+``new-since-last-hunt.sql``. The engine does the counting: of its rows only the change, the host
+name, the artifact, the source and numbers are asked for, so no path, data or item comes back."""
 
 from __future__ import annotations
 
@@ -547,6 +551,14 @@ def _previous(path: Path) -> dict:
         return {}  # everything is sent again; the key keeps it from landing twice
 
 
+def _previous_changes(path: Path) -> dict:
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        return dict(doc["changes"]) if doc.get("schema") == STATUS_SCHEMA else {}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
 def _save(path: Path, doc: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(path, json.dumps(doc, sort_keys=True) + "\n", new_file_mode=0o640)
@@ -561,6 +573,8 @@ def send(
     clock=time.time,
     max_age_s=10800,
     grace_s=21600,
+    query: Path | None = None,
+    prom: Path | None = None,
 ) -> dict:
     """One run; returns the status document it saved.  ``open_lake()`` is called for the first
     file that has to be sent, so that a lake that does not answer is recorded like any failure."""
@@ -571,6 +585,9 @@ def send(
     # every record from the start: a run that is killed must not forget what is owed
     doc["hunts"] = {i: dict(r) for i, r in old.items()}
     hunts, problems = doc["hunts"], doc["problems"]
+    if before_changes := _previous_changes(status):
+        doc["changes"] = before_changes
+    newly_sent = False
     if not results.is_dir():
         raise FileNotFoundError(f"{results}: no results directory")
     files = {m[1]: p for p in sorted(results.iterdir()) if (m := RESULTS.match(p.name))}
@@ -633,15 +650,12 @@ def send(
                     lake = lake or open_lake()
                     batch = hashlib.sha256("".join(r["uid"] for r in said).encode())
                     lake.write_batch(TABLE, said, idempotency_key=batch.hexdigest())
+                    newly_sent = True
                 record["pending_since"] = None
         except Exception as exc:  # one hunt's trouble never stops the others
-            # the kind and the engine's error name only: a message can quote a statement or a value,
-            # which hold rows
             record.pop("sha256", None)
             record["pending_since"] = now if since is None else since
-            name = getattr(exc, "error_name", None)
-            plain = type(name) is str and _ERROR_NAME.fullmatch(name)
-            why = f" ({type(exc).__name__}{f' {name}' if plain else ''})"
+            why = f" ({_why(exc)})"
             if isinstance(exc, KeyFileError):
                 why = f": the key file {KEY_NAME} is unusable"
             line = f"hunt {hunt_id}: not sent{why}"
@@ -666,8 +680,152 @@ def send(
                 del hunts[hunt_id]
         else:
             problems.append(f"hunt {hunt_id}: its file is gone and not all of it was sent")
-    _save(status, doc)
+    _save(status, doc)  # what was sent is recorded before anything is asked about it
+    # a comparison that failed is made again, whether or not anything new was sent
+    if query is not None and (newly_sent or "error" in doc.get("changes", {})):
+        doc["changes"] = _compare(open_lake, query, prom, now, doc.get("changes", {}))
+        _save(status, doc)
     return doc
+
+
+# --- what the newest hunt changed -------------------------------------------------------------
+QUERY_NAME = "new-since-last-hunt.sql"
+LOOK_BACK_S = 14 * 86400
+#: the most lines (change, host, artifact, source) taken from the comparison
+MAX_GROUPS = 500
+_CONFIG_HUNT = "Custom.Linux.Persistence.ConfigHunt"
+#: (artifact, source) -> (one, several). No source: the artifact with any of its sources
+KINDS = {
+    ("Linux.Sys.Users", None): ("account", "accounts"),
+    ("Linux.Sys.Groups", None): ("group", "groups"),
+    ("Linux.Sys.Crontab", None): ("scheduled job", "scheduled jobs"),
+    ("Linux.Sys.SUID", None): ("file that runs as root", "files that run as root"),
+    (_CONFIG_HUNT, "SSHAuthorizedKeys"): ("sign-in key", "sign-in keys"),
+    (_CONFIG_HUNT, "Sudoers"): ("sudo rule", "sudo rules"),
+    (_CONFIG_HUNT, "PAMConfig"): ("sign-in setting", "sign-in settings"),
+    (_CONFIG_HUNT, "LdSoPreload"): ("preloaded library", "preloaded libraries"),
+    (_CONFIG_HUNT, "RcLocalInitdMotd"): ("start script", "start scripts"),
+    (_CONFIG_HUNT, "KernelModules"): ("kernel module", "kernel modules"),
+    (_CONFIG_HUNT, "SystemdUnitFiles"): ("start file", "start files"),
+}
+OTHER = ("other item", "other items")
+#: of a row that is about the machine, not about a kind
+MACHINE = ("machine", "machine")
+#: kinds whose new ones are only counted: they change with every deployment, or nothing is known
+COUNTED_ONLY = frozenset({"start files", "other items"})
+CHANGES = ("new", "gone", "first-look", "machine-missing", "first-hunt")
+_HOST = re.compile(
+    r"(?=.{1,253}\Z)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    r"(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*"
+)
+_HUNT_ID = re.compile(r"H\.[A-Za-z0-9]+")
+
+
+def _kind(artifact: str, source: str) -> tuple[str, str]:
+    if not artifact:
+        return MACHINE
+    return KINDS.get((artifact, source)) or KINDS.get((artifact, None)) or OTHER
+
+
+def changes_of(lake, query: str, now: float) -> dict:
+    """What the newest hunt sent in the last 14 days changed, counted by host, kind and change."""
+    since = {"since": datetime.fromtimestamp(now - LOOK_BACK_S, UTC)}
+    newest = lake.query(
+        "SELECT hunt_id, max(time) AS time FROM hunts WHERE artifact = '' AND time >= :since "
+        "GROUP BY hunt_id ORDER BY 2 DESC, 1 DESC LIMIT 1",
+        since,
+    )
+    if not newest:
+        raise LookupError("no hunt in the window")
+    # the column has a zone: both engines answer with an aware datetime
+    hunt_id, at = str(newest[0]["hunt_id"]), newest[0]["time"]
+    if not _HUNT_ID.fullmatch(hunt_id):
+        raise ValueError("not a hunt id")
+    found = lake.query(
+        "SELECT change, hostname, artifact, source, count(*) AS n, sum(n_rows) AS n_rows\n"
+        f"FROM (\n{query}\n) AS found\n"
+        "GROUP BY change, hostname, artifact, source\n"
+        # what matters most first, should the lines be cut
+        "ORDER BY CASE change WHEN 'machine-missing' THEN 0 WHEN 'new' THEN 1 ELSE 2 END, "
+        "change, hostname, artifact, source\n"
+        f"LIMIT {MAX_GROUPS + 1}",
+        since,
+    )
+    counts: Counter[tuple[str, str, str]] = Counter()
+    for r in found[:MAX_GROUPS]:
+        change, host = r["change"], str(r["hostname"])
+        if change not in CHANGES:
+            raise ValueError("not a change")
+        host = host if _HOST.fullmatch(host) else "unnamed"
+        kind = _kind(str(r["artifact"]), str(r["source"]))[1]
+        # a first look is one line per source that says how many rows were not compared
+        counts[host, kind, change] += int(r["n_rows" if change == "first-look" else "n"])
+    return {
+        "hunt_id": hunt_id,
+        "time": int(at.timestamp()),
+        "cut": len(found) > MAX_GROUPS,
+        "counts": [
+            {"host": h, "kind": k, "change": c, "count": n}
+            for (h, k, c), n in sorted(counts.items())
+        ],
+    }
+
+
+def _label(value: str) -> str:
+    return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+
+
+def prom_text(changes: dict) -> str:
+    """The counts as metrics, and one note for each thing worth a line in a brief."""
+    singular = {many: one for one, many in (*KINDS.values(), OTHER)}
+    values, notes = [], []
+    for c in changes["counts"]:
+        host, kind, change, n = c["host"], c["kind"], c["change"], c["count"]
+        # "machine", not "host": the scraper puts its own host label on every series of this file
+        labels = f'machine="{_label(host)}",kind="{_label(kind)}",change="{_label(change)}"'
+        values.append(f"hnx_velociraptor_hunt_changes{{{labels}}} {n}")
+        note = ""
+        if change == "machine-missing":
+            note = f"{host} did not answer"
+        elif change == "new" and kind not in COUNTED_ONLY:
+            note = f"{n} new {singular[kind] if n == 1 else kind} on {host}"
+        if note:
+            notes.append(f'hnx_velociraptor_hunt_note{{what="{_label(note)}"}} 1')
+    lines = [
+        "# HELP hnx_velociraptor_hunt_changes What the newest hunt changed, by host and kind.",
+        "# TYPE hnx_velociraptor_hunt_changes gauge",
+        *values,
+        "# HELP hnx_velociraptor_hunt_note One finding of the newest hunt in words.",
+        "# TYPE hnx_velociraptor_hunt_note gauge",
+        *notes,
+        "# HELP hnx_velociraptor_hunt_changes_timestamp_seconds The start of the newest hunt.",
+        "# TYPE hnx_velociraptor_hunt_changes_timestamp_seconds gauge",
+        f"hnx_velociraptor_hunt_changes_timestamp_seconds {changes['time']}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def _why(exc: Exception) -> str:
+    """The kind and the engine's error name only: a message can quote a statement or a value,
+    which hold rows."""
+    name = getattr(exc, "error_name", None)
+    plain = type(name) is str and _ERROR_NAME.fullmatch(name)
+    return f"{type(exc).__name__}{f' {name}' if plain else ''}"
+
+
+def _compare(open_lake, query: Path, prom: Path | None, now: float, before: dict) -> dict:
+    """The status file's ``changes``. A failure keeps what was last counted (its hunt and time say
+    how old it is), leaves the metrics file alone and names itself in ``error``."""
+    try:
+        found = changes_of(open_lake(), query.read_text(encoding="utf-8"), now)
+    except Exception as exc:  # the rows are in: the comparison never fails the sending
+        return {**before, "error": _why(exc)}
+    if prom is not None:
+        try:
+            atomic_write_text(prom, prom_text(found), mode=0o644)
+        except OSError as exc:
+            found["error"] = _why(exc)
+    return found
 
 
 def _required(name: str) -> str:
@@ -699,17 +857,24 @@ def main(argv=None) -> int:
         results = Path(_required("HNX_VL_RESULTS_DIR"))
         status = Path(_required("HNX_VL_STATUS_FILE"))
         marks = Path(_required("HNX_VL_MARKS_DIR"))
-        opener = _lake_opener(_required("HNX_VL_SCHEMA_DIR"))
+        schemas = _required("HNX_VL_SCHEMA_DIR")
+        opener = _lake_opener(schemas)
     except (LakeError, LookupError, ValueError) as exc:  # names a setting, never its value
         print(f"velociraptor-lake: refused: {exc}", file=sys.stderr)
         return EXIT_REFUSED
     try:
-        doc = send(results, status, opener, marks=marks)
+        prom = os.environ.get("HNX_VL_PROM_FILE")
+        query = Path(schemas).parent / QUERY_NAME
+        doc = send(
+            results, status, opener, marks=marks, query=query, prom=Path(prom) if prom else None
+        )
     except (OSError, ValueError) as exc:
         print(f"velociraptor-lake: {type(exc).__name__}: {exc}", file=sys.stderr)
         return EXIT_FAILED
     for problem in doc["problems"]:
         print(f"velociraptor-lake: {problem}", file=sys.stderr)
+    if error := doc.get("changes", {}).get("error"):
+        print(f"velociraptor-lake: what the newest hunt changed: {error}", file=sys.stderr)
     return EXIT_FAILED if doc["problems"] else EXIT_OK
 
 

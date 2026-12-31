@@ -5346,11 +5346,11 @@
         "2": "refused before anything was read (a missing or malformed setting)"
       },
       "id": "velociraptor-lake",
-      "inputs": "run; environment HNX_VL_* and HNX_SECRET_*, the endpoints HNX_ENDPOINT_LAKE_QUERY; the results and marks directories of the hunt cycle; runs under the hnx runtime release python",
+      "inputs": "run; environment HNX_VL_* and HNX_SECRET_*, the endpoints HNX_ENDPOINT_LAKE_QUERY; the results and marks directories of the hunt cycle; new-since-last-hunt.sql beside the schemas directory; runs under the hnx runtime release python",
       "installs_to": "/usr/local/libexec/homelabnext/hnx-velociraptor-lake",
       "kind": "job",
       "language": "python",
-      "outputs": "rows written through LakeClient.write_batch; the status file (per hunt, counts only); one line per problem on stderr, never a row or a value",
+      "outputs": "rows written through LakeClient.write_batch; the status file (per hunt, counts only; what the newest hunt changed, counted by host and kind); with HNX_VL_PROM_FILE those counts as metrics; one line per problem on stderr, never a row or a value",
       "owner": "platform",
       "path": "modules/velociraptor/roles/velociraptor_server/files/hnx_velociraptor_lake.py",
       "purpose": "Append the rows of the baseline hunts' result files to endpoint_forensics.hunts through the lake library, credentials masked, and record for each hunt how many of its rows the lake holds.",
