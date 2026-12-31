@@ -68,6 +68,10 @@ argument_specs:
         type: list
         description: Engine names to switch on that the product ships switched off, each rendered as an engines entry with disabled false; none may also be disabled.
         default: []
+      searxng_hostnames_remove:
+        type: list
+        description: Regular expressions searched in a result's host and port; a match drops the result. Results without a host are always dropped. A pattern that matches every host is refused.
+        default: []
       searxng_mem_limit:
         type: str
         description: Container memory limit.
@@ -291,6 +295,10 @@ argument_specs:
         type: list
         description: Engine names to switch on that the product ships switched off, each rendered as an engines entry with disabled false; none may also be disabled.
         default: []
+      searxng_hostnames_remove:
+        type: list
+        description: Regular expressions searched in a result's host and port; a match drops the result. Results without a host are always dropped. A pattern that matches every host is refused.
+        default: []
       searxng_health_query:
         type: str
         description: The query the health hook searches for.
@@ -423,6 +431,10 @@ argument_specs:
       searxng_engines_enabled:
         type: list
         description: Engine names to switch on that the product ships switched off, each rendered as an engines entry with disabled false; none may also be disabled.
+        default: []
+      searxng_hostnames_remove:
+        type: list
+        description: Regular expressions searched in a result's host and port; a match drops the result. Results without a host are always dropped. A pattern that matches every host is refused.
         default: []
       searxng_health_query:
         type: str

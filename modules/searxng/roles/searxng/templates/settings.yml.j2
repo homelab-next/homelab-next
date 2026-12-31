@@ -18,6 +18,15 @@ server:
   public_instance: false
 outgoing:
   request_timeout: {{ searxng_request_timeout | float }}
+# the built-in "hostnames" plugin (on by default; a `plugins:` key here would replace the product's
+# whole list) drops a result whose address has no host, such as a search engine's relative redirect
+# link: nobody can open it. The site's list follows.
+hostnames:
+  remove:
+    - '^(.*@)?(:[0-9]*)?$'
+{% for pattern in searxng_hostnames_remove %}
+    - {{ pattern | to_json }}
+{% endfor %}
 {% if searxng_engines_disabled | length > 0 or searxng_engines_enabled | length > 0 %}
 engines:
 {% for name in searxng_engines_disabled %}

@@ -51,3 +51,25 @@
       letters, digits, spaces and . _ -, health_require_results true or false, and a memory limit
       like 768m
   tags: [health, backup, restore, export, upgrade]
+
+# a pattern that does not compile fails the match itself; one that matches two unrelated hosts (as
+# an empty one does) would drop every result
+- name: Validate the hosts to drop
+  block:
+    - name: Check the list and each pattern
+      ansible.builtin.assert:
+        that:
+          - searxng_hostnames_remove is sequence and searxng_hostnames_remove is not string
+          - searxng_hostnames_remove | reject('string') | list | length == 0
+    - name: Check that no pattern matches every host
+      ansible.builtin.assert:
+        that:
+          - not ('xq7.invalid' is search(item) and 'zv3.test' is search(item))
+      loop: "{{ searxng_hostnames_remove }}"
+  rescue:
+    - name: Refuse the hosts to drop
+      ansible.builtin.fail:
+        msg: >-
+          searxng: searxng_hostnames_remove must be a list of regular expressions that compile, none
+          empty and none matching every host (such as .*): that would drop every result
+  tags: [health, backup, restore, export, upgrade]

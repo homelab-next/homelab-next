@@ -38,6 +38,13 @@ The old instance's configuration intent, rendered by the role into `settings.yml
 | `general.instance_name` | variable `searxng_instance_name` (default `SearXNG`) | |
 | `outgoing.request_timeout` | variable `searxng_request_timeout` (default `3.0` seconds) | an engine that is slower than this is dropped from that search |
 | `server.secret_key` | read from `secret:searxng/secret-key` | see below |
+| `hostnames.remove` | results without a host, plus `searxng_hostnames_remove` (default `[]`) | see below |
+
+**Results that are dropped.** The built-in `hostnames` plugin (on by default) removes a result whose
+address has no host (`http:///path`, an engine's relative redirect link), which nobody can open.
+`searxng_hostnames_remove` adds regular expressions searched in the host and port, for example
+`(^|\.)example\.com$`; one that matches every host is refused. The plugin applies the same list to a
+result's other address fields (image and thumbnail links), so a `data:` or relative one is left out.
 
 **Why the limiter is off.** The product's bot limiter needs a key-value store (Valkey or Redis) beside
 it and works from the client's browser fingerprint; an API caller (a script sending no browser
@@ -135,7 +142,7 @@ The overlay carries every real value ([selection](../../docs/modules/selection.m
 5. **The role's variables** (the overlay's `group_vars/mod_searxng_server.yml`):
    `searxng_logical_id: <instance>` (required). Optional, with their defaults: `searxng_port: 8095`,
    `searxng_safe_search: 0`, `searxng_instance_name: SearXNG`, `searxng_request_timeout: 3.0`,
-   `searxng_engines_disabled: []`, `searxng_health_query: how to check disk usage on linux`,
+   `searxng_engines_disabled: []`, `searxng_hostnames_remove: []`, `searxng_health_query: how to check disk usage on linux`,
    `searxng_health_require_results: true`, `searxng_canary_textfile_dir: ''` (off). `searxng_bind` defaults to the inventory's `ansible_host`
    (the guest's IPv4 address); a hostname is refused.
 6. **Apply**: `docker_engine` on the module group (`mod_searxng_server`), then the rendered
