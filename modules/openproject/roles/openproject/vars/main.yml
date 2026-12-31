@@ -24,6 +24,8 @@ openproject_db_digest: "{{ openproject_postgres_image.split('@')[1] | default(''
 openproject_cache_repository: "{{ openproject_cache_image.split('@')[0].rsplit(':', 1)[0] }}"
 openproject_cache_tag: "{{ openproject_cache_image.split('@')[0].rsplit(':', 1)[1] | default('') }}"
 openproject_cache_digest: "{{ openproject_cache_image.split('@')[1] | default('') }}"
+# an image reference whose tag starts with its major version (18, 18.0.3, 18-slim); \1 is the major
+openproject_major_pattern: '^[^@]*:(\d+)(?:[.-][^:/@]*)?(?:@.*)?\Z'
 openproject_pinned_ref_pattern: '^[^@:]+(/[^@:]+)*:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}@sha256:[0-9a-f]{64}\Z'
 openproject_ipv4_pattern: '^(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}\Z'
 openproject_hostname_pattern: '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+\Z'
@@ -38,5 +40,9 @@ openproject_key_value_pattern: '^[A-Za-z0-9._~+/=-]{64,256}\Z'
 # the same key, opted into with openproject_secret_key_base_migrated: a key the SOURCE already uses
 # (so its sessions and encrypted settings open), however short: printable ASCII, no space, no quote
 openproject_key_migrated_value_pattern: '^[\x21\x23-\x26\x28-\x7e]{1,256}\Z'
+# the keys the product itself has published (its image's default and its documentation's samples): anyone
+# can sign a session with them, and since 17.4 the product refuses to start with one. Refused here before
+# anything is written or stopped, also with the opt-in
+openproject_published_keys: [OVERWRITE_ME, secret, <your-secret-key-base>]
 # the admin password: the product asks for three of lower, upper, digit and special
 openproject_admin_value_pattern: '^[A-Za-z0-9._~-]{16,128}\Z'

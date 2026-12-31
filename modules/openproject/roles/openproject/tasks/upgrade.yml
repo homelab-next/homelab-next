@@ -32,6 +32,13 @@
           {{ openproject_db_repository }}:<same major>.<minor>@sha256:<64 hex>
     - name: Validate the inputs
       ansible.builtin.include_tasks: validate.yml
+    - name: Refuse a target or a pin that skips a major version or goes back (before anything is recorded)
+      ansible.builtin.include_tasks:
+        file: version_guard.yml
+        apply:
+          tags: [upgrade]
+      vars:
+        openproject_wanted_image: "{{ openproject_up_app | default(openproject_image, true) }}"
     - name: Build the application spec
       ansible.builtin.include_tasks: app.yml
     - name: Validate and record the bump (compose_app upgrade)

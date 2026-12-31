@@ -2,6 +2,11 @@
 - name: Validate the inputs
   ansible.builtin.include_tasks: validate.yml
 
+- name: Refuse an image that skips a major version or goes back
+  ansible.builtin.include_tasks: version_guard.yml
+  vars:
+    openproject_wanted_image: "{{ openproject_image }}"
+
 - name: Refuse a missing or malformed credential before a container sees it
   ansible.builtin.include_tasks: credentials.yml
 

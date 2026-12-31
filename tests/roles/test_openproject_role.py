@@ -77,7 +77,13 @@ def pv(tmp_path: Path, **kw) -> dict:
 
 def _first_main_renders_four_containers_with_the_credentials_only_in_the_env_files(tmp_path):
     v = pv(tmp_path)
-    return {"role": ROLE, "tasks_from": "main", "extra_vars": v, "env": SECRETS, "setup": {"v": v}}
+    return {
+        "role": ROLE,
+        "tasks_from": "main",
+        "extra_vars": v,
+        "env": {**SECRETS, **_docker(tmp_path)},
+        "setup": {"v": v},
+    }
 
 
 @first_run(_first_main_renders_four_containers_with_the_credentials_only_in_the_env_files)
@@ -89,7 +95,7 @@ def test_main_renders_four_containers_with_the_credentials_only_in_the_env_files
     doc = yaml.safe_load(text)
     svc = doc["services"]
     assert sorted(svc) == ["cache", "postgres", "web", "worker"]
-    assert svc["web"]["image"].startswith("docker.io/openproject/openproject:15.5.1-slim@sha256:")
+    assert svc["web"]["image"].startswith("docker.io/openproject/openproject:18.0.3-slim@sha256:")
     assert svc["postgres"]["image"].startswith("docker.io/library/postgres:17.")
     assert svc["cache"]["image"].startswith("docker.io/library/memcached:1.6.")
     assert svc["web"]["image"] == svc["worker"]["image"]  # one image, two commands
@@ -121,13 +127,18 @@ def test_main_renders_four_containers_with_the_credentials_only_in_the_env_files
         mode = (tmp_path / "app" / "secrets" / f"{f}.env").stat().st_mode & 0o777
         assert oct(mode) == "0o600", f
     assert oct((tmp_path / "data" / "pgdata").stat().st_mode & 0o777) == "0o700"
-    again = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
+    again = run_role(tmp_path, ROLE, "main", v, env={**SECRETS, **_docker(tmp_path)})
     assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
 
 
 def _first_main_puts_the_containers_in_the_role_slice_the_module_play_names(tmp_path):
     v = pv(tmp_path, hnx_module_slice="hnx-openproject-server.slice")
-    return {"role": ROLE, "tasks_from": "main", "extra_vars": v, "env": SECRETS}
+    return {
+        "role": ROLE,
+        "tasks_from": "main",
+        "extra_vars": v,
+        "env": {**SECRETS, **_docker(tmp_path)},
+    }
 
 
 @first_run(_first_main_puts_the_containers_in_the_role_slice_the_module_play_names)
@@ -146,7 +157,7 @@ def _first_main_refuses_an_unset_secret_naming_the_reference_and_writes_nothing(
         "role": ROLE,
         "tasks_from": "main",
         "extra_vars": pv(tmp_path),
-        "env": {**env, unset: ""},
+        "env": {**env, **_docker(tmp_path), unset: ""},
     }
 
 
@@ -172,7 +183,7 @@ def _first_main_refuses_bad_inputs_and_credentials(tmp_path, over, env):
         "role": ROLE,
         "tasks_from": "main",
         "extra_vars": pv(tmp_path, **over),
-        "env": {**SECRETS, **env},
+        "env": {**SECRETS, **_docker(tmp_path), **env},
     }
 
 
@@ -248,7 +259,8 @@ class Front:
 
 
 def _docker(tmp_path: Path, health: str = "healthy") -> dict:
-    """A fake docker: ``compose ps`` lists the four services in ``health``; ``exec ... pg_dump -f F``
+    """A fake docker: ``ps`` and ``inspect`` show a web container of the image named in
+    ``web.image``, when that file exists; ``compose ps`` lists the four services in ``health``; ``exec ... pg_dump -f F``
     writes a dump at F's host path (the export mount), ``mv`` moves it, ``run`` (the seeder) fails
     while ``seeder.fails`` exists; everything else succeeds.  Every call is logged."""
     bindir = tmp_path / "bin"
@@ -264,7 +276,12 @@ a = sys.argv[1:]
 open({str(tmp_path / "docker.log")!r}, "a").write(" ".join(a) + "\\n")
 def host(p):
     return os.path.join({str(export)!r}, os.path.basename(p))
-if "ps" in a:
+running = {str(tmp_path / "web.image")!r}
+if a[0] == "ps":
+    sys.stdout.write("0123456789ab\\n" if os.path.exists(running) else "")
+elif a[0] == "inspect":
+    sys.stdout.write(open(running).read() + "\\n")
+elif "ps" in a:
     sys.stdout.write({rows!r})
 elif "pg_dump" in a:
     open(host(a[len(a) - 1 - a[::-1].index("-f") + 1]), "wb").write(b"PGDMP fake dump")
@@ -321,7 +338,7 @@ def test_a_new_app_image_runs_the_seeder_again(tmp_path):
     with Front() as front:
         env = {**SECRETS, **_docker(tmp_path)}
         assert run_role(tmp_path, ROLE, "main", _live(tmp_path, front), env=env).returncode == 0
-        new = "docker.io/openproject/openproject:15.5.2-slim@sha256:" + "b" * 64
+        new = "docker.io/openproject/openproject:18.0.4-slim@sha256:" + "b" * 64
         r = run_role(tmp_path, ROLE, "main", _live(tmp_path, front, openproject_image=new), env=env)
         assert r.returncode == 0, r.stdout + r.stderr
         assert len([c for c in _calls(tmp_path) if " run " in f" {c} "]) == 2
@@ -433,7 +450,13 @@ def test_restore_stops_the_app_restores_and_starts_it_again_and_can_be_repeated(
 
 def _first_upgrade_records_only_a_pinned_target_of_the_same_repository(tmp_path):
     v = pv(tmp_path)
-    return {"role": ROLE, "tasks_from": "main", "extra_vars": v, "env": SECRETS, "setup": {"v": v}}
+    return {
+        "role": ROLE,
+        "tasks_from": "main",
+        "extra_vars": v,
+        "env": {**SECRETS, **_docker(tmp_path)},
+        "setup": {"v": v},
+    }
 
 
 @first_run(_first_upgrade_records_only_a_pinned_target_of_the_same_repository)
@@ -441,20 +464,26 @@ def test_upgrade_records_only_a_pinned_target_of_the_same_repository(first):
     first_result, tmp_path = first
     v = first.setup["v"]
     assert first_result.returncode == 0
-    good = "docker.io/openproject/openproject:15.5.2-slim@sha256:" + "c" * 64
-    r = run_role(tmp_path, ROLE, "upgrade", {**v, "openproject_target_image": good}, env=SECRETS)
+    good = "docker.io/openproject/openproject:18.0.4-slim@sha256:" + "c" * 64
+    r = run_role(
+        tmp_path,
+        ROLE,
+        "upgrade",
+        {**v, "openproject_target_image": good},
+        env={**SECRETS, **_docker(tmp_path)},
+    )
     assert r.returncode == 0, r.stdout + r.stderr
     rec = json.loads((tmp_path / "app" / "pending-upgrade.json").read_text())
-    assert rec == {"service": "web", "tag": "15.5.2-slim", "digest": "sha256:" + "c" * 64}
+    assert rec == {"service": "web", "tag": "18.0.4-slim", "digest": "sha256:" + "c" * 64}
     for bad in (
-        {"openproject_target_image": "docker.io/openproject/openproject:15.5.2-slim"},
+        {"openproject_target_image": "docker.io/openproject/openproject:18.0.4-slim"},
         {"openproject_target_image": "docker.io/other/app:1@sha256:" + "c" * 64},
         {"openproject_target_postgres_image": "docker.io/library/postgres:18.1@sha256:" + "d" * 64},
         {"openproject_target_cache_image": PINNED, "openproject_target_image": good},
         {},
     ):
         (tmp_path / "app" / "pending-upgrade.json").unlink(missing_ok=True)
-        r = run_role(tmp_path, ROLE, "upgrade", {**v, **bad}, env=SECRETS)
+        r = run_role(tmp_path, ROLE, "upgrade", {**v, **bad}, env={**SECRETS, **_docker(tmp_path)})
         assert r.returncode != 0, bad
         assert not (tmp_path / "app" / "pending-upgrade.json").exists()
 
@@ -468,9 +497,8 @@ def _key_run(tmp_path, key, migrated):
     v = pv(tmp_path)
     if migrated is not None:
         v["openproject_secret_key_base_migrated"] = migrated
-    return run_role(
-        tmp_path, ROLE, "main", v, env={**SECRETS, "HNX_SECRET_OPENPROJECT_SECRET_KEY_BASE": key}
-    )
+    env = {**SECRETS, **_docker(tmp_path), "HNX_SECRET_OPENPROJECT_SECRET_KEY_BASE": key}
+    return run_role(tmp_path, ROLE, "main", v, env=env)
 
 
 def test_a_short_key_is_refused_by_default(tmp_path):
@@ -505,6 +533,82 @@ def test_the_opt_in_still_refuses_unsafe_or_out_of_range_keys(tmp_path, key):
     assert not (tmp_path / "app" / "docker-compose.yml").exists()
 
 
+@pytest.mark.parametrize("key", ["OVERWRITE_ME", "secret", "<your-secret-key-base>"])
+def test_a_key_the_product_has_published_is_refused_also_with_the_opt_in(tmp_path, key):
+    r = _key_run(tmp_path, key, True)
+    assert r.returncode != 0, r.stdout
+    assert "that OpenProject has published" in " ".join(r.stdout.split())
+    assert not (tmp_path / "app" / "docker-compose.yml").exists()
+
+
 def test_the_opt_in_accepts_the_longest_key(tmp_path):
     r = _key_run(tmp_path, "k" * 256, True)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+# ----------------------------------------------------------------------------- one major at a time
+
+APP = "docker.io/openproject/openproject"
+
+
+def _ref(tag: str) -> str:
+    return f"{APP}:{tag}@sha256:" + "e" * 64
+
+
+def _guarded(tmp_path, running, wanted, tasks_from="main"):
+    """One run with a web container of image tag ``running`` (None: no container)."""
+    env = {**SECRETS, **_docker(tmp_path)}
+    if running is not None:
+        (tmp_path / "web.image").write_text(_ref(running))
+    over = "openproject_image" if tasks_from == "main" else "openproject_target_image"
+    return {
+        "role": ROLE,
+        "tasks_from": tasks_from,
+        "extra_vars": pv(tmp_path, **{over: _ref(wanted)}),
+        "env": env,
+    }
+
+
+@pytest.mark.parametrize(
+    "running, wanted",
+    [("18.0.3-slim", "18.0.3-slim"), ("17.9.12-slim", "18.0.3-slim"), (None, "18.0.3-slim")],
+)
+@first_run(_guarded)
+def test_the_same_major_the_next_one_and_a_first_install_pass(first, running, wanted):
+    r, tmp_path = first
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (tmp_path / "app" / "docker-compose.yml").exists()
+    assert "no major version can be read" not in r.stdout
+
+
+@pytest.mark.parametrize(
+    "running, wanted",
+    [("16.6.10-slim", "18.0.3-slim"), ("15.5.1-slim", "18.0.3-slim"), ("18.0.3-slim", "17.9.12-slim")],
+)  # fmt: skip
+@first_run(_guarded)
+def test_a_skipped_or_older_major_is_refused_before_anything_changes(first, running, wanted):
+    r, tmp_path = first
+    assert r.returncode != 0, r.stdout
+    for text in (f"{APP}:{running}", f"{APP}:{wanted}", "openproject_image", "one major version"):
+        assert text in r.stdout, r.stdout
+    assert not (tmp_path / "app").exists() and not (tmp_path / "data").exists()
+    assert {c.split()[0] for c in _calls(tmp_path)} == {"ps", "inspect"}
+
+
+@pytest.mark.parametrize("running, wanted", [("latest", "18.0.3-slim"), ("15.5.1-slim", "stable")])
+@first_run(_guarded)
+def test_a_tag_that_names_no_major_passes_with_a_note(first, running, wanted):
+    r, _ = first
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "no major version can be read" in r.stdout
+
+
+def _first_upgrade_refuses_a_skipped_major_before_it_records(tmp_path):
+    return _guarded(tmp_path, "15.5.1-slim", "18.0.3-slim", tasks_from="upgrade")
+
+
+@first_run(_first_upgrade_refuses_a_skipped_major_before_it_records)
+def test_upgrade_refuses_a_skipped_major_before_it_records(first):
+    r, tmp_path = first
+    assert r.returncode != 0 and "one major version" in r.stdout, r.stdout
+    assert not (tmp_path / "app" / "pending-upgrade.json").exists()

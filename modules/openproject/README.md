@@ -16,7 +16,7 @@ public name, VM id or secret value; those live only in the private overlay.
 |---|---|
 | Slot | `projects` (contract `conformance/protocols/projects.py`), stateful, migration format `object-tree` |
 | Adapter | `homelabnext.conform.adapters.openproject:make` (the instance's `openproject.yml`) |
-| Product | OpenProject 15.5.1 (`docker.io/openproject/openproject`, the `-slim` image), PostgreSQL 17.10, memcached 1.6.44, all pinned by tag and digest |
+| Product | OpenProject 18.0.3 (`docker.io/openproject/openproject`, the `-slim` image), PostgreSQL 17.10, memcached 1.6.44, all pinned by tag and digest |
 | Host role | `server`: kind `vm`, baseline `base`, footprint 4 vCPU, 6144 MB, 20 GB |
 | Role | `openproject` (role interface v1), a wrapper of the core `compose_app` |
 | Requires | `cap:secrets` (the three credentials, read by name at deploy time) |
@@ -75,6 +75,10 @@ that by default (64 to 256 characters). Set `openproject_secret_key_base_migrate
 1 to 256 printable ASCII characters with no whitespace or quotes; the role then prints a warning
 on every run that the key is a migrated weak key. Nothing else changes.
 
+A key that OpenProject itself has published (`OVERWRITE_ME`, its image's default, or a sample from its
+documentation) is refused with or without that option: anyone can sign a session with it, and OpenProject
+17.4 and newer do not start with it. Read the source's effective key before the move, and rotate it first.
+
 ### Rotating a migrated key (after the cutover)
 
 1. Generate a strong key (at least 64 characters of `A-Z a-z 0-9 . _ ~ + / = -`, for example
@@ -89,10 +93,13 @@ record does not depend on the key; the LDAP bind password is encrypted with a se
 `database_cipher_key` setting (blank by default, so stored as plain text), not with this key.
 What rotation does change is everything Rails derives from `secret_key_base`: signed and
 encrypted cookies and signed tokens in flight, which stop validating (so users may be asked to sign
-in again and links or forms open at that moment fail). We did not find upstream code that encrypts
-stored records with `secret_key_base` in OpenProject 15, so rotation is not expected to lose
-stored data, but this is not proven: take a backup first (`backup` play), and if a deployment
-uses `database_cipher_key` leave that setting alone, it is independent.
+in again and links or forms open at that moment fail). **It also ends API tokens**
+made before 17: the program stored each as SHA256(token + `secret_key_base`)
+(`app/models/token/hashed_token.rb`), so no old token matches under a new key; their owners make new
+ones. 17.9 hashes with a value kept in the database instead, and converts an old token when it is used. We did not find upstream code
+that encrypts stored records with `secret_key_base`, so rotation is not expected to lose stored
+data, but this is not proven: take a backup first (`backup` play), and if a deployment uses
+`database_cipher_key` leave that setting alone, it is independent.
 
 ## Migrating in (from another instance of the same product)
 
@@ -170,7 +177,25 @@ compare `counts` with the live one.
 A pinned image bump, validated and recorded by the `upgrade` hook, exported first, then
 converged; the seeder migrates the database for the new app image before the app opens it.
 PostgreSQL moves within its major version only (a major one is a dump and a restore into a new
-cluster). The app moves one minor series at a time, as the product requires.
+cluster).
+
+**The app moves one major version at a time, and the database migration is one way.** Run `export`
+first and copy `export/` aside (a later export overwrites it). From 15.5.1, set `openproject_image`
+to each of these in turn, converge, and check the instance before the next:
+
+1. `docker.io/openproject/openproject:16.6.10-slim@sha256:6e8ee1bf2179fae69fc9208c8822090c4b8b8d09ea9190a0867449dd39452a40`
+2. `docker.io/openproject/openproject:17.9.12-slim@sha256:f3c7aa0e1e910b5bd414bf854b31645f7414da4a2e6697053b1324b08b1ae1e6`
+3. `docker.io/openproject/openproject:18.0.3-slim@sha256:b7c5caeff6ef5f66799a79deaab1f8cbee6d61fa0709ff0c9a59b0582012b385`
+   (the module's default: until then an existing instance pins the two above itself)
+
+Never start an older image on a migrated database. To go back, restore the export copied aside
+before that step into an empty database and remove the `web` and `worker` containers: the role
+refuses an older image while a newer `web` container is there. After 18, an administrator sets the
+categories of the statuses.
+
+The role refuses, before it changes anything, an `openproject_image` whose major version is more than
+one above, or below, that of the instance's web container (running or stopped). It cannot judge a
+tag that names no major version (it says so), or an instance with no web container (after `remove`).
 
 ## Time to stop
 
