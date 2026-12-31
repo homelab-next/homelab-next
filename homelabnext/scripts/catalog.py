@@ -54,6 +54,9 @@ CATALOG_SUMMARY = (
     "purpose, triggers, invariant and exit codes."
 )
 CATALOG_SCHEMA = "homelabnext.scripts.catalog/1"
+#: a script with more callers than this gets a pointer in the page's triggers cell, not the list: two
+#: changes that each add a caller would both rewrite its row, and the JSON names one caller a line
+TRIGGERS_IN_A_ROW = 20
 SCRIPT_SUFFIXES = (".py", ".sh", ".bash", ".py.j2", ".sh.j2")
 #: never a script, whatever its first line says: a document that quotes a header is not one
 DOCUMENT_SUFFIXES = (".md", ".rst", ".txt", ".yml", ".yaml", ".json", ".toml", ".csv", ".html")
@@ -234,6 +237,12 @@ def _cell(value: Any) -> str:
     return str(value).replace("|", "\\|").replace("\n", " ")
 
 
+def _triggers(names: list[str]) -> str:
+    if len(names) > TRIGGERS_IN_A_ROW:
+        return "many: one a line in [catalog.json](catalog.json)"
+    return _cell([f"`{t}`" for t in names])
+
+
 def render_md(cat: Catalog) -> str:
     # No totals, dates or other whole-file aggregate: every line is a function of one script, so a
     # three-way merge of two branches that each add or change a script is itself the current file.
@@ -267,7 +276,7 @@ def render_md(cat: Catalog) -> str:
                     kind,
                     _cell(e["owner"]),
                     _cell(e["purpose"]),
-                    _cell([f"`{t}`" for t in e["trigger"]]),
+                    _triggers(e["trigger"]),
                     _cell(e.get("invariant", [])) or "-",
                     _cell(exits),
                 ]
