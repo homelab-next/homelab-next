@@ -61,7 +61,8 @@ matched", and `ansible-playbook` would exit 0 having installed nothing.
 Then, before any module, one **limits play** per site host that `limits/` renders (the
 [footprint limits](../modules.md)), on `modhost_<site host>`, escalated, tagged `hnx_limits` and
 the tag of every module placed on that host (so `--tags mod_<module>` installs its host's limits
-first). It copies the host's role slices and its fleet units' `Slice=` drop-ins into
+first). The limits play makes `/var/lib/hnx-modules` (root, 0755); for a module installed by hand,
+`docker_engine` does. It copies the host's role slices and its fleet units' `Slice=` drop-ins into
 `/etc/systemd/system/` (0644; drop-in directories 0755) and runs `systemctl daemon-reload` only
 when one changed, then installs `hnx-module-quota.sh` into `/usr/local/sbin/` (0755) and runs its
 `--check`: exit 0 changes nothing, exit 3 (a cap is owed) runs the script once to cap and reserve

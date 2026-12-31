@@ -8,6 +8,18 @@
 - name: Check the host has a vendor apt repository (Debian or Ubuntu)
   ansible.builtin.include_tasks: platform.yml
 
+# The parent of every module's data root. On the normal way the rendered play book's limits play makes
+# it first. A module installed by hand has no limits play, and the module's own data-root task would
+# create the parent with that module's mode, closed to another module's service user. Itself only:
+# nothing under it changes.
+- name: Make the module data parent, traversable by every module service user
+  ansible.builtin.file:
+    path: "{{ docker_engine_modules_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
 - name: Install gpg (it checks the vendor key's fingerprint)
   ansible.builtin.apt:
     name: gpg

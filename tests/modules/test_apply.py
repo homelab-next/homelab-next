@@ -986,6 +986,23 @@ def test_ansible_reads_the_carried_group_vars(tmp_path, capsys):
 
 
 @pytest.mark.static
+def test_every_host_a_role_play_reaches_has_a_limits_play(tree):
+    """The limits play is what makes the modules' data parent, so no role may run without one."""
+    site = ld.load_yaml(SITE)
+    plays = yaml.safe_load(_books(site, tree)[apply.PLAYBOOK])
+    limits = [p for p in plays if str(p["name"]).startswith("module limits on site host")]
+    groups = {p["hosts"].split(":&")[0] for p in plays if "roles" in p}
+    reached = {
+        apply.host_group(p.host)
+        for p in apply.placements(site)
+        if apply.module_group(p.module, p.role) in groups
+    }
+    assert reached and reached <= {p["hosts"] for p in limits}
+    for play in limits:
+        assert play["tasks"][0]["ansible.builtin.file"]["path"] == "{{ hnx_limits_data_root }}"
+
+
+@pytest.mark.static
 def test_limits_play_creates_data_parent_first() -> None:
     """The first play task makes the data parent root-owned 0755, before any module role runs.
 

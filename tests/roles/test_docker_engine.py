@@ -152,6 +152,22 @@ def test_every_pin_is_installed_in_one_transaction_and_held_after():
     assert keys and repo and keys[0] < repo[0] < i
 
 
+def test_the_module_data_parent_is_made_traversable_for_a_module_installed_by_hand():
+    """One module installed by hand has no rendered play book to make the parent first."""
+    from homelabnext.modules.limits import DATA_ROOT
+
+    tasks = yaml.safe_load((ANSIBLE / "roles" / ROLE / "tasks" / "main.yml").read_text())
+    (task,) = [t["ansible.builtin.file"] for t in tasks if "ansible.builtin.file" in t]
+    assert task == {
+        "path": "{{ docker_engine_modules_dir }}",
+        "state": "directory",
+        "owner": "root",
+        "group": "root",
+        "mode": "0755",
+    }
+    assert FIXED["docker_engine_modules_dir"] == DATA_ROOT
+
+
 # ---------------------------------------------------------------- daemon.json
 def config_vars(tmp, **kw):
     return base(
