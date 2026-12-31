@@ -28,6 +28,10 @@ agents:
     owner: platform-team
     runtime: workflow-runner
     what: The identity the SOC workflow packs act as.
+  - profile: profile:hub-close
+    owner: platform-team
+    runtime: status-hub
+    what: The status hub's closer, which asks to close one alert a person pressed (alert.close only).
   - profile: profile:workflow-agents
     owner: platform-team
     runtime: stackstorm

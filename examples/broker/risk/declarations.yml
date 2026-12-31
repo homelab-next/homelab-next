@@ -3,6 +3,10 @@
 # worked example).  These are what a broker manifest will say beside each action; no broker reads
 # this file.  Each attribute is 0-3: the worst the action can do with any params it accepts.
 declarations:
+  - action: alert.close               # close one alert of the case store; it can be reopened there
+    tier: write
+    requires_approval: false
+    risk: {reversibility: 1, blast_radius: 0, sensitivity: 1, reach: 0}
   - action: case.open                 # open a case
     tier: write
     requires_approval: false
