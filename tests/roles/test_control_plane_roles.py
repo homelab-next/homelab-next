@@ -1332,7 +1332,10 @@ def test_events_bus_config_is_enforced_by_the_pinned_server(tmp_path):
         stored = relay.request("lab.homelabnext.decision.returned", {"one": 1})
         assert stored.get("stream") == "LAB" and stored.get("seq") == 1, stored
         nxt = f"{API}.CONSUMER.MSG.NEXT.LAB.bridge-x"
-        got = bridge.pull(nxt, {"batch": 1, "no_wait": True})
+        # a message that must come is waited for: the server tells the consumer about a stored message
+        # a moment after the PubAck, and "no_wait" in that moment answers "nothing here"
+        wait = {"expires": 4_000_000_000}  # nanoseconds, below the socket's 5 s
+        got = bridge.pull(nxt, {"batch": 1, **wait})
         assert got is not None and got[0].startswith("$JS.ACK.LAB.bridge-x."), got
         assert len(got[0].split(".")) == 9, got
         assert bridge.publish(got[0], b"+ACK") == []
@@ -1349,7 +1352,7 @@ def test_events_bus_config_is_enforced_by_the_pinned_server(tmp_path):
         # a batch of 2 across the import (response_type stream: several answers to one
         # request), both settled with the v2 ack form and the computed account hash
         relay.request("lab.homelabnext.decision.returned", {"b": 2})
-        batch = bridge.pull_many(nxt, {"batch": 2, "no_wait": True})
+        batch = bridge.pull_many(nxt, {"batch": 2, **wait})
         assert len(batch) == 2 and all(len(r.split(".")) == 9 for r in batch), batch
         account_hash = hnx_bus.hnx_bus_account_hash("HNX")
         assert account_hash == "hKkTAyOX"
@@ -1371,7 +1374,7 @@ def test_events_bus_config_is_enforced_by_the_pinned_server(tmp_path):
         # One more message to hand out, then every reply a client can set: none may delete,
         # change or store anything in the bus account
         relay.request("lab.homelabnext.decision.returned", {"two": 2})
-        held = bridge.pull(nxt, {"batch": 1, "no_wait": True})
+        held = bridge.pull(nxt, {"batch": 1, **wait})
         assert held is not None
         before = admin.request("$JS.API.STREAM.INFO.LAB", None)["state"]["messages"]
         targets = ("$JS.API.STREAM.DELETE.LAB", "$JS.API.CONSUMER.DELETE.LAB.bridge-x",
