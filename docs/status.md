@@ -1,6 +1,6 @@
 ---
 summary: 'The status hub, read-only but for a few writes: sources, collector, mTLS edge, Approvals, messages, registers, phone app, send an agent, memory page.'
-summary_of: outline:sha256:df0d9e6543841081
+summary_of: outline:sha256:d4c88a40469a02e3
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Status hub: one read-only place for activity and status
@@ -1352,6 +1352,68 @@ On a wide window the cards stand at the right edge and the map in what is left o
 words are cut to two lines (the whole of them on hover and behind the click), so that the map is on
 the first screen. If the activity store cannot be read the cards say so and the lights go on.
 
+#### Session cards
+
+With `session_cards` (which needs `agent_cards`) the page also shows the working sessions a person
+or a program runs on a machine, such as a coding CLI's: cards left of the map, a badge in the card's
+colour at the machine a working session's command names, and on a phone the cards after the alerts.
+Without the key the page is as above.
+
+```yaml
+session_cards:
+  - {id: session, title: Build session, colour: blue, icon: terminal, host: app-01}
+  - {id: helpers, title: Its helpers, colour: violet, icon: people, host: app-01, helpers: true, places: 3}
+```
+
+A card is for one `host` (as its reporter says it) and one kind: the sessions a person started, or
+with `helpers: true` the ones another session started, and Codex's. A second machine is another card.
+`icon` is `terminal`, `people` or `monitor`; `places` is 1 to 4. A session stands for a day after it
+was last heard from; working ones beyond the places are counted, and sessions no card is for are
+counted at the foot of the page.
+
+- **The line** is what the CLI itself wrote about the call (the reporter's `doing`), else the words
+  `agent_tool_words` has for the tool (`Bash`, `Read`), else "Using <tool>, reason not recorded",
+  and with no call "What it's doing isn't recorded". A session that is not working keeps its last
+  step, marked "Last:" or, where it ended in an error, "Failed:".
+- **The machine** is the event's `target`, when it is a machine of the map. A command that named no
+  machine, or two, stays at the session's own host and reads "machine not read". A tool that runs no
+  command (reading a file) says the host alone.
+- An alert no agent is on says "On this alert" where a working session's own words name it, else
+  "Here for other work" where its command named that machine.
+
+**Sessions are kept off the agent pages.** A sender with `agents_pages: false` (`status/agents` 1.6)
+is read by these cards alone: not by the agent page, the board, their JSON or the event bus, and no
+detail of it can be opened.
+
+**The reporter** is `hooks/session_report.py` (standard library only), a small service beside the
+CLI, never in the path of a tool call. It follows **only the folders its settings name** (Claude
+Code project folders, Codex's sessions folder), reads at most the last hour at start, and sends
+names, times, the machine's name and the one line. No command, prompt, tool input or output, path or
+task title leaves the machine; a line that looks as if it holds a secret is dropped, and the hub
+screens it again. Its settings are JSON:
+
+```json
+{"url": "https://status-ingest.lab.example/ingest/agent-activity",
+ "ca_file": "/etc/hnx-report/ca.pem", "token_credential": "session-report",
+ "host": "app-01", "agent": "build-session",
+ "claude_projects": ["/home/user/.claude/projects/-home-user-work"],
+ "codex_sessions": "/home/user/.codex/sessions",
+ "machines": {"data-b": ["data-b", "data-b.lab.example"]}}
+```
+
+The token is the systemd credential `token_credential` names, or the environment variable
+`token_env` names. On the hub the sender is `detail: doing` and `agents_pages: false`:
+
+```yaml
+- {name: session-app-01, token_ref: "secret:status/ingest/session-app-01",
+   runtimes: [claude-code, codex], detail: doing, agents_pages: false}
+```
+
+`python3 session_report.py --config FILE --once --print` shows the bytes a pass would send and sends
+nothing. Each part switches off alone: the cards (the layout key), the sender (the role's list), the
+reporter (its service). A hub older than this refuses a batch that carries `target`, so upgrade the
+hub first.
+
 ### Baselines page
 
 `hnx status serve --guests DIR --guests-site SITE` adds the Baselines page, menu entry `panel:
@@ -2076,7 +2138,7 @@ requests and notes apart. The phone app's number counts requests only; a line on
 
 ### The memory page
 
-ADR-0070 step 4c (proposed). `hnx status serve --memory-reader-socket PATH` adds `/memory`: the entries of
+ADR-0070 step 4c. `hnx status serve --memory-reader-socket PATH` adds `/memory`: the entries of
 a memory index, read only unless picking is on (below). It needs `approvals:` in `agents.yml`. Without the option there is no
 route and no menu entry. Only the approver group gets the page or its menu entry.
 

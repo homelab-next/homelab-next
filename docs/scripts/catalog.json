@@ -4644,6 +4644,24 @@
     },
     {
       "exit": {
+        "0": "stopped, or --once done",
+        "2": "the settings cannot be used"
+      },
+      "id": "session-report",
+      "inputs": "a settings file (--config, JSON); the session files under its claude_projects and codex_sessions; the sender's token",
+      "kind": "service",
+      "language": "python",
+      "outputs": "POSTs to the hub's ingest; one line of counts on stderr when something was dropped or unreadable; with --print the bytes on stdout instead",
+      "owner": "status-hub",
+      "path": "hooks/session_report.py",
+      "purpose": "Follow the session files of the folders named in its settings and report each tool call's names and short line to the status hub.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
         "0": "clean",
         "1": "a private helper or a stale allowlist entry",
         "2": "usage error or a missing dependency"

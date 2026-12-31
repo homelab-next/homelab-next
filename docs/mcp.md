@@ -1,6 +1,6 @@
 ---
-summary: 'The read-only stdio MCP server (hnx mcp serve) over this checkout: its tools, documents served in levels, its security model and the broker''s tool server.'
-summary_of: outline:sha256:1198addd644a89b9
+summary: 'The read-only MCP server over this checkout (hnx mcp serve), its security model, and the tool servers for the broker, notes (with a proposal form) and cases.'
+summary_of: outline:sha256:59a6733063f19c28
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # MCP server: the repository as structured answers
@@ -375,6 +375,48 @@ on read, list and write, and a note is created with `O_CREAT|O_EXCL` (`0600`, ne
 `--check` verifies `root/snapshot` and `root/outbox` are plain directories (not links) and the outbox
 is writable by this user, then prints one `ok` line per caller: exit 0, 100 for a missing or
 unwritable tree, 2 for bad settings.
+
+### A form for proposals
+
+The setting `proposal_form: /etc/example/form.json` makes `write_proposal` take named fields, so that
+two proposals can be compared field by field. Without it nothing changes. The file is JSON:
+
+```json
+{"schema_version": 1, "mode": "report", "fields": [
+  {"name": "part", "options": {"widget": "the widget service", "unknown": "none of these"}},
+  {"name": "problem", "max_words": 15},
+  {"name": "ticket", "needed_when": {"part": ["widget"]}, "pattern": "T-[0-9]+"}]}
+```
+
+A field is always needed unless it has `needed_when` (ANY named field has a named value) or
+`needed_unless` (values compared without case). `label` and `help` (at most 200) describe it. With
+`options` (which must hold `unknown`) only those words count, and `unknown` asks for `gap_<name>`: what
+the list lacks. Free text is one line, at most `max_chars` (200), with optional `max_words` and
+`pattern` (full match). Mode `require`: a call with problems writes nothing and names them all. Mode
+`report`: the note is written, the answer lists them in `form`, and refused text is kept (cut at its
+limit). Given fields go into the front matter; `report` adds `form_problems: <number>`. A broken file
+stops the start and `--check`. A release without the setting does not start with it.
+
+**Older notes about the same thing.** With the optional key `alike` the server does that search itself:
+
+```json
+"alike": {"same": ["kind", "system"], "text": "thing", "answer": ["known_ref"], "days": 365, "max": 5}
+```
+
+All five are needed: `same` 1 to 4 fields with options, `text` one field without, `answer` 1 to 3
+fields without, `days` 1 to 3650, `max` 1 to 20. A release without this key refuses such a file.
+Searched: each `.md` directly in `proposed/`, `human/approved/`, `human/denied/` and `human/completed/`
+of the snapshot and in the outbox's `proposed/`, whose name starts with a date within `days`. Only
+the front matter is read (at most 16 KiB). A hit has every `same` field equal (case ignored, none
+`unknown`) and a `text` with the same words, or with at least two words in common that are 60 % of
+those of the shorter one. The answer has `alike`: path and state (`waiting`, `approved`, `denied`,
+`done`), newest first, at most `max`, and `alike_more` for the rest. A hit shown there whose file name
+is in no `answer` field and not in `related` is one more problem (`report` counts it, `require`
+refuses). A missing or `unknown` field to compare gives `alike_skipped` and no search. `alike_unread`
+counts what could not be read (a link, a broken note, a folder) or was left after 20,000 notes or 5 s;
+that alone refuses nothing. **Your choice when you set `alike`:** every caller that writes proposals
+gets the path and state of a hit, also in `human/` folders it may not read. No content is told, but
+a file name usually carries the title's words.
 
 ## The case-management server (`hnx cases mcp`)
 

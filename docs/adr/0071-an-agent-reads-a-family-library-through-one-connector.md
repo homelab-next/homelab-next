@@ -7,7 +7,7 @@ build_total: 4
 ---
 # ADR-0071: An agent reads a family library through one connector
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-31)
 - **Date:** 2026-12-29
 - **Related:** ADR-0030, ADR-0051, [the family-library server](../mcp-library.md)
 
