@@ -55,7 +55,6 @@ import json
 import os
 import secrets
 import signal
-import socket
 import stat
 import subprocess
 import sys
@@ -72,6 +71,7 @@ from conformance.fakes.orchestration_session_body import (  # noqa: E402
     EXIT_CLASSES,
     LOOPBACK,
 )
+from homelabnext.conform import ports  # noqa: E402
 
 TARGET = REPO / "conformance" / "targets" / "orchestration-orchestrator.yml"
 RUNNER_BODY = REPO / "conformance" / "fakes" / "orchestration_session_body.py"
@@ -98,9 +98,7 @@ def _caller(name: str, token: str, scopes: list[str]) -> dict:
 
 
 def free_port() -> int:
-    with socket.socket() as s:
-        s.bind((LOOPBACK, 0))
-        return s.getsockname()[1]
+    return ports.free_port(LOOPBACK)
 
 
 #: the configurations ``--runner`` chooses between

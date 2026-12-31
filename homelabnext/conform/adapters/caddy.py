@@ -73,6 +73,7 @@ from typing import Any
 
 from conformance.protocols.edge import IDENTITY_HEADER, Request, Response
 from homelabnext._http import DEFAULT_MAX_BYTES, content_length, read_bounded
+from homelabnext.conform.ports import free_port
 from homelabnext.edge_identity import AUTH_PROXY_SIGN_IN, IDENTITY_HEADERS, foreign_strip_lines
 from homelabnext.generators.builtin import FOREIGN_STRIP_SNIPPET, _forward_auth_snippet
 
@@ -86,12 +87,6 @@ _LOOPBACK = (
 #: the allowed-groups argument the snippet passes the auth proxy (the stand-in ignores it)
 _GROUPS = "conformance"
 _TIMEOUT = 10.0
-
-
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind((_LOOPBACK, 0))
-        return s.getsockname()[1]
 
 
 class _Server(ThreadingHTTPServer):
@@ -358,9 +353,9 @@ class CaddyEdge:
     def _load(self) -> None:
         if self._proc is None:
             taken = {s.port for s in [*self._servers.values(), self._auth_server]}
-            port = _free_port()
+            port = free_port(_LOOPBACK)
             while port in taken:
-                port = _free_port()
+                port = free_port(_LOOPBACK)
             self._port = port
         text = self.caddyfile()
         path = Path(self._tmp.name) / "Caddyfile"
