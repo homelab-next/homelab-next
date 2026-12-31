@@ -257,3 +257,31 @@ func TestToolRuns_WritesTheLargestPromptPerAgent(t *testing.T) {
 		t.Errorf("after a failed read:\n%s", got)
 	}
 }
+
+func TestToolRuns_CountsTheRejectedRunsPerAgent(t *testing.T) {
+	var fail error
+	now := time.Now()
+	tr := &toolRuns{now: func() time.Time { return now }, logf: t.Logf,
+		read: func(time.Time, int, func(agent, entries string)) error { return nil },
+		acceptances: func(since time.Time, limit int, each func(agent, record string)) error {
+			if !since.Equal(now.Add(-72*time.Hour)) || limit != 5000 {
+				t.Errorf("read since %v, limit %d", since, limit)
+			}
+			each("beta", `{"state":"accepted","mode":"enforce","verdict":"none","checks_failed":[]}`)
+			for _, state := range []string{"rejected", "accepted", "unchecked", "rejected"} {
+				each("alpha", `{"state":"`+state+`","mode":"shadow","verdict":"none","checks_failed":[]}`)
+			}
+			each("gamma", "not a record")
+			return fail
+		}}
+	want := "agent_tool_runs_read_ok 1\nagent_tool_runs_left_out 0\n" +
+		"agent_runs_checked{agent=\"alpha\"} 3\nagent_runs_checked{agent=\"beta\"} 1\n" +
+		"agent_runs_rejected{agent=\"alpha\"} 2\nagent_runs_rejected{agent=\"beta\"} 0"
+	if got := samples(scrape(t, tr)); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	fail, now = errors.New("disk gone"), now.Add(toolRunsEvery)
+	if got := samples(scrape(t, tr)); got != "agent_tool_runs_read_ok 0" {
+		t.Errorf("after a failed read:\n%s", got)
+	}
+}

@@ -545,20 +545,25 @@ const finishedToolRuns = `SELECT agent_key, tool_entries FROM jobs
 // at or after since, recorded any and is among the newest limit jobs, newest first. Memory passes
 // are left out: how one went says nothing about the agent's own runs. One row is held at a time.
 func (s *Store) EachFinishedToolRun(since time.Time, limit int, each func(agentKey, entries string)) error {
-	rows, err := s.db.Query(finishedToolRuns, limit, since.UTC().Format(time.RFC3339Nano))
+	return s.eachFinished("finished tool runs", finishedToolRuns, since, limit, each)
+}
+
+// eachFinished calls each with the two texts of every row of query, which takes limit and since.
+func (s *Store) eachFinished(what, query string, since time.Time, limit int, each func(agentKey, value string)) error {
+	rows, err := s.db.Query(query, limit, since.UTC().Format(time.RFC3339Nano))
 	if err != nil {
-		return fmt.Errorf("list finished tool runs: %w", err)
+		return fmt.Errorf("list %s: %w", what, err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var agent, entries string
-		if err := rows.Scan(&agent, &entries); err != nil {
-			return fmt.Errorf("list finished tool runs: %w", err)
+		var agent, value string
+		if err := rows.Scan(&agent, &value); err != nil {
+			return fmt.Errorf("list %s: %w", what, err)
 		}
-		each(agent, entries)
+		each(agent, value)
 	}
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("list finished tool runs: %w", err)
+		return fmt.Errorf("list %s: %w", what, err)
 	}
 	return nil
 }
@@ -590,6 +595,18 @@ func (s *Store) LargestPrompts(since time.Time, limit int) (map[string]int, erro
 		return nil, fmt.Errorf("list the largest prompts: %w", err)
 	}
 	return out, nil
+}
+
+// finishedAcceptances is EachFinishedAcceptance's query, bounded by idx_jobs_seq like finishedToolRuns.
+const finishedAcceptances = `SELECT agent_key, acceptance FROM jobs
+	WHERE seq > (SELECT MAX(seq) FROM jobs) - ? AND acceptance IS NOT NULL
+		AND julianday(finished_at) >= julianday(?) AND COALESCE(purpose, '') = ''
+	ORDER BY seq DESC`
+
+// EachFinishedAcceptance calls each with the agent and the stored acceptance record of every run
+// that ended at or after since, has one and is among the newest limit jobs, newest first.
+func (s *Store) EachFinishedAcceptance(since time.Time, limit int, each func(agentKey, record string)) error {
+	return s.eachFinished("acceptance records", finishedAcceptances, since, limit, each)
 }
 
 // SetBudgetExhausted records which run budget was spent. Written before the failing transition,

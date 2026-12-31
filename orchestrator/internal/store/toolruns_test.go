@@ -11,13 +11,13 @@ import (
 // The reads behind the agents' gauges cost the newest jobs, never a scan of all of them.
 func TestFinishedRunReads_UseTheIndex(t *testing.T) {
 	s := openTest(t)
-	for name, query := range map[string]string{"tool runs": finishedToolRuns, "largest prompts": largestPrompts} {
+	for name, query := range map[string]string{"tool runs": finishedToolRuns, "largest prompts": largestPrompts, "acceptance records": finishedAcceptances} {
 		got := queryPlan(t, s, query, 5000, time.Now().UTC().Format(time.RFC3339Nano))
 		t.Log(name, got)
 		if !strings.HasPrefix(got, "SEARCH jobs USING INDEX idx_jobs_seq (seq>?)") || strings.Contains(got, "SCAN") {
 			t.Errorf("%s: query plan: %s", name, got)
 		}
-		if name == "tool runs" && strings.Contains(got, "TEMP B-TREE") {
+		if name != "largest prompts" && strings.Contains(got, "TEMP B-TREE") {
 			t.Errorf("%s: query plan sorts: %s", name, got)
 		}
 	}
@@ -94,5 +94,42 @@ func TestEachFinishedToolRun_NewestFirstWithinTheLimit(t *testing.T) {
 	}
 	if want := "agent-c=entries-c agent-b=entries-b"; strings.Join(got, " ") != want {
 		t.Errorf("got %v, want %s", got, want)
+	}
+}
+
+func TestEachFinishedAcceptance_OnlyFinishedRunsWithARecord(t *testing.T) {
+	s := openTest(t)
+	for _, r := range []struct {
+		id, agent, record string
+		done              bool
+	}{
+		{"a1", "alpha", `{"state":"accepted"}`, true},
+		{"a2", "alpha", `{"state":"rejected"}`, true},
+		{"b1", "beta", "", true},                       // no contract
+		{"c1", "gamma", `{"state":"accepted"}`, false}, // still running
+	} {
+		mkJob(t, s, r.id, r.agent, StateRunning)
+		if err := s.UpdateAcceptance(r.id, r.record); err != nil {
+			t.Fatal(err)
+		}
+		if r.done {
+			if err := s.UpdateState(r.id, StateRunning, StateDone); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	read := func(since time.Time, limit int) string {
+		t.Helper()
+		var got []string
+		if err := s.EachFinishedAcceptance(since, limit, func(agent, record string) { got = append(got, agent+record) }); err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(got, " ")
+	}
+	if got := read(time.Now().Add(-time.Hour), 100); got != `alpha{"state":"rejected"} alpha{"state":"accepted"}` {
+		t.Errorf("got %s", got)
+	}
+	if got := read(time.Now().Add(time.Hour), 100); got != "" {
+		t.Errorf("runs before the window: %s", got)
 	}
 }
