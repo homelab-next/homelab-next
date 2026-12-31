@@ -6,6 +6,7 @@ rendered unit would run it, with systemd's ExecStopPost environment faked."""
 
 from __future__ import annotations
 
+import argparse
 import grp
 import json
 import os
@@ -184,6 +185,17 @@ def _writer():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def test_a_run_dated_by_its_end_has_one_time_also_when_the_second_turns(monkeypatch):
+    mod = _writer()
+    ticks = iter(f"2026-01-01T00:00:{s:02d}Z" for s in range(60))
+    monkeypatch.setattr(mod, "now", lambda: next(ticks))
+    args = argparse.Namespace(
+        action="finish", job="timer:x", unit="x.service", calendar="daily", delay=0
+    )
+    rec = mod.build(args, {})
+    assert rec["started_at"] == rec["finished_at"]
 
 
 def test_the_shared_record_goes_only_when_its_own_units_new_record_is_there(tmp_path):

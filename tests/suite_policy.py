@@ -396,6 +396,13 @@ def required_tools(env: dict[str, str] | None = None) -> set[str]:
     return tools
 
 
+def stand_in_tools(env: dict[str, str] | None = None) -> set[str]:
+    """The engines that are only a failing stand-in here: ``HNX_STAND_IN_TOOLS`` (comma-separated), set by
+    tools/ci_local.py on a host without them.  A test that needs the real one is skipped, as without the stand-in."""
+    env = os.environ if env is None else env
+    return {t.strip() for t in env.get("HNX_STAND_IN_TOOLS", "").split(",") if t.strip()}
+
+
 def required_modules(env: dict[str, str] | None = None) -> set[str]:
     """The modules the environment requires to import: ``HNX_REQUIRE_MODULES`` (comma-separated)."""
     env = os.environ if env is None else env
@@ -430,7 +437,7 @@ def require_tool(
     unprivileged user's PATH lacks; ``unusable`` words the problem when the tool is found but
     ``available`` says no, and must still name a registered skip cause).  Missing: skip with ``"<name> is not installed"``, or fail
     when the environment requires the tool (:func:`required_tools`)."""
-    path = shutil.which(name, path=search_path)
+    path = None if name in stand_in_tools() else shutil.which(name, path=search_path)
     ok = (path is not None) if available is None else bool(path and available())
     if ok:
         return path or name
