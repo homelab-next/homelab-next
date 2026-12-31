@@ -4,6 +4,7 @@ other machine is a stand-in program in ssh's place.  No ssh runs and no memory f
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -261,13 +262,16 @@ class Served:
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         s.settimeout(10)
         s.connect(self.path)
-        s.sendall(line)
+        # a wrong peer is hung up on at once and a busy reader answers without reading: then even
+        # an empty write can find the other end closed (what comes back is the test's to judge)
+        with contextlib.suppress(BrokenPipeError):
+            s.sendall(line)
         return s
 
     @staticmethod
     def read(s) -> bytes:
         got = b""
-        with s:
+        with s, contextlib.suppress(ConnectionResetError):  # after an answer to an unread question
             while chunk := s.recv(65536):
                 got += chunk
         return got

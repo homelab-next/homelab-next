@@ -28,13 +28,13 @@ type toolKey struct{ agent, server, tool string }
 
 type toolCount struct {
 	toolKey
-	runs, withError int
+	runs, withError, noSuccess int
 }
 
 type checkedCount struct{ runs, rejected int }
 
-// toolRuns answers, per agent and tool, how many finished runs called it and in how many a call
-// of it did not end ok. It counts from the store, so a restart keeps the numbers.
+// toolRuns answers, per agent and tool, how many finished runs called it, in how many a call of it
+// did not end ok and in how many none did. It counts from the store, so a restart keeps the numbers.
 type toolRuns struct {
 	read func(since time.Time, limit int, each func(agent, entries string)) error
 	// prompts gives each agent's largest prompt of one model call; nil: not written
@@ -76,6 +76,10 @@ func (t *toolRuns) write(m *metrics.Writer) {
 	for _, c := range t.counts {
 		m.Sample(metrics.Name("agent_tool_runs_with_error"), float64(c.withError), labels(c)...)
 	}
+	m.Family(metrics.Name("agent_tool_runs_without_success"), "gauge", "Of agent_tool_runs, the runs in which no call of the tool ended ok: the run went on without what it asked for. A call that was refused, corrected and sent again counts only in agent_tool_runs_with_error.")
+	for _, c := range t.counts {
+		m.Sample(metrics.Name("agent_tool_runs_without_success"), float64(c.noSuccess), labels(c)...)
+	}
 	m.Family(metrics.Name("agent_tool_runs_left_out"), "gauge", "Label sets of agent_tool_runs not written because there were more than 2000; those with the fewest errors are left out.")
 	m.Sample(metrics.Name("agent_tool_runs_left_out"), float64(t.leftOut))
 	m.Family(metrics.Name("agent_prompt_tokens_max"), "gauge", "The largest prompt of one model call, cached input included, in the agent's finished runs of the last 72 hours (among the newest 5000 jobs of all agents). A run in which a call reported no size is left out.")
@@ -102,20 +106,26 @@ func (t *toolRuns) refresh(now time.Time) {
 		if json.Unmarshal([]byte(entries), &rec) != nil {
 			return
 		}
-		bad := map[toolKey]bool{} // of this run's tools, whether a call did not end ok
+		type outcomes struct{ bad, good bool } // of this run's calls of one tool: one did not end ok, one did
+		used := map[toolKey]outcomes{}
 		for _, c := range rec.Calls {
 			k := toolKey{agent, c.Server, c.Tool}
-			bad[k] = bad[k] || c.Outcome != "ok"
+			o := used[k]
+			o.bad, o.good = o.bad || c.Outcome != "ok", o.good || c.Outcome == "ok"
+			used[k] = o
 		}
-		for k, failed := range bad {
+		for k, o := range used {
 			n := sets[k]
 			if n == nil {
 				n = &toolCount{toolKey: k}
 				sets[k] = n
 			}
 			n.runs++
-			if failed {
+			if o.bad {
 				n.withError++
+			}
+			if !o.good {
+				n.noSuccess++
 			}
 		}
 	})

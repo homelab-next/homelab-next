@@ -487,10 +487,12 @@ docs say).
   minutes). Both start empty at a controller start, as the counters do.
   `hnx_orchestrator_agent_tool_runs{agent,server,tool}` counts the agent's finished runs of the last
   72 hours that called the tool at least once, `..._runs_with_error` those of them in which a call of it
-  ended other than `ok` (runs, not calls; 0 is written). Shadow runs count, as they do in
-  `agent_last_job_failed`; memory passes do not. A tool that failed in every one of at least 3 runs:
-  `hnx_orchestrator_agent_tool_runs_with_error == hnx_orchestrator_agent_tool_runs and hnx_orchestrator_agent_tool_runs >= 3`.
-  Both are read from the store, so a restart keeps them: at most every 5 minutes, among the
+  ended other than `ok`, `..._runs_without_success` those in which none ended `ok` (runs, not calls; 0
+  is written). A call that the server refused and the agent corrected is an error, not a run without
+  success. Shadow runs count, as they do in `agent_last_job_failed`; memory passes do not. A tool that
+  gave nothing in every one of at least 3 runs:
+  `hnx_orchestrator_agent_tool_runs_without_success == hnx_orchestrator_agent_tool_runs and hnx_orchestrator_agent_tool_runs >= 3`.
+  All three are read from the store, so a restart keeps them: at most every 5 minutes, among the
   newest 5,000 jobs. At most 2,000 label sets, most errors first
   (`hnx_orchestrator_agent_tool_runs_left_out` counts the rest). A failed read leaves all of these out and
   sets `hnx_orchestrator_agent_tool_runs_read_ok` to 0.
