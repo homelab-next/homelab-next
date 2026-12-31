@@ -11,15 +11,15 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the manager image; the tag is the product version
           (X.Y.Z).
-        default: docker.io/wazuh/wazuh-manager:4.14.11@sha256:5294323d7623bc9e20a80f89332a9c8553e21e99fb31a69a91377fa2dec013d2
+        default: docker.io/wazuh/wazuh-manager:4.14.12@sha256:f7886406c49da4aa4fe3636f3e9e2d564c8b97c45e72c28d6c73f011114a2290
       wazuh_indexer_image:
         type: str
         description: repository:tag@sha256:<digest> of the indexer image (the same release as the manager).
-        default: docker.io/wazuh/wazuh-indexer:4.14.11@sha256:d7ebaad728e966403060912bc015a2618e152ac0459b66e8cc91db9ef06eeaea
+        default: docker.io/wazuh/wazuh-indexer:4.14.12@sha256:0f2510adb97bd9fb7032138728c4cb71bc296824f6f399a7fd3412ff37b5dfcf
       wazuh_dashboard_image:
         type: str
         description: repository:tag@sha256:<digest> of the dashboard image (the same release as the manager).
-        default: docker.io/wazuh/wazuh-dashboard:4.14.11@sha256:af5d20412a212fe26cabce3e25325ed374d878c5a394524870709697d437d3b4
+        default: docker.io/wazuh/wazuh-dashboard:4.14.12@sha256:c4e3395ac49013d4d948ddbe90614927e6753462a6796c7deda393af94c3caf8
       wazuh_bind:
         type: str
         description: The guest's own IPv4 address every port is published on (never all interfaces).
@@ -317,15 +317,15 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the manager image; the tag is the product version
           (X.Y.Z).
-        default: docker.io/wazuh/wazuh-manager:4.14.11@sha256:5294323d7623bc9e20a80f89332a9c8553e21e99fb31a69a91377fa2dec013d2
+        default: docker.io/wazuh/wazuh-manager:4.14.12@sha256:f7886406c49da4aa4fe3636f3e9e2d564c8b97c45e72c28d6c73f011114a2290
       wazuh_indexer_image:
         type: str
         description: repository:tag@sha256:<digest> of the indexer image (the same release as the manager).
-        default: docker.io/wazuh/wazuh-indexer:4.14.11@sha256:d7ebaad728e966403060912bc015a2618e152ac0459b66e8cc91db9ef06eeaea
+        default: docker.io/wazuh/wazuh-indexer:4.14.12@sha256:0f2510adb97bd9fb7032138728c4cb71bc296824f6f399a7fd3412ff37b5dfcf
       wazuh_dashboard_image:
         type: str
         description: repository:tag@sha256:<digest> of the dashboard image (the same release as the manager).
-        default: docker.io/wazuh/wazuh-dashboard:4.14.11@sha256:af5d20412a212fe26cabce3e25325ed374d878c5a394524870709697d437d3b4
+        default: docker.io/wazuh/wazuh-dashboard:4.14.12@sha256:c4e3395ac49013d4d948ddbe90614927e6753462a6796c7deda393af94c3caf8
       wazuh_bind:
         type: str
         description: The guest's own IPv4 address every port is published on (never all interfaces).
@@ -623,15 +623,15 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the manager image; the tag is the product version
           (X.Y.Z).
-        default: docker.io/wazuh/wazuh-manager:4.14.11@sha256:5294323d7623bc9e20a80f89332a9c8553e21e99fb31a69a91377fa2dec013d2
+        default: docker.io/wazuh/wazuh-manager:4.14.12@sha256:f7886406c49da4aa4fe3636f3e9e2d564c8b97c45e72c28d6c73f011114a2290
       wazuh_indexer_image:
         type: str
         description: repository:tag@sha256:<digest> of the indexer image (the same release as the manager).
-        default: docker.io/wazuh/wazuh-indexer:4.14.11@sha256:d7ebaad728e966403060912bc015a2618e152ac0459b66e8cc91db9ef06eeaea
+        default: docker.io/wazuh/wazuh-indexer:4.14.12@sha256:0f2510adb97bd9fb7032138728c4cb71bc296824f6f399a7fd3412ff37b5dfcf
       wazuh_dashboard_image:
         type: str
         description: repository:tag@sha256:<digest> of the dashboard image (the same release as the manager).
-        default: docker.io/wazuh/wazuh-dashboard:4.14.11@sha256:af5d20412a212fe26cabce3e25325ed374d878c5a394524870709697d437d3b4
+        default: docker.io/wazuh/wazuh-dashboard:4.14.12@sha256:c4e3395ac49013d4d948ddbe90614927e6753462a6796c7deda393af94c3caf8
       wazuh_bind:
         type: str
         description: The guest's own IPv4 address every port is published on (never all interfaces).
@@ -928,15 +928,15 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the manager image; the tag is the product version
           (X.Y.Z).
-        default: docker.io/wazuh/wazuh-manager:4.14.11@sha256:5294323d7623bc9e20a80f89332a9c8553e21e99fb31a69a91377fa2dec013d2
+        default: docker.io/wazuh/wazuh-manager:4.14.12@sha256:f7886406c49da4aa4fe3636f3e9e2d564c8b97c45e72c28d6c73f011114a2290
       wazuh_indexer_image:
         type: str
         description: repository:tag@sha256:<digest> of the indexer image (the same release as the manager).
-        default: docker.io/wazuh/wazuh-indexer:4.14.11@sha256:d7ebaad728e966403060912bc015a2618e152ac0459b66e8cc91db9ef06eeaea
+        default: docker.io/wazuh/wazuh-indexer:4.14.12@sha256:0f2510adb97bd9fb7032138728c4cb71bc296824f6f399a7fd3412ff37b5dfcf
       wazuh_dashboard_image:
         type: str
         description: repository:tag@sha256:<digest> of the dashboard image (the same release as the manager).
-        default: docker.io/wazuh/wazuh-dashboard:4.14.11@sha256:af5d20412a212fe26cabce3e25325ed374d878c5a394524870709697d437d3b4
+        default: docker.io/wazuh/wazuh-dashboard:4.14.12@sha256:c4e3395ac49013d4d948ddbe90614927e6753462a6796c7deda393af94c3caf8
       wazuh_bind:
         type: str
         description: The guest's own IPv4 address every port is published on (never all interfaces).
@@ -1233,15 +1233,15 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the manager image; the tag is the product version
           (X.Y.Z).
-        default: docker.io/wazuh/wazuh-manager:4.14.11@sha256:5294323d7623bc9e20a80f89332a9c8553e21e99fb31a69a91377fa2dec013d2
+        default: docker.io/wazuh/wazuh-manager:4.14.12@sha256:f7886406c49da4aa4fe3636f3e9e2d564c8b97c45e72c28d6c73f011114a2290
       wazuh_indexer_image:
         type: str
         description: repository:tag@sha256:<digest> of the indexer image (the same release as the manager).
-        default: docker.io/wazuh/wazuh-indexer:4.14.11@sha256:d7ebaad728e966403060912bc015a2618e152ac0459b66e8cc91db9ef06eeaea
+        default: docker.io/wazuh/wazuh-indexer:4.14.12@sha256:0f2510adb97bd9fb7032138728c4cb71bc296824f6f399a7fd3412ff37b5dfcf
       wazuh_dashboard_image:
         type: str
         description: repository:tag@sha256:<digest> of the dashboard image (the same release as the manager).
-        default: docker.io/wazuh/wazuh-dashboard:4.14.11@sha256:af5d20412a212fe26cabce3e25325ed374d878c5a394524870709697d437d3b4
+        default: docker.io/wazuh/wazuh-dashboard:4.14.12@sha256:c4e3395ac49013d4d948ddbe90614927e6753462a6796c7deda393af94c3caf8
       wazuh_bind:
         type: str
         description: The guest's own IPv4 address every port is published on (never all interfaces).
@@ -1538,15 +1538,15 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the manager image; the tag is the product version
           (X.Y.Z).
-        default: docker.io/wazuh/wazuh-manager:4.14.11@sha256:5294323d7623bc9e20a80f89332a9c8553e21e99fb31a69a91377fa2dec013d2
+        default: docker.io/wazuh/wazuh-manager:4.14.12@sha256:f7886406c49da4aa4fe3636f3e9e2d564c8b97c45e72c28d6c73f011114a2290
       wazuh_indexer_image:
         type: str
         description: repository:tag@sha256:<digest> of the indexer image (the same release as the manager).
-        default: docker.io/wazuh/wazuh-indexer:4.14.11@sha256:d7ebaad728e966403060912bc015a2618e152ac0459b66e8cc91db9ef06eeaea
+        default: docker.io/wazuh/wazuh-indexer:4.14.12@sha256:0f2510adb97bd9fb7032138728c4cb71bc296824f6f399a7fd3412ff37b5dfcf
       wazuh_dashboard_image:
         type: str
         description: repository:tag@sha256:<digest> of the dashboard image (the same release as the manager).
-        default: docker.io/wazuh/wazuh-dashboard:4.14.11@sha256:af5d20412a212fe26cabce3e25325ed374d878c5a394524870709697d437d3b4
+        default: docker.io/wazuh/wazuh-dashboard:4.14.12@sha256:c4e3395ac49013d4d948ddbe90614927e6753462a6796c7deda393af94c3caf8
       wazuh_bind:
         type: str
         description: The guest's own IPv4 address every port is published on (never all interfaces).
@@ -1847,15 +1847,15 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the manager image; the tag is the product version
           (X.Y.Z).
-        default: docker.io/wazuh/wazuh-manager:4.14.11@sha256:5294323d7623bc9e20a80f89332a9c8553e21e99fb31a69a91377fa2dec013d2
+        default: docker.io/wazuh/wazuh-manager:4.14.12@sha256:f7886406c49da4aa4fe3636f3e9e2d564c8b97c45e72c28d6c73f011114a2290
       wazuh_indexer_image:
         type: str
         description: repository:tag@sha256:<digest> of the indexer image (the same release as the manager).
-        default: docker.io/wazuh/wazuh-indexer:4.14.11@sha256:d7ebaad728e966403060912bc015a2618e152ac0459b66e8cc91db9ef06eeaea
+        default: docker.io/wazuh/wazuh-indexer:4.14.12@sha256:0f2510adb97bd9fb7032138728c4cb71bc296824f6f399a7fd3412ff37b5dfcf
       wazuh_dashboard_image:
         type: str
         description: repository:tag@sha256:<digest> of the dashboard image (the same release as the manager).
-        default: docker.io/wazuh/wazuh-dashboard:4.14.11@sha256:af5d20412a212fe26cabce3e25325ed374d878c5a394524870709697d437d3b4
+        default: docker.io/wazuh/wazuh-dashboard:4.14.12@sha256:c4e3395ac49013d4d948ddbe90614927e6753462a6796c7deda393af94c3caf8
       wazuh_bind:
         type: str
         description: The guest's own IPv4 address every port is published on (never all interfaces).

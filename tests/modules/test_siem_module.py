@@ -17,6 +17,7 @@ import copy
 import os
 import re
 import shutil
+import ssl
 import stat
 import subprocess
 import sys
@@ -813,6 +814,16 @@ def test_enrolment_needs_the_password_and_the_stack_has_no_demo_accounts():
     users = role_text("templates", "internal_users.yml.j2")
     accounts = re.findall(r"^([a-z{][^:]*):$", users, re.M)
     assert accounts == [f"{{{{ {P}indexer_user }}}}", f"{{{{ {P}dashboard_user }}}}"]
+
+
+def test_enrolment_offers_no_key_exchange_without_forward_secrecy():
+    """What the list means to OpenSSL, not how it is spelled: enrolment carries the shared password."""
+    ciphers = re.search(r"<ciphers>(.+)</ciphers>", role_text("templates", "ossec.conf.j2"))[1]
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.set_ciphers(ciphers)
+    offered = {c["name"]: c["kea"] for c in context.get_ciphers()}
+    assert "kx-ecdhe" in offered.values()
+    assert [name for name, exchange in offered.items() if exchange == "kx-rsa"] == []
 
 
 def test_the_alert_integration_is_only_rendered_with_a_forwarder_and_reads_its_level():
