@@ -842,11 +842,12 @@ def _alike_search(
     rule: proposal_form.Alike,
     args: Mapping[str, Any],
     since: date,
+    clock: Callable[[], float] = time.monotonic,
 ) -> tuple[list[tuple[str, str]], int]:
     """``([(path, state)], unread)``: the notes dated ``since`` or later that are about the same
     thing as ``args``, newest first. ``unread`` counts the notes (and folders) that could not be
     read, and those left when :data:`ALIKE_FILES` or :data:`ALIKE_SECONDS` ended the search."""
-    end = time.monotonic() + ALIKE_SECONDS
+    end = clock() + ALIKE_SECONDS
     mine = {k: v[:TITLE_MAX] for k, v in args.items() if isinstance(v, str)}  # as a note is read
     found: list[tuple[str, str, int, str]] = []  # date, name, tree, folder
     unread = 0
@@ -866,7 +867,7 @@ def _alike_search(
     found.sort(key=lambda f: (f[0], f[1]), reverse=True)
     hits = []
     for i, (_, name, base, folder) in enumerate(found):
-        if i >= ALIKE_FILES or time.monotonic() >= end:
+        if i >= ALIKE_FILES or clock() >= end:
             unread += len(found) - i
             break
         # a name that is no plain file name of a proposal is never put into an answer
