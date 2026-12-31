@@ -27,6 +27,30 @@
     "sources"
   ],
   "properties": {
+    "questions": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0,
+      "description": "Open questions; null: they cannot be read. These four fields are absent where the hub is given no questions.yml."
+    },
+    "decide": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0,
+      "description": "Questions and requests together; null when either could not be counted."
+    },
+    "decide_said": {
+      "type": "string",
+      "minLength": 1
+    },
+    "decide_parts": {
+      "type": "string",
+      "description": "How many of each, and what could not be counted."
+    },
     "schema": {
       "const": "homelabnext.app_home/1"
     },

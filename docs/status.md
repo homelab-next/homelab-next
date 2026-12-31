@@ -1,6 +1,6 @@
 ---
 summary: 'The status hub, read-only but for a few writes: sources, collector, mTLS edge, Approvals, messages, registers, phone app, send an agent, memory page.'
-summary_of: outline:sha256:c1a6d10f7757c48b
+summary_of: outline:sha256:df0d9e6543841081
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Status hub: one read-only place for activity and status
@@ -1001,6 +1001,7 @@ register is edited in its repository, the hub only shows a snapshot of it.
 
 | File in `DIR` | Page | Shows |
 |---|---|---|
+| `questions.yml` (optional) | `/kanban` | the [questions to the owner](#questions-for-the-owner) above the board, and `/kanban?question=` for one; read only |
 | `kanban.yml` | `/kanban` | a board: the file's open columns side by side, each coloured and headed by a count (`shown / total` while a filter is active), at most 30 cards a column with a `+N more` link to that column's list. A project (`PRJ-NNN`) card shows a `<progress>` bar, `done/total steps`, the next open step and when a step last closed; a step card (`PRJ-NNN.M`) names its project; every card carries an age badge (amber from 14 days, red from 30), priority/owner/type badges and a fold-out of its body and steps. Above the board, three lines answer *Moving*, *Stuck* and *Projects* (with no step closed in 14 days). `?status=<column>` (and `?id=`) is the paginated list; `?status=done` is the archive; `?owner=` keeps one owner. The RFI column is generated from the task queue and is not in the snapshot |
 | `lessons.yml` | `/lessons` | per lesson: symptom, contributing factors, root cause, corrective action, preventive control, verification, status, recurrences, systems. The default view is the work still to do: `open` and `partial` lessons of the default scope, with a header answering *Needs work* (counts, and how many bitten more than once), *New* (dated in the last 7 days) and *Register* (every lesson is kept, counted per scope); stat tiles for open, partial, controlled and retired; `?status=all` shows every status, `?scope=all` every scope, and `?id=` always opens its lesson (with the scope and why). A search with no hit in the view says how many hits are elsewhere. Sorted open, partial, the rest; most recurrences first, then newest |
 | `scopes.yml` (optional) | `/lessons`, `/runbooks` | scope rules for the Lessons page (below). Missing: nothing is scoped. Malformed: a banner, and every record is shown |
@@ -2567,7 +2568,7 @@ state, word and count comes from the function the page draws from.
 | `/app/requests.json` | the requests on the Approvals page, without their text, with what a card needs to decide one (the form token for an approver, what cannot be shown); `notes` counts the waiting notes, not listed; `unread` counts the rows of the broker's answer that cannot be read, which `waiting` counts too; each request with `broker`, the card's [score line](#the-approvals-page-broker-stage-2b) and reasons, `score` null with the sentence in `said` when there is none, and `risk` as the board rates it |
 | `/app/request.json?request=` | one waiting request in full, with its form token for `POST /approvals/decide` when this person may decide |
 | `/app/brief.json` | the newest daily brief, as stored and in its page's words |
-| `/app/projects.json` | the open cards of the kanban register: projects with their steps, single tasks, whose turn it is, and how old the hub's copy is; and the design decisions, with what is built |
+| `/app/projects.json` | the open cards of the kanban register: projects with their steps, single tasks, whose turn it is, and how old the hub's copy is; and the design decisions, with what is built; and the [questions to the owner](#questions-for-the-owner) |
 | `/app/site.json` | what this hub's app is called, what to do when it cannot be reached, `features` (the parts of the app this hub has) and `api`, the version of all these answers |
 
 - **Who.** `/app` is withheld (`403` before any work is done). The two routes about requests follow
@@ -2611,6 +2612,49 @@ state, word and count comes from the function the page draws from.
 - **Access log.** Polling is one line an hour per person and route; opening one request is a line
   every time, with the request's id.
 
+### Questions for the owner
+
+An optional sixth register file, `questions.yml` in the `--registers` folder, holds what the lab
+asks its owner. The hub only reads it: there is no form, no text box and nothing to press, and the
+screens say "Answering here comes later. For now, answer in the chat."
+
+```yaml
+questions:
+  - id: Q-001
+    asked: "2026-09-01"
+    about: PRJ-001.2          # a card, a step, or a name in plain words
+    kind: decide              # decide, tell (a fact only they know) or do (work by hand)
+    ask: Which day may the share be off?
+    why: The copy needs the share to stand still. Only you know the quiet day.
+    facts: {Machine: files.example.com}   # the only place for a host name or an address
+    holds: The copy of the data.
+    options:
+      - {label: Saturday, then: We copy on Saturday., hard_to_undo: false}
+      - {label: Delete the old share, then: It is gone for good., hard_to_undo: true}
+    pick: {option: Saturday, because: Nobody works then.}
+    state: open               # open, picked_up, done, withdrawn (with answer and result)
+```
+
+A `do` question has `how`, a list of steps, instead of options. A card or step of `kanban.yml`
+names its question with `question: Q-001`; `about` links them too.
+
+- **Where.** The app's *Decide* tab lists the open questions above the requests, and the number on
+  *Now* counts both (`decide`, `decide_parts` of `home.json`). A project shows its question in
+  place of the next step. `/kanban` lists them too, and `/kanban?question=Q-001` is the page of
+  one. `projects.json` adds `questions`, `questions_why`, `questions_unread`, `question_counts`
+  and `no_question`.
+- **Who.** Exactly those who may open `/kanban`. An approver who may not see the board still gets
+  the requests, and nothing of the questions.
+- **No question written.** An open card or step with `waits_on: operator` and no question is listed
+  and says "No question is written yet". It is never counted as a question.
+- **No file, no change.** Without `questions.yml` the pages and the data are as before (the app's
+  tab is still called *Decide*).
+- **A file that cannot be read** is said to be so (`questions_why`), never shown as an empty list,
+  and the number on *Now* is then not measured. An entry that cannot be read is counted and said.
+  A field the hub does not know is ignored. An option is marked *Hard to undo* unless it plainly
+  says `hard_to_undo: false`.
+- **Text** is shown as text, never as markup or a link.
+
 ### The phone app
 
 `/app` is the hub for a phone: a page that holds no data, one script and one style sheet
@@ -2621,11 +2665,12 @@ thing: a person's decision on a request, [sent as the website's own form](#decid
 | Address | View |
 |---|---|
 | `/app` | Now: how many requests wait, then the home page's three lanes |
-| `/app/requests`, `/app/requests?request=` | the requests with their buttons, and one in full, with its decision and a link to it on `/approvals` |
+| `/app/requests`, `/app/requests?request=` | *Decide*: the open [questions](#questions-for-the-owner) and the requests with their buttons, each under its own heading; and one request in full, with its decision and a link to it on `/approvals` |
 | `/app/lab` | pins, lines, running jobs, every section, and when each source was last read |
 | `/app/reading?source=&item=` | one reading: what to do, its facts, runbook and trend |
 | `/app/group?card=` | what a card of several readings, or of sources that cannot be read, stands for, with [Send an agent](#send-an-agent) |
 | `/app/projects`, `/app/projects?project=`, `/app/projects?decision=` | the unfinished work by whose turn it is, one project with its steps, one design decision with what is built |
+| `/app/projects?question=` | one question to the owner, read only |
 | `/app/more`, `/app/brief` | the website's wide pages and who is signed in; the daily brief |
 | `/app/hubs` | this hub's name, its address and who is signed in, with a code another phone's camera can read: the address of the app and, if it fits, the hub's name (`#v=1&name=`), nothing of a sign-in |
 

@@ -35,6 +35,9 @@ Filters are query-string only, and the only form is a ``GET`` search box back to
 ``?system=`` (Lessons, Runbooks), ``?pillar=`` (Invariants), ``?owner=`` (Kanban), ``?id=`` (one
 record, opened), and ``?page=``.  A page holds at most :data:`PAGE_SIZE` records.
 
+An optional ``questions.yml`` (:mod:`homelabnext.status.questions`) adds the questions to the owner
+to ``/kanban``, and ``/kanban?question=`` shows one; read only, no form.
+
 An optional ``scopes.yml`` splits the Lessons into named scopes (for example two generations of
 one estate) so the page can lead with the work that is still live; see :class:`_ScopeRules` for
 the shape and :func:`_scope_of` for the four-step rule.  Without it, or when it is malformed,
@@ -86,8 +89,11 @@ _PAGE_HEADERS = {"Content-Security-Policy": CSP}
 ROUTES = ("/kanban", "/lessons", "/runbooks", "/invariants")
 #: the design decisions as ``hnx registers adr`` writes them: no page, read by the phone app
 DECISIONS = "decisions"
+#: what the lab asks its owner, optional: read by the phone app and shown on ``/kanban``
+QUESTIONS = "questions"
 FILES = {
     DECISIONS: "adr.json",
+    QUESTIONS: "questions.yml",
     "/kanban": "kanban.yml",
     "/lessons": "lessons.yml",
     "/runbooks": "runbooks.yml",
@@ -262,7 +268,9 @@ def _params(query: str) -> dict[str, str]:
         elif k == "page":
             if v.isdigit() and len(v) <= 6:
                 out["page"] = v
-        elif k in ("status", "system", "id", "pillar", "owner", "scope") and _VALUE.fullmatch(v):
+        elif k in ("status", "system", "id", "pillar", "owner", "scope", "question") and (
+            _VALUE.fullmatch(v)
+        ):
             out[k] = v.strip().lower() if k in ("owner", "scope") else v.strip()
     return out
 
@@ -682,8 +690,19 @@ def _load_decisions(path: Path) -> _Loaded:
     return _Loaded(tuple(_Row(d, "") for d in doc["decisions"]), {"pages": doc.get("pages")})
 
 
+def _load_questions(path: Path) -> _Loaded:
+    from .questions import parse  # it reads this module's helpers
+
+    doc = _parse_yaml(path)
+    if not isinstance(doc, Mapping) or not isinstance(doc.get("questions"), list):
+        raise RegisterError(f"{path.name} has no 'questions' list at its top level")
+    found, unread = parse(doc["questions"])
+    return _Loaded(tuple(_Row(q, "") for q in found), {"unread": unread})
+
+
 _LOADERS = {
     DECISIONS: _load_decisions,
+    QUESTIONS: _load_questions,
     "/kanban": _load_kanban,
     "/lessons": _load_lessons,
     "/runbooks": _load_runbooks,
@@ -964,12 +983,19 @@ class RegistersSite:
         params = _params(query)
         body = ""
         try:
-            body = {
-                "/kanban": self._kanban,
-                "/lessons": self._lessons,
-                "/runbooks": self._runbooks,
-                "/invariants": self._invariants,
-            }[route](route, params)
+            page = None
+            if route == "/kanban" and "question" in params:
+                page = self._question_page(params["question"])
+            if page is not None:
+                title, body = "Question", page
+            else:
+                params.pop("question", None)
+                body = {
+                    "/kanban": self._kanban,
+                    "/lessons": self._lessons,
+                    "/runbooks": self._runbooks,
+                    "/invariants": self._invariants,
+                }[route](route, params)
         except RegisterError as exc:
             body = (
                 '<div class="pane private"><b class="s fail">ERROR</b> this register cannot be '
@@ -1022,6 +1048,7 @@ class RegistersSite:
         out = []
         if not listing:
             out.append(self._kanban_answer(rows, titles, now, rfi))
+            out.append(self._questions_section())
         out += [
             _search(route, params, "Search cards"),
             _chips(route, params, "owner", owner_counts),
@@ -1042,6 +1069,47 @@ class RegistersSite:
             return None
         loaded = self._load(DECISIONS)
         return [r.d for r in loaded.rows], loaded.extra["pages"] or {}
+
+    def questions(self) -> tuple[list[Mapping[str, Any]], int] | None:
+        """The questions to the owner and how many entries could not be read; None: this hub is
+        given no such file.  Raises :class:`RegisterError` for one that cannot be read."""
+        path = self.root / FILES[QUESTIONS]
+        if not path.exists() and not path.is_symlink():
+            return None
+        loaded = self._load(QUESTIONS)
+        return [r.d for r in loaded.rows], loaded.extra["unread"]
+
+    def cards(self) -> list[Mapping[str, Any]]:
+        """Every card of the board, the done ones too; empty when it cannot be read."""
+        try:
+            return [r.d for r in self._load("/kanban").rows if r.d.get("kind") != "notice"]
+        except RegisterError:
+            return []
+
+    def _questions_section(self) -> str:
+        """The questions on the board's page; empty where this hub is given none."""
+        from . import questions as Q
+
+        try:
+            found = self.questions()
+        except RegisterError as exc:
+            return (
+                '<div class="pane private"><b class="s fail">ERROR</b> the questions cannot be '
+                f"shown: {_e(exc)}</div>"
+            )
+        if found is None:
+            return ""
+        board = Q.Board(found[0], self.cards())
+        return Q.section_html(board, found[1], self.open_cards())
+
+    def _question_page(self, qid: str) -> str | None:
+        """``/kanban?question=``; None where this hub is given no questions."""
+        from . import questions as Q
+
+        found = self.questions()
+        if found is None:
+            return None
+        return Q.question_html(Q.Board(found[0], self.cards()), qid)
 
     def open_cards(self) -> list[Mapping[str, Any]]:
         """The register's own cards that are not done, in the board's order: newest first, the

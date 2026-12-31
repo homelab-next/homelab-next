@@ -20,6 +20,7 @@ from collections import Counter
 from collections.abc import Iterator, Mapping
 from typing import Any
 
+from . import questions as Q
 from . import registers as R
 
 WAITS_ON = ("operator", "lab", "other")
@@ -117,7 +118,29 @@ def _task(d: Mapping[str, Any], cid: str) -> dict[str, Any]:
     }
 
 
-def open_work(site: R.RegistersSite) -> dict[str, Any]:
+def _marked(row: dict[str, Any], d: Mapping[str, Any], board: Q.Board) -> None:
+    """Put on a row, and on its steps, the open questions it carries, and where one is owed."""
+    found: list[str] = []
+    for item, n, unit, waits in Q.units(d):
+        ids = board.of(item, unit)
+        owed = waits and board.missing(item, unit)
+        if n:
+            step = row["steps"][n - 1]
+            if ids:
+                step["question"] = ids[0]
+            elif owed:
+                step["no_question"] = True
+        if ids and n == row.get("next"):
+            found[:0] = ids  # the next step's question first
+        else:
+            found += ids
+        if owed and (n is None or n == row.get("next")):
+            row["no_question"] = True
+    if found:
+        row["questions"] = list(dict.fromkeys(found))
+
+
+def open_work(site: R.RegistersSite, board: Q.Board | None = None) -> dict[str, Any]:
     """``projects`` and ``tasks`` of the open cards: what waits for the operator first and parked
     ones last, tasks then by priority, else in the board's order.  Raises
     :class:`homelabnext.status.registers.RegisterError`."""
@@ -128,6 +151,8 @@ def open_work(site: R.RegistersSite) -> dict[str, Any]:
         # an id tells cards apart in the app's address: a card without one gets its place
         cid = R._t(d.get("id"), 64) or R._t(d.get("ref"), 64) or f"card {n}"
         row = _project(d, cid, now) if R._is_project(d) else _task(d, cid)
+        if board is not None:
+            _marked(row, d, board)
         seen[cid] += 1
         if seen[cid] > 1:  # two cards with one reference: each opens as itself
             row["id"] = f"{cid} ({seen[cid]})"
@@ -136,6 +161,54 @@ def open_work(site: R.RegistersSite) -> dict[str, Any]:
     for rows in (projects, tasks):
         rows.sort(key=lambda r: (r["held"] == "parked", r["waits_on"] != "operator"))
     return {"projects": projects, "tasks": tasks}
+
+
+def _asked(q: Mapping[str, Any], board: Q.Board, now: float) -> dict[str, Any]:
+    about, inside = board.about(q)
+    age = R._days(q["since"], now)
+    keys = ("id", "since", "kind", "kind_said", "ask", "why", "facts", "holds", "options", "pick",
+            "how", "state", "answer", "result", "partly_unread")  # fmt: skip
+    return {
+        **{k: q[k] for k in keys},
+        "about": about,
+        "about_in": inside,
+        "age_days": None if age is None or age < 0 else age,
+    }
+
+
+def questions(site: R.RegistersSite) -> tuple[dict[str, Any], Q.Board | None]:
+    """The fields about questions of ``/app/projects.json``, and the board that places them on the
+    rows.  A hub that is given no ``questions.yml`` gets no field at all; a file that cannot be
+    read gives ``questions_why`` and no list, never an empty one."""
+    none = dict.fromkeys(("questions", "questions_why", "questions_unread", "question_counts",
+                          "no_question"))  # fmt: skip
+    try:
+        found = site.questions()
+    except R.RegisterError as exc:
+        return {**none, "questions_why": f"{exc}"}, None
+    if found is None:
+        return {}, None
+    now, board = site.clock(), Q.Board(found[0], site.cards())
+    rows = [_asked(q, board, now) for q in board.ordered()]
+    said = {**none, "questions": rows, "questions_unread": found[1]}
+    try:
+        cards = site.open_cards()
+    except R.RegisterError:  # the questions stand without the board; what is owed is not known
+        unasked = None
+    else:
+        unasked = board.unasked(cards)
+        for u in unasked:
+            card = u.pop("card")
+            u["project"] = next(
+                (card for d in cards if Q.card_id(d) == card and R._is_project(d)), None
+            )
+    said["no_question"] = unasked
+    said["question_counts"] = {
+        "open": len(rows),
+        **{k: sum(r["kind"] == k for r in rows) for k in Q.KINDS},
+        "no_question": None if unasked is None else len(unasked),
+    }
+    return said, board
 
 
 def _texts(v: Any) -> Iterator[str]:

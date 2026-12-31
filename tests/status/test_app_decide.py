@@ -1407,7 +1407,7 @@ DENY_ON_CARD = [["click", "@1 =Deny"], ["tick", 700], ["click", "Deny this reque
          ["click", "Deny this request"], ["tick", 100], ["answers", {REQUESTS: {"hang": True}}],
          ["click", "Back"]],
         [*DENY_ON_CARD, ["answers", {REQUESTS: {"hang": True}}], ["click", "Projects"],
-         ["tick", 100], ["click", "Approvals"]],
+         ["tick", 100], ["click", "Decide"]],
     ],
     ids=["from the view and back", "on the card, by a tab and back"],
 )  # fmt: skip
@@ -1425,7 +1425,7 @@ def test_what_was_decided_stays_decided_until_a_later_list_says_otherwise(lab, a
 
 CHANGED_SAID = "This request changed since you read it"
 LEAVE = [["click", "Projects"], ["tick", 100]]
-BACK = [["click", "Approvals"], ["tick", 100]]
+BACK = [["click", "Decide"], ["tick", 100]]
 
 
 def with_digest(answers, n, digest="sha256:" + "e" * 64):

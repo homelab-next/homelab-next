@@ -681,7 +681,7 @@ def test_no_way_leads_to_a_part_this_hub_does_not_have(lab, part):
         return {to for v in views for to, _ in v["links"] if to.startswith("/app/" + part)}
 
     assert ways(seen["whole"]) and not ways(seen["less"])
-    assert ("Approvals" in str(seen["less"][0]["tabs"])) is (part != "requests")
+    assert ("Decide" in str(seen["less"][0]["tabs"])) is (part != "requests")
     # and nothing is asked for that nobody will show
     assert (REQUESTS in seen["less"][1]["asked"]) is (part != "requests")
     old = [f"/app/{part}"] + ([AT_REQUEST] if part == "requests" else [])
