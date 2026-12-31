@@ -56,6 +56,10 @@ type Input struct {
 	TreeRoot, Prefix string
 	// Start is the run's dispatch time: a finding older than it (less the margin) is not this run's.
 	Start time.Time
+	// Shared says that another run of the agent in the same lane was going at some time of this
+	// one. A finding does not name its run, so with several fresh ones a check that fails on them
+	// cannot tell whose it is: it is unchecked.
+	Shared bool
 	// Answer is the run's final answer.
 	Answer string
 }
@@ -275,6 +279,9 @@ func (c *Contract) Evaluate(in Input) Result {
 	last := lastLine(in.Answer)
 	for _, ck := range c.Checks {
 		out, code, detail := ck.evaluate(fnd, last)
+		if out == "fail" && in.Shared && len(fnd.files) > 1 && ck.readsFindings() {
+			out, code, detail = "unchecked", "shared-findings", ""
+		}
 		r.Checks = append(r.Checks, CheckResult{ID: ck.ID, Outcome: out, Code: code, Detail: detail})
 		switch out {
 		case "fail":
@@ -292,6 +299,11 @@ func (c *Contract) Evaluate(in Input) Result {
 		r.State = StateAccepted
 	}
 	return r
+}
+
+// readsFindings reports whether the check's outcome depends on the run's finding files.
+func (ck *Check) readsFindings() bool {
+	return ck.Kind != KindAnswerLastLine && ck.Kind != KindAnswerField
 }
 
 func (ck *Check) evaluate(f findings, last string) (outcome, code, detail string) {

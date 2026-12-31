@@ -1559,7 +1559,9 @@ a resubmit of a finished one. It shows such rows under that key.
 
   A check that cannot be measured because of a fault of the environment (no `tree_root`, a profile
   with no findings prefix, an unreadable directory or file) is `unchecked`, never a reject; a
-  missing findings directory is a real zero, as in the findings check. A contract is `accepted` when
+  missing findings directory is a real zero, as in the findings check. A finding does not name its
+  run: when another run of the agent in the same lane was going during this one and there are several
+  fresh findings, a check that fails on them is `unchecked` too. A contract is `accepted` when
   every check passed, `rejected` when any failed (even with others unchecked) and `unchecked`
   otherwise. In `mode: shadow` the result is recorded on the job (`acceptance`, closed JSON) and
   published and the job's state is unchanged. In `mode: enforce` a reject fails the job with the new

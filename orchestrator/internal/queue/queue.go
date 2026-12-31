@@ -59,6 +59,7 @@ type Store interface {
 	UpdateToolCalls(runID string, reported, refused int, entries string) error
 	ToolEntries(runID string) (string, error)
 	UpdateAcceptance(runID, record string) error
+	OverlapsAnotherRun(runID string, start time.Time) (bool, error)
 	UpdatePromptProvenance(runID string, p store.PromptProvenance) error
 	UpdateMemoryProvenance(runID, digest, blockSHA256, notice string) error
 	UpdatePackRecord(runID string, p store.PackRecord) error

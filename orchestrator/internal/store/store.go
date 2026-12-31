@@ -1228,6 +1228,24 @@ func (s *Store) UpdateAcceptance(runID, record string) error {
 	return err
 }
 
+// overlappingRun is OverlapsAnotherRun's query: two single runs by their key, the others by
+// idx_jobs_seq among the newest 5000 jobs.
+const overlappingRun = `SELECT EXISTS (SELECT 1 FROM jobs AS other, jobs AS this
+	WHERE this.run_id = ? AND other.seq > (SELECT MAX(seq) FROM jobs) - 5000
+		AND other.run_id != this.run_id AND other.agent_key = this.agent_key AND other.shadow = this.shadow
+		AND other.started_at IS NOT NULL
+		AND (other.finished_at IS NULL OR julianday(other.finished_at) >= julianday(?)))`
+
+// OverlapsAnotherRun reports whether another run of the run's agent, in the same lane, was going at
+// some time since start: it has started, and has not ended or ended after start.
+func (s *Store) OverlapsAnotherRun(runID string, start time.Time) (bool, error) {
+	var yes bool
+	if err := s.db.QueryRow(overlappingRun, runID, start.UTC().Format(time.RFC3339Nano)).Scan(&yes); err != nil {
+		return false, fmt.Errorf("look for an overlapping run: %w", err)
+	}
+	return yes, nil
+}
+
 // PromptProvenance is what a dispatch was fed: the ids of the lessons, runbooks and reference facts
 // put into the prompt, why it carries no facts when they were asked for and could not be used, and
 // the final prompt's SHA-256 and length.
