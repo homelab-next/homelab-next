@@ -37,6 +37,7 @@ from homelabnext.registry.model import Registry
 from . import lab_map_agents as AG
 from . import lab_map_sessions as SL
 from . import webapp
+from .clocktime import LocalClock
 from .hud import HudSite
 from .hud_words import esc
 from .lab_map_places import Places
@@ -218,6 +219,8 @@ class Board:
     sent_to: Callable[[str], tuple[str, str] | None] = lambda key: None
     roster: AG.Roster | None = None  # None: the layout has no agent cards
     sessions: SL.Sessions | None = None  # None: the layout has no session cards
+    #: the clock the page shows its times in
+    clock: LocalClock = field(default_factory=LocalClock)
 
     @property
     def whole(self) -> list[Row]:
@@ -274,12 +277,14 @@ class LabMapSite:
         guests: Mapping[int, str] | None = None,
         agents: Any = None,
         runs: Any = None,
+        clock: LocalClock | None = None,
     ) -> None:
         """``runs``: the Agent runs pages (:class:`.agent_runs.AgentRunsSite`), so that the start
         page links a run that they have."""
         self.hud = hud
         self.agents = agents
         self.runs = runs
+        self.clock = clock or LocalClock()
         self._events: tuple[Any, list[dict[str, Any]]] = (None, [])
         self._session_events: tuple[Any, list[dict[str, Any]]] = (None, [])
         self.layout: Layout | None = None
@@ -317,7 +322,12 @@ class LabMapSite:
                     _words(r.name, ctx.names.text(r.sentence)),
                     level,
                     r.since,
-                    self.places.of(r.source, r.item, facts),
+                    self.places.of(
+                        r.source,
+                        r.item,
+                        facts,
+                        str(row.get("summary") or "") if level in ("alert", "warning") else "",
+                    ),
                     self._alert(r.source, r.item) if level != "fine" else "",
                 )
             )
@@ -357,7 +367,8 @@ class LabMapSite:
             else:
                 light.level = "fine"
         agent, sent_to = self._sent(ctx)
-        return Board(ctx.now, rows, lights, agent, sent_to, self._roster(), self._sessions())
+        roster, sessions = self._roster(), self._sessions()
+        return Board(ctx.now, rows, lights, agent, sent_to, roster, sessions, self.clock)
 
     def _alert(self, source: str, item: str) -> str:
         """The alert rule a reading of the firing alerts is of, else ""."""
@@ -475,12 +486,15 @@ class LabMapSite:
             params = urllib.parse.parse_qs(query, max_num_fields=4)
             machine = (params.get("machine") or [""])[0]
             board = self.board(doc)
+
+            def out(body: str, **kw: Any) -> Response:
+                return _page(self.layout.title, board.clock.said(body, board.now), **kw)
+
             if params.get("readings") == ["silent"]:
-                return _page(self.layout.title, _unread(self.layout, board), cards=cards)
+                return out(_unread(self.layout, board), cards=cards)
             if machine or "readings" in params:
-                return _page(self.layout.title, _readings(self.layout, board, machine))
-            return _page(
-                self.layout.title,
+                return out(_readings(self.layout, board, machine))
+            return out(
                 _map(self.layout, board),
                 refresh=REFRESH_S,
                 cards=cards,
@@ -683,7 +697,7 @@ def _svg(layout: Layout, board: Board, middle: Middle | None = None) -> str:
     level = middle.level
     # with the agents' number in the middle too, "Whole lab" stands higher
     lamp_at, size, title, first, step = (
-        (-52, 1.7, 14, 52, 34) if roster is None else (-92, 1.2, -52, -22, 26)
+        (-52, 1.7, 14, 52, 34) if roster is None else (-92, 1.2, -52, AG.LINES_AT, AG.LINE_STEP)
     )
     out.append(
         f'<a class="whole" href="{ROUTE}?readings=all" aria-label="Whole lab">'
@@ -696,7 +710,7 @@ def _svg(layout: Layout, board: Board, middle: Middle | None = None) -> str:
         out.append(f'<text class="sub" y="{first + i * step}">{esc(said)}</text>')
     out.append("</a>")
     if roster is not None:
-        out.append(AG.centre_svg(roster) + badges + session_badges)
+        out.append(AG.centre_svg(roster, len(middle.said) or 1) + badges + session_badges)
     out.append("</svg>")
     return "".join(out)
 
@@ -887,7 +901,7 @@ def _map(layout: Layout, board: Board) -> str:
             left = SL.cards_html(board.sessions)
             stage = f'<div class="lower three">{left}{stage}{cards_of_agents}</div>'
             gaps.append(SL.gaps_html(board.sessions))
-    stamp = f"{iso(board.now)[11:16]} UTC"
+    stamp = board.clock.now_words(board.now)
     key = "".join(
         f'<span class="key">{icon(level)}{word}</span>'
         for level, word in (
@@ -959,7 +973,7 @@ def _unread(layout: Layout, board: Board) -> str:
     )
     return (
         f'<header><h1>{esc(layout.title)}</h1><a class="home" href="/">Hub</a>'
-        f'<span class="clock">As of {iso(board.now)[11:16]} UTC</span></header>'
+        f'<span class="clock">As of {board.clock.now_words(board.now)}</span></header>'
         f'<main class="readings"><h2>Without a reading</h2>'
         f"{f'<ul>{items}</ul>' if items else '<p>Everything has a reading.</p>'}</main>"
     )
@@ -969,7 +983,7 @@ def _readings(layout: Layout, board: Board, machine: str) -> str:
     """Every reading under the machine it stands on, or one machine's."""
     out = [
         f'<header><h1>{esc(layout.title)}</h1><a class="home" href="{ROUTE}">Back to the map</a>'
-        f'<a class="home" href="/">Hub</a><span class="clock">As of {iso(board.now)[11:16]} UTC</span>'
+        f'<a class="home" href="/">Hub</a><span class="clock">As of {board.clock.now_words(board.now)}</span>'
         '</header><main class="readings">'
     ]
     names = [machine] if machine in board.lights else list(board.lights)

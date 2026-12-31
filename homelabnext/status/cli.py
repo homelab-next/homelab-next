@@ -99,6 +99,7 @@ from homelabnext.registry.model import RegistryError, load
 
 from ..registry.model import STANDINGS
 from . import catalog, messages
+from .clocktime import LocalClock
 from .model import parse_iso, sources_from_registry
 from .views import ViewsError, ViewsUnreadable, build_status, load_views
 
@@ -594,6 +595,14 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         action="store_true",
         help="with --lab-map: the signed-in viewer's / shows problem cards, the working agents and "
         "the map; the home page it replaces is at /hud/home",
+    )
+    p.add_argument(
+        "--time-zone",
+        type=_clock,
+        default="UTC",
+        metavar="NAME",
+        help="the IANA zone of the times a person reads on the start page and the Lab map page "
+        "(records and logs stay UTC)",
     )
     p.add_argument(
         "--file-results",
@@ -1548,6 +1557,14 @@ def _agent_runs_site(args, clock: Callable[[], float]):
     return AgentRunsSite(args.agent_runs, clock=clock)
 
 
+def _clock(name: str) -> LocalClock:
+    """``--time-zone``: an unknown name stops the start, it never becomes UTC in silence."""
+    try:
+        return LocalClock(name)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
 def _lab_map_site(args, hud, reg, agents=None):
     """The lab map page for ``--lab-map FILE``, or None.  It reads what the signed-in home page
     reads, so there is none without that page; a layout that cannot be used is said on the page
@@ -1566,7 +1583,15 @@ def _lab_map_site(args, hud, reg, agents=None):
 
     guests = guest_names(getattr(args, "guests", None))
     runs = _agent_runs_site(args, hud.clock)
-    site = LabMapSite(args.lab_map, hud, reg, guests=guests, agents=agents, runs=runs)
+    site = LabMapSite(
+        args.lab_map,
+        hud,
+        reg,
+        guests=guests,
+        agents=agents,
+        runs=runs,
+        clock=getattr(args, "time_zone", None),
+    )
     if getattr(args, "lab_map_start", False):
         from .start_page import StartPage
 

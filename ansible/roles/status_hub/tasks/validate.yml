@@ -123,6 +123,12 @@
     fail_msg: "status_hub: status_hub_lab_map_start needs status_hub_lab_map_src (the page draws the lab map)"
   when: status_hub_lab_map_start | bool
 
+- name: Validate the time zone of the pages
+  ansible.builtin.assert:
+    that:
+      - status_hub_time_zone is match('^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+)*\Z')
+    fail_msg: "status_hub: status_hub_time_zone is an IANA zone name such as Europe/Vienna, or UTC"
+
 - name: Validate the Approvals page's settings
   ansible.builtin.assert:
     that:

@@ -29,13 +29,14 @@ from homelabnext.status import lab_map as L
 from homelabnext.status.agent_runs import AgentRunsSite
 from homelabnext.status.agents import ActivityStore
 from homelabnext.status.approvals import ApprovalsSite
+from homelabnext.status.clocktime import LocalClock
 from homelabnext.status.close_site import PAGE, CloseSite
 from homelabnext.status.dismiss import DismissSite
 from homelabnext.status.hud_store import HudStore
 from homelabnext.status.model import iso
 from homelabnext.status.send_site import Sent
 from homelabnext.status.serve import LOOPBACK, make_server
-from homelabnext.status.start_page import _CSS, ROWS, StartPage, _plain, _unreadable, steps_of
+from homelabnext.status.start_page import _CSS, ROWS, StartPage, _full, _unreadable, steps_of
 
 ME = "operator"
 FORM = "application/x-www-form-urlencoded"
@@ -428,7 +429,7 @@ def said(title, sentence, *, kind="status", value_text=""):
     ctx = types.SimpleNamespace(
         names=types.SimpleNamespace(text=str), readings={"k": reading}, specs={}
     )
-    return _plain(item, ctx)
+    return _full(item, ctx)
 
 
 def check(title, raw, sentence, broken=""):
@@ -865,3 +866,16 @@ def test_from_a_sign_under_the_leader_only_the_words_and_no_button_are_taken(poi
     card = only_card(pointed)[1]
     assert "probe-b asks for approval." in card
     assert '<a href="/approvals">Read its request</a>' in card
+
+
+def test_in_a_zone_the_pages_show_no_utc_time(tmp_path, registry):
+    world = World(tmp_path, registry)
+    world.healthy()
+    broken(world)
+    world.site.clock = LocalClock("America/Chicago")
+    page = world.root()
+    assert re.search(r"As of \d{1,2}:\d\d [AP]M C[SD]T<", page)
+    assert not re.search(r"\d\d:\d\dZ\b| UTC<", page)
+    for query in ("", "readings=all", "readings=silent"):
+        body = world.site.handle("/lab-map", query, world.doc())[2].decode("utf-8")
+        assert re.search(r"As of \d{1,2}:\d\d [AP]M C[SD]T<", body) and " UTC<" not in body

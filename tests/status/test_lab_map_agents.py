@@ -165,7 +165,7 @@ def test_a_card_has_two_places_working_agents_first_and_counts_the_rest(fleet):
 def test_an_agent_that_never_reported_is_resting_and_never_failed(fleet):
     page = card(fleet.page(), "health")
     assert places(fleet.page(), "health") == ["probe-a", "probe-b"]
-    assert html.escape(AG.NOT_RECORDED) in page
+    assert html.escape(AG.NOT_RECORDED) not in page and "last run" not in page
     assert "working" not in page and "failed" not in page.lower() and "Last" not in page
     assert "Finished" not in page
 
@@ -500,3 +500,14 @@ def test_a_visitor_who_is_not_signed_in_gets_no_job_machine_or_reason(fleet):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_a_resting_place_says_when_it_last_ran_and_not_that_nothing_is_recorded():
+    card = AG.Card("c", "Card", "teal", "pulse", (("probe", "Is it well?"),))
+    resting = AG.Agent("probe", "Is it well?", card, reported=True, state="idle")
+    resting.last = "last run 12:10Z"
+    place = AG._place(resting)
+    assert "last run 12:10Z" in place and html.escape(AG.NOT_RECORDED) not in place
+    resting.working = True
+    assert html.escape(AG.NOT_RECORDED) in AG._place(resting)
+    assert 'class="doing"' not in AG._place(AG.Agent("probe", "Is it well?", card))

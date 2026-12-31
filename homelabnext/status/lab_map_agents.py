@@ -24,7 +24,7 @@ from typing import Any
 
 from .agents.model import derive_sessions
 from .hud_words import esc
-from .model import parse_iso
+from .model import iso, parse_iso
 
 __all__ = [
     "CSS",
@@ -54,7 +54,9 @@ MAP_PX = (744, 960)
 #: badge (toward the middle, so that neither reaches the machines)
 _DOT, _NUMBER, _OUT = 17, 10, 18.0
 #: what the words in the middle cover (left, top, right, bottom): the lamp, then the lines under it
-_WORDS = ((-26.0, -118.0, 26.0, -70.0), (-112.0, -80.0, 112.0, 115.0))
+_WORDS = ((-26.0, -118.0, 26.0, -70.0), (-112.0, -80.0, 112.0, 145.0))
+#: where the first line of counts stands above the agents' number, and the step to the next
+LINES_AT, LINE_STEP = -20, 26
 
 #: the colours a card may have; red and yellow stay for the lights
 COLOURS = {
@@ -169,6 +171,7 @@ class Agent:
     words: str = ""  # the layout's words for that call's tool
     over: str = ""  # "Finished ... ago" or "Failed ... ago" once its session is over
     session: str = ""
+    last: str = ""  # "last run 12:10Z": what a resting place says where no steps are recorded
 
     @property
     def doing(self) -> str:
@@ -260,6 +263,9 @@ def read(
         agent.working = s["state"] == "working"
         agent.started = parse_iso(s["first_seen"])
         agent.seen = parse_iso(s["last_seen"])
+        seen = iso(agent.seen)
+        day = f"{seen[:10]} " if now - agent.seen >= 86400 else ""
+        agent.last = f"last run {day}{seen[11:16]}Z"
         if not agent.working and agent.state not in _LAST:
             ended = "Failed" if agent.state == "errored" else "Finished"
             agent.over = f"{ended} {_ago(now - agent.seen)}"
@@ -336,10 +342,14 @@ def _place(agent: Agent | None) -> str:
     if agent.used:
         where = f"{agent.tool.machine} \u00b7 {agent.tool.program}" if agent.tool else NO_MACHINE
     look = "working" if agent.working else "rest"
+    line = agent.line
+    if not agent.working and line == NOT_RECORDED:  # nothing to say of a resting one's steps
+        line = agent.last
+    doing = f'<span class="doing" title="{esc(line)}">{esc(line)}</span>' if line else ""
     return (
         f'<li class="slot {look}" data-agent="{esc(agent.name)}">'
         f'<span class="job" title="{esc(agent.job)}">{esc(agent.job)}</span>'
-        f'<span class="doing" title="{esc(agent.line)}">{esc(agent.line)}</span>'
+        f"{doing}"
         f'<span class="place">{f"<b>{esc(where)}</b>" if where else ""}'
         f'<span class="who" title="{esc(agent.name)}">{esc(agent.name)}</span></span></li>'
     )
@@ -378,14 +388,15 @@ def gaps_html(roster: Roster) -> str:
     return f"<p>{n} more agent{'' if n == 1 else 's'} not on a card: {esc(names)}.</p>"
 
 
-def centre_svg(roster: Roster) -> str:
-    """The number in the middle of the circle."""
+def centre_svg(roster: Roster, lines: int = 1) -> str:
+    """The number in the middle of the circle, under the ``lines`` of counts."""
     if roster.error:
         return ""
     busy = sum(a.working for a in roster.agents.values())
+    y = max(46, LINES_AT + (lines - 1) * LINE_STEP + 52)
     return (
-        f'<g class="tally"><text class="busy" y="46">{busy}</text>'
-        f'<text class="sub" y="92">of {len(roster.agents)} working</text></g>'
+        f'<g class="tally"><text class="busy" y="{y}">{busy}</text>'
+        f'<text class="sub" y="{y + 46}">of {len(roster.agents)} working</text></g>'
     )
 
 

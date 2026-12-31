@@ -1,6 +1,6 @@
 ---
 summary: 'The status hub, read-only but for a few writes: sources, collector, mTLS edge, Approvals, messages, registers, phone app, send an agent, memory page.'
-summary_of: outline:sha256:e39905827e99e6ad
+summary_of: outline:sha256:9d83986f85fc9b0a
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Status hub: one read-only place for activity and status
@@ -1342,8 +1342,9 @@ prompt, command, tool input or output is read.
   is not working is dimmed. One that is stuck or waiting keeps its step, marked "Last, stuck" or
   "Last, waiting". Any other says when its session was last heard from instead of a step: "Finished
   12 min ago", or "Failed 12 min ago" where it ended in an error ("just now" under a minute, then
-  minutes, hours and, from two days, days). An agent that never reported says "What it's doing isn't
-  recorded".
+  minutes, hours and, from two days, days). Only a working agent whose steps are not recorded says
+  "What it's doing isn't recorded"; a resting one then says when it last ran ("last run 12:10Z", in
+  the pages' zone), and nothing where it never reported.
 - The doing line is the agent's own words for exactly the call it is making, when there are any; else
   the words `agent_tool_words` has for that call's tool (`<server>/<tool>` before `<server>`); else
   "Using <program>, reason not recorded". The words are looked up by the tool's name alone: no
@@ -1431,9 +1432,9 @@ setting `/` is as before. With it the home page it replaces is at `/hud/home`, a
 start page cannot be built, `/` shows the old page and says so.
 
 - **Problem cards**, red first, then yellow. They are the home page's own cards (a source that
-  cannot be read, a reading, or several folded into one), with the machine, how long, the plain
-  sentence (the item's name where it has none, or the sentence is only a figure), and who is on it. There is no card for what has no reading: those are a count at the top
-  with the list behind it (`/lab-map?readings=silent`).
+  cannot be read, a reading, or several folded into one), with the machine, how long, one plain
+  sentence ([below](#what-a-card-says)) and who is on it. There is no card for what has no reading:
+  those are a count at the top with the list behind it (`/lab-map?readings=silent`).
 - **Send an agent** and **Dismiss** are those of the home page: the same routes, door, checks and
   settings ([The closed list of writes](#the-closed-list-of-writes-and-their-door)). Without the
   sender, or an agent named for the source, or for a viewer who may not send, there is no button.
@@ -1464,14 +1465,68 @@ start page cannot be built, `/` shows the old page and says so.
   since no card of an alarm of it can show. A red card stays red; else it is yellow. A card that
   stands for other sources too keeps what it says of them, and has no Dismiss when it cannot name
   them all.
-- **A rule in trial** with a failure is said as `NAME: 1 of 334 runs failed in the last 7 days`; the
-  stored summary is as before.
+- **A rule in trial** with a failure is said as `The automation rule in trial "NAME" failed 1 of 334
+  times in 7 days.`; the stored summary is as before.
 - **Working now**: a card for each working agent, its newest step on top, four of them until "Show
   all N steps". The steps are made from the agent's reports (a model call, a tool call, a request to
   the broker). A tool call reads as the layout's `agent_tool_words` say, else its name; a model call
   reads "Thinking"; the full page is linked once
   the run file has the run. A working session (`session_cards`) is one line, with no steps and no
   page. The scheduled agents' cards stand beside the map as on the Lab map page.
+
+##### What a card says
+
+Two lines at most (about 110 characters, cut at a word; the style clamps what is left), ending with
+a period. The full
+text, and for a check its evidence and id, stay on the reading's own page and in the card's tool tip.
+
+- **A sentence is said only of what was found.** Where the line of a failed check that does not
+  hold measures the measurement (how old an export is, `read_ok`, a count that wants at least some,
+  "cannot measure"), the card says "This could not be measured lately: <the check's title>." Where
+  that line holds, so the failed part cannot be told, it says "Not so right now: <title>." A form
+  `{has: "off their pin", say: ...}` is said only when the evidence contains that text; it also goes
+  before "could not be measured" when an age is the check's own subject ("the run has not worked").
+- **A check that does not hold** (a source read by `invariants-results`) says the site's sentence,
+  `words.sources.<source>.red.<item>` of views.yml (`*`: every item of the source): one form, or a
+  list of which the first whose placeholders can all be filled, and that then fits, is taken. `{one}` is "One" when the
+  check found one thing, `{count}` the number when it found another (from `= N (want eq 0)`, else
+  the number the finding begins with), `{what}` the names listed after the finding's last colon
+  (without a machine's name and a compose prefix, two of them, then "and N more"), `{machines}` the
+  card's machines. End a list with a form that has none. Without a sentence: the register's `broken`
+  words, else "Not so right now: <title>".
+- **A number over its line** says `{name}: {value}, over its {line} warning line.`, and the age of
+  data, a backup or a restore "The newest data is 1 day 10 hours old.". A site's forms may use
+  `{value}`, `{line}`, `{which}` ("warning line" or "limit") and, for a time, `{age}`.
+- **An alarm** says the site's sentence by its rule's name (`red.<AlarmName>` of the source). There
+  `{host}` is its machine, `{path}` the first path of its summary, `{start}` the summary's first
+  word, `{drive}` the word before "composite temperature", and any other `{word}` what follows that word in the summary (`{job}` of "the sync job
+  a-to-b"; an underscore stands for a space, so `{sync_job}` fills for a job of that kind only).
+  A form `{read: "fan {fan} has stopped", say: ...}` takes its values from between that piece's fixed
+  words, so a value with a space stays whole.
+  Without a sentence: the summary up to its first `;`, without the machine names the card
+  is headed with.
+
+```yaml
+words:
+  sources:
+    invariants:
+      red:
+        X-01:
+          - "{one} disk has no spare."
+          - "{count} disks have no spare."
+          - "A disk has no spare."
+```
+
+**The machine of a check.** A check that does not hold stands on the machines of the map that its
+finding names, up to three, as whole names (not a part of a longer name or of a path). More, none,
+or a finding that also names what is fine or compares machines: the site's `places` or, for the
+hub's own checks, the whole lab. A check that is always about one machine can say so there
+(`places: {<source>/<item>: [machine]}`). The lights and counts of the map follow the same rule.
+
+**The clock.** `--time-zone NAME` (role: `status_hub_time_zone`, default `UTC`, an IANA name) sets
+the zone of every clock time on the start page and the Lab map page, tool tips included, with summer
+time. Records, files, JSON and logs stay UTC, and so do the hub's other pages. An unknown name, or
+a machine without zone data, stops the start.
 
 There is no script. What is unfolded and which card asks why are in the address, and the page
 reloads that address every 30 seconds, so nothing a person opened closes.

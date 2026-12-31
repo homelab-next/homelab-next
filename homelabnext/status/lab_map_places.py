@@ -30,6 +30,7 @@ from typing import Any
 
 from homelabnext.registry.model import Registry
 
+from .card_words import CUT, found_count
 from .model import SourceSpec
 from .products import ALERTS_BUILTIN
 
@@ -41,6 +42,18 @@ HUB_CAPABILITY = "status-hub"
 _DIGEST = re.compile(r"@[0-9a-f]{8}$")
 _GUEST = re.compile(r"(?:vm|ct)/([0-9]{1,9})")
 _PORT = re.compile(r":[0-9]{1,5}$")
+#: more machines than this in one finding: the whole lab's
+MOST_NAMED = 3
+#: a list that goes on without saying on whom
+_PARTLY = re.compile(r"\band [0-9]+ more\b")
+#: where a finding goes on to what is read now beside what failed
+_BESIDES = re.compile(r"[.;]\s+(?=[^.;]*\bnow:)")
+#: words that say a name in the text may not be the one that is wrong
+_DOUBT = re.compile(
+    r"\b(?:ok|okay|fine|holds?|healthy|passe[sd]|expected|than|unlike|compared|matches|"
+    r"same as|against)\b",
+    re.IGNORECASE,
+)
 
 
 class Places:
@@ -73,10 +86,15 @@ class Places:
         self.hub = frozenset(s.name for s in rows if s.capability == HUB_CAPABILITY)
 
     def of(
-        self, source: str, item: str, details: Mapping[str, Any] | None = None
+        self,
+        source: str,
+        item: str,
+        details: Mapping[str, Any] | None = None,
+        evidence: str = "",
     ) -> tuple[str, ...]:
         """The machines the reading ``source`` / ``item`` is about; empty: the whole lab.  The
-        item ``_source`` stands for a source that has no reading."""
+        item ``_source`` stands for a source that has no reading.  ``evidence``: what a check
+        that does not hold found, else empty."""
         key = f"{source}/{item}"
         if key in self.said:
             return self._on_map(self.said[key])
@@ -84,6 +102,9 @@ class Places:
         if spec is None:
             return ()
         if item != "_source":
+            check = spec.mapping.get("builtin") == "invariants-results"
+            if check and (named := self.in_evidence(evidence)):
+                return named if len(named) <= MOST_NAMED else ()
             if spec.mapping.get("builtin") == ALERTS_BUILTIN:
                 subject = self._machine(str((details or {}).get("host") or ""))
                 if on := self._on_map((subject,)):
@@ -104,6 +125,25 @@ class Places:
         if spec.service not in self.hub and (host := self.services.get(spec.service)):
             return self._on_map((host,))
         return ()
+
+    def in_evidence(self, evidence: str) -> tuple[str, ...]:
+        """The machines of the map that a check's finding names, as whole names, in its order:
+        never a part of a longer name or of a path.  None where the text also names what is
+        fine or compares one machine with another: which one is wrong is then not known."""
+        # a list that was not said whole names some of the machines only: the finding is the lab's
+        text = _BESIDES.split(evidence, maxsplit=1)[0]
+        if _DOUBT.search(text) or _PARTLY.search(text) or len(evidence) >= CUT:
+            return ()
+        # "8 machines ...: a, b, c, d, e": the count says that the list was cut without a word
+        count, parts = found_count(evidence), len(re.findall(r"[,;] ", text)) + 1
+        if count is not None and parts > 1 and count > parts:
+            return ()
+        found = []
+        for name in self.machines:
+            whole = rf"(?<![\w./\\-]){re.escape(name)}(?![\w/\\-]|\.\w)"
+            if m := re.search(whole, text, re.IGNORECASE):
+                found.append((m.start(), name))
+        return tuple(name for _, name in sorted(found))
 
     def _on_map(self, names: Sequence[str]) -> tuple[str, ...]:
         return tuple(dict.fromkeys(n for n in names if n in self.machines))
