@@ -4,6 +4,8 @@ named fields, most of them with a closed list of words, so that two proposals ca
 by field. The lists are the site's own file; nothing is listed here.
 
 A list always has ``unknown``, and ``unknown`` asks for ``gap_<field>``: what the list is missing.
+
+``alike`` says when an older note is about the same thing; the server does the looking.
 """
 
 from __future__ import annotations
@@ -33,6 +35,8 @@ _SHOWN = 80  # characters of a given value in a problem
 _NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")
 _NOT_ONE_LINE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]")
 _TOP_KEYS = {"schema_version", "mode", "fields"}
+_ALIKE_KEYS = {"same", "text", "answer", "days", "max"}
+_WORDS = re.compile(r"[^\W_]+")  # runs of letters and digits
 _TEXT_KEYS = {"max_chars", "max_words", "pattern"}
 _CONDITIONS = ("needed_when", "needed_unless")
 _FIELD_KEYS = {"name", "label", "help", "options", *_TEXT_KEYS, *_CONDITIONS}
@@ -108,10 +112,58 @@ def _text_problem(name: str, value: Any, field: Field | None = None) -> str | No
     return None
 
 
+def _words(value: str) -> list[str]:
+    return _WORDS.findall(value.lower())
+
+
+@dataclass(frozen=True)
+class Alike:
+    """When an older note is about the same thing as a new one (the form's ``alike``)."""
+
+    same: tuple[str, ...]  # fields with options that must be equal
+    text: str  # the free text that must be alike
+    answer: tuple[str, ...]  # free texts in which a hit's file name answers it
+    days: int
+    max: int
+
+    def unsearchable(self, args: Mapping[str, Any]) -> list[str]:
+        """The fields of the caller's that leave nothing to compare with."""
+        out = [
+            name
+            for name in self.same
+            if not (isinstance(v := args.get(name), str) and given(v) and v.casefold() != UNKNOWN)
+        ]
+        if not (isinstance(v := args.get(self.text), str) and _words(v)):
+            out.append(self.text)
+        return out
+
+    def matches(self, mine: Mapping[str, Any], theirs: Mapping[str, str]) -> bool:
+        """``mine`` has nothing :meth:`unsearchable`; ``theirs`` is an older note's front matter.
+        The texts are alike with equal words, or with at least two different words in common that
+        are at least 60 % of those of the shorter text."""
+        for name in self.same:
+            if theirs.get(name, "").casefold() != mine[name].casefold():
+                return False
+        a, b = _words(mine[self.text]), _words(theirs.get(self.text, ""))
+        common = len(set(a) & set(b))
+        return a == b or (common >= 2 and 5 * common >= 3 * min(len(set(a)), len(set(b))))
+
+    def answered(self, name: str, args: Mapping[str, Any]) -> bool:
+        """Whether the file name ``name`` stands in an ``answer`` field or in ``related``."""
+        related = args.get("related")
+        if isinstance(related, list) and any(
+            isinstance(r, str) and r.rpartition("/")[2] == name for r in related
+        ):
+            return True
+        whole = re.compile(rf"(?<![A-Za-z0-9._-]){re.escape(name)}(?![A-Za-z0-9_-])")
+        return any(isinstance(v := args.get(f), str) and whole.search(v) for f in self.answer)
+
+
 @dataclass(frozen=True)
 class Form:
     mode: str
     fields: tuple[Field, ...]
+    alike: Alike | None = None
 
     def names(self) -> list[str]:
         """Every argument the form adds, in the form's order: a field, then its gap."""
@@ -219,10 +271,44 @@ def _field(raw: Any) -> Field:
     return Field(**kw)
 
 
+def _alike(raw: Any, fields: Mapping[str, Field]) -> Alike:
+    if not isinstance(raw, dict) or set(raw) != _ALIKE_KEYS:
+        raise FormError("alike has same, text, answer, days and max, and nothing else")
+
+    def named(key: str, name: Any, options: bool) -> str:
+        if not isinstance(name, str) or name not in fields:
+            raise FormError(f"alike: {key}: no field {_shown(str(name))}")
+        if (fields[name].options is not None) != options:
+            raise FormError(f"alike: {key}: field {name} {'has no' if options else 'has'} options")
+        return name
+
+    def several(key: str, most: int, options: bool) -> tuple[str, ...]:
+        names = raw[key]
+        if not isinstance(names, list) or not 1 <= len(names) <= most:
+            raise FormError(f"alike: {key} is a list of 1 to {most} fields")
+        out = tuple(named(key, n, options) for n in names)
+        if len(set(out)) != len(out):
+            raise FormError(f"alike: {key}: a field is there twice")
+        return out
+
+    def number(key: str, most: int) -> int:
+        if type(raw[key]) is not int or not 1 <= raw[key] <= most:
+            raise FormError(f"alike: {key} is a number from 1 to {most}")
+        return raw[key]
+
+    return Alike(
+        several("same", 4, True),
+        named("text", raw["text"], False),
+        several("answer", 3, False),
+        number("days", 3650),
+        number("max", 20),
+    )
+
+
 def parse(doc: Any) -> Form:
     """The form in ``doc``. A key this server does not know is an error, never silently no rule."""
-    if not isinstance(doc, dict) or set(doc) != _TOP_KEYS:
-        raise FormError("a form has schema_version, mode and fields, and nothing else")
+    if not isinstance(doc, dict) or set(doc) - {"alike"} != _TOP_KEYS:
+        raise FormError("a form has schema_version, mode, fields, maybe alike, and nothing else")
     if type(doc["schema_version"]) is not int or doc["schema_version"] != 1:
         raise FormError("schema_version is 1")
     if doc["mode"] not in MODES:
@@ -245,7 +331,8 @@ def parse(doc: Any) -> Form:
                 continue
             if wrong := [v for v in values if v.casefold() not in _folded(options)]:
                 raise FormError(f"field {f.name}: {key}: {other} has no option {_shown(wrong[0])}")
-    return Form(doc["mode"], tuple(fields.values()))
+    alike = _alike(doc["alike"], fields) if "alike" in doc else None
+    return Form(doc["mode"], tuple(fields.values()), alike)
 
 
 def _no_key_twice(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
