@@ -18,7 +18,7 @@ argument_specs:
       openproject_image:
         type: str
         description: repository:tag@sha256:<digest> of the app image (the web app and the worker).
-        default: docker.io/openproject/openproject:15.5.1-slim@sha256:2b8af8195a0c661411ad651b2d09946c9624d2e2ac5529e078ac6f60c124d146
+        default: docker.io/openproject/openproject:18.0.3-slim@sha256:b7c5caeff6ef5f66799a79deaab1f8cbee6d61fa0709ff0c9a59b0582012b385
       openproject_postgres_image:
         type: str
         description: repository:tag@sha256:<digest> of the PostgreSQL image.
@@ -140,7 +140,7 @@ argument_specs:
       openproject_image:
         type: str
         description: repository:tag@sha256:<digest> of the app image (the web app and the worker).
-        default: docker.io/openproject/openproject:15.5.1-slim@sha256:2b8af8195a0c661411ad651b2d09946c9624d2e2ac5529e078ac6f60c124d146
+        default: docker.io/openproject/openproject:18.0.3-slim@sha256:b7c5caeff6ef5f66799a79deaab1f8cbee6d61fa0709ff0c9a59b0582012b385
       openproject_postgres_image:
         type: str
         description: repository:tag@sha256:<digest> of the PostgreSQL image.
@@ -272,7 +272,7 @@ argument_specs:
       openproject_image:
         type: str
         description: repository:tag@sha256:<digest> of the app image (the web app and the worker).
-        default: docker.io/openproject/openproject:15.5.1-slim@sha256:2b8af8195a0c661411ad651b2d09946c9624d2e2ac5529e078ac6f60c124d146
+        default: docker.io/openproject/openproject:18.0.3-slim@sha256:b7c5caeff6ef5f66799a79deaab1f8cbee6d61fa0709ff0c9a59b0582012b385
       openproject_postgres_image:
         type: str
         description: repository:tag@sha256:<digest> of the PostgreSQL image.
@@ -382,7 +382,7 @@ argument_specs:
       openproject_image:
         type: str
         description: repository:tag@sha256:<digest> of the app image (the web app and the worker).
-        default: docker.io/openproject/openproject:15.5.1-slim@sha256:2b8af8195a0c661411ad651b2d09946c9624d2e2ac5529e078ac6f60c124d146
+        default: docker.io/openproject/openproject:18.0.3-slim@sha256:b7c5caeff6ef5f66799a79deaab1f8cbee6d61fa0709ff0c9a59b0582012b385
       openproject_postgres_image:
         type: str
         description: repository:tag@sha256:<digest> of the PostgreSQL image.
@@ -492,7 +492,7 @@ argument_specs:
       openproject_image:
         type: str
         description: repository:tag@sha256:<digest> of the app image (the web app and the worker).
-        default: docker.io/openproject/openproject:15.5.1-slim@sha256:2b8af8195a0c661411ad651b2d09946c9624d2e2ac5529e078ac6f60c124d146
+        default: docker.io/openproject/openproject:18.0.3-slim@sha256:b7c5caeff6ef5f66799a79deaab1f8cbee6d61fa0709ff0c9a59b0582012b385
       openproject_postgres_image:
         type: str
         description: repository:tag@sha256:<digest> of the PostgreSQL image.
@@ -606,7 +606,7 @@ argument_specs:
       openproject_image:
         type: str
         description: repository:tag@sha256:<digest> of the app image (the web app and the worker).
-        default: docker.io/openproject/openproject:15.5.1-slim@sha256:2b8af8195a0c661411ad651b2d09946c9624d2e2ac5529e078ac6f60c124d146
+        default: docker.io/openproject/openproject:18.0.3-slim@sha256:b7c5caeff6ef5f66799a79deaab1f8cbee6d61fa0709ff0c9a59b0582012b385
       openproject_postgres_image:
         type: str
         description: repository:tag@sha256:<digest> of the PostgreSQL image.

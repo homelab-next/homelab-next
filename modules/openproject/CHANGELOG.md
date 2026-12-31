@@ -23,3 +23,10 @@
 - `openproject_secret_key_base_migrated` (default false): an explicit opt-in that accepts a short key carried
   over from a source instance (1 to 256 printable characters, no whitespace or quotes) and warns to rotate it
   after the cutover. The README says how to read the source's effective key and how to rotate.
+- OpenProject 18.0.3 (the slim image) is the default. An existing instance moves one major version
+  at a time (README, "Upgrading"): the database migration is one way.
+- The role and the `upgrade` hook refuse, before they change anything, an image that skips a major
+  version or is older than the web container's.
+- README, "Rotating a migrated key": a new key ends every existing API token.
+- The role refuses a session key that the product has published as a default or sample, also with
+  `openproject_secret_key_base_migrated`: OpenProject 17.4 and newer do not start with one.

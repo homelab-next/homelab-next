@@ -23,7 +23,7 @@ version: 0.1.0
 origin: {kind: in-tree}
 product:
   name: openproject
-  version: 15.5.1
+  version: 18.0.3
 licence:
   kind: open-source
   spdx: GPL-3.0-only

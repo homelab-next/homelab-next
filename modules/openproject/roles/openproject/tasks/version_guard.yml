@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: Apache-2.0
+# The product migrates its database one major version at a time, and one way only (README,
+# "Upgrading"). Before anything is rendered, stopped, started or recorded, the wanted image's major
+# is compared with the major of every web container of this instance, running or stopped. Refused:
+# more than one higher, or lower. No container (a first install): nothing to compare. A tag that
+# names no major, on either side: not judged, and said.
+- name: Find the web container, running or stopped
+  ansible.builtin.command:
+    argv: [docker, ps, --all, --filter, label=com.docker.compose.project=openproject, --filter, label=com.docker.compose.service=web,
+           --filter, label=com.docker.compose.oneoff=False, --format, "{{ '{{.ID}}' }}"]
+  register: openproject_web_ids
+  changed_when: false
+  check_mode: false
+  # no docker command at all (a first install's dry run): there is no container either. Any other
+  # failure (the daemon is down, no permission) stops the run: what is there is not known
+  failed_when: >-
+    openproject_web_ids.rc != 0 and not (openproject_web_ids.rc == 2 and openproject_web_ids.stderr | default('') == '')
+
+- name: Compare the major version of the web container's image with the wanted one
+  when: openproject_web_ids.stdout_lines | default([]) | length > 0
+  block:
+    - name: Read the image of the web container
+      ansible.builtin.command:
+        # one: the project runs one web service container, and `compose run` ones are filtered out above
+        argv: [docker, inspect, --format, "{{ '{{.Config.Image}}' }}", "{{ openproject_web_ids.stdout_lines | first }}"]
+      register: openproject_web_images
+      changed_when: false
+      check_mode: false
+    - name: Say that a version cannot be read from a tag, so it is not judged
+      ansible.builtin.debug:
+        msg: >-
+          projects: no major version can be read from the tag of {{ item }}, so the upgrade path from
+          {{ openproject_web_images.stdout_lines | join(', ') }} to {{ openproject_wanted_image.split('@')[0] }} is not judged
+      loop: "{{ (openproject_web_images.stdout_lines + [openproject_wanted_image]) | reject('match', openproject_major_pattern) | list }}"
+    - name: Refuse to skip a major version or to go back to an older one
+      ansible.builtin.assert:
+        that:
+          - openproject_wanted_major | int >= openproject_running_major | int
+          - openproject_wanted_major | int <= openproject_running_major | int + 1
+        fail_msg: >-
+          projects: refused, nothing was changed: the web container runs {{ item.split('@')[0] }} and
+          {{ openproject_wanted_image.split('@')[0] }} is wanted. The database migrates one major version at a time and
+          one way only: set openproject_image to a release of major {{ openproject_running_major | int + 1 }}, check it,
+          then go on; never start an older image on a migrated database (README, "Upgrading").
+      vars:
+        openproject_running_major: "{{ item | regex_replace(openproject_major_pattern, '\\1') }}"
+        openproject_wanted_major: "{{ openproject_wanted_image | regex_replace(openproject_major_pattern, '\\1') }}"
+      loop: "{{ openproject_web_images.stdout_lines | select('match', openproject_major_pattern) | list }}"
+      when: openproject_wanted_image is match(openproject_major_pattern)
