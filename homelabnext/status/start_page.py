@@ -443,7 +443,7 @@ class StartPage:
 
     def _closing(self, i: H.Item, ctx: H.Ctx) -> str:
         """In the place of Dismiss on a card of a security alert: the way to where it is closed.
-        ADR-0072 part 2, "close this one alert", puts its button here."""
+        ADR-0072 part 2: "Close this alert" where the closer can close it."""
         if i.kind == "source":
             return ""
         views = self.hud.views
@@ -455,6 +455,8 @@ class StartPage:
             r = ctx.readings[key]
             if i.kind == "group":
                 return f'<a class="btn" href="{H.LIST}?card={i.id}">See the alerts</a>'
+            if self.hud.closer is not None and (link := self.hud.closer.link(r.key)):
+                return link
             there = self.hud.open_there(ctx, r) or (H.reading_href(r), "See the alert")
             return f'<a class="btn" href="{esc(there[0])}">{esc(there[1])}</a>'
         return ""

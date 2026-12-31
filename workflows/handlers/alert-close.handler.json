@@ -1,0 +1,59 @@
+{
+  "action": "alert.close",
+  "audit": true,
+  "description": "Close one alert of the case store with a reason a person picked on the status hub. The handler reads the alert and then makes one write: status Closed, the reason's resolution, a note naming the person, the reason in the alert's context. It writes nothing for an alert that is in a case, closed already, changed since the person saw it, or of a customer the settings do not list.",
+  "handler": "handlers/alert-close.sh",
+  "handler_digest": "sha256:50242381f2cbdcdbd36e956f5521b9999fb463af870230f033a21fd2e3448b56",
+  "idempotent": true,
+  "max_output_bytes": 4096,
+  "params_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "alert_id",
+      "digest",
+      "reason",
+      "person",
+      "note"
+    ],
+    "properties": {
+      "alert_id": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 999999999999,
+        "description": "the case store's number of the alert"
+      },
+      "digest": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{32}$(?!\\n)",
+        "description": "of the alert as the person saw it; refused when it changed"
+      },
+      "reason": {
+        "enum": [
+          "harmless",
+          "own-test",
+          "repaired"
+        ],
+        "description": "the reason the person picked"
+      },
+      "person": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128,
+        "pattern": "^[^\\u0000-\\u001f\\u007f<>{}%]+$(?!\\n)",
+        "description": "who pressed, as the front door names them"
+      },
+      "note": {
+        "type": "string",
+        "maxLength": 500,
+        "description": "the person's own words; data, written into the alert's note"
+      }
+    }
+  },
+  "requires_approval": false,
+  "secrets": [
+    "CLOSE_CASES_KEY"
+  ],
+  "tier": "write",
+  "timeout_s": 30
+}

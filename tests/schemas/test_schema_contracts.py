@@ -111,6 +111,7 @@ EXPECTED = {
     "status/app_site.schema.json",
     "status/approved_items.schema.json",
     "status/brief.schema.json",
+    "status/case_alerts.schema.json",
     "status/fleet_record.schema.json",
     "status/file_results.schema.json",
     "status/memory_page.schema.json",

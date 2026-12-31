@@ -43,6 +43,11 @@ and for the scheduled jobs (``poll-file`` over a directory of last-run records):
   calendar this repository cannot read exactly (no ``UTC`` token, a shorthand) falls back to
   ``warn_after_s`` past the start, or no lateness at all without one.
 
+and for the case store's open alerts (``poll-file``, the record of ``hnx cases alerts-record``):
+
+* ``case-alerts`` -- one item per alert, its id; its state by its severity.  A record past its
+  ``valid_until`` is an error of the source, never a current list.
+
 and for data freshness (``poll-http-json``, an age judged against ``warn_after_s`` and
 ``fail_after_s``):
 
@@ -71,7 +76,9 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
-from .model import parse_iso
+from homelabnext.case_alerts import SCHEMA as CASE_ALERTS_SCHEMA
+
+from .model import iso, parse_iso
 
 STATE_WORDS = ("ok", "warn", "fail", "unknown")
 MAX_SUMMARY = 300
@@ -231,8 +238,6 @@ def _unescaped(value: str) -> str:
 def _details(entry: Any, wanted: Mapping[str, Any], key: str) -> dict[str, Any]:
     """The details one entry really has.  Each is a selector or a list of them (the first that
     finds something counts).  A time that cannot be read is left out, never guessed."""
-    from .model import iso
-
     out: dict[str, Any] = {}
     for name, selectors in wanted.items():
         tries = [selectors] if isinstance(selectors, str) else selectors
@@ -589,8 +594,6 @@ def job_last_run(payload: Any, mapping: Mapping[str, Any], now: float) -> list[D
     (else host A could write a newer, passing record for host B and mask B's failure).  A record
     that starts more than :data:`LAST_RUN_SKEW_S` in the future is ``unknown`` and never the
     newest of its job and host (else it would mask every real record until that time)."""
-    from .model import iso
-
     if isinstance(payload, Mapping) and "records" in payload:
         records, unreadable = payload.get("records") or [], payload.get("unreadable") or []
         dirs = list(payload.get("hosts") or [])
@@ -870,6 +873,51 @@ def backup_snapshot_age(payload: Any, mapping: Mapping[str, Any], now: float) ->
     return out
 
 
+_CASE_STATES = {"critical": "fail", "high": "fail", "medium": "warn", "low": "ok",
+                "informational": "ok", "unspecified": "warn"}  # fmt: skip
+
+
+def case_alerts(payload: Any, mapping: Mapping[str, Any], now: float) -> list[Draft]:
+    if not isinstance(payload, Mapping) or payload.get("schema") != CASE_ALERTS_SCHEMA:
+        raise MappingError(f"not a record of open alerts (schema {CASE_ALERTS_SCHEMA})")
+    try:
+        if now >= parse_iso(str(payload["valid_until"])):
+            raise MappingError(f"the record of open alerts is from {payload['generated_at']}")
+        out = []
+        for a in payload["alerts"]:
+            said = [
+                str(a["status"]),
+                f"customer {a['customer']}",
+                f"{a['changes']} change{'' if a['changes'] == 1 else 's'}",
+                "in a case" if a["in_case"] else "not in a case",
+            ]
+            details: dict[str, Any] = {
+                "title": clean_summary(a["title"]) or f"alert {a['id']}",
+                "id": str(a["id"]),
+                "status": str(a["status"]),
+                "severity": str(a["severity"]),
+                "in_case": bool(a["in_case"]),
+                "digest": str(a["digest"]),
+            }
+            if a["time"]:
+                with contextlib.suppress(ValueError, OverflowError):
+                    details["first"] = iso(parse_iso(str(a["time"])))
+            out.append(
+                Draft(
+                    item=clean_item(str(a["id"]), "alert"),
+                    state=_CASE_STATES.get(str(a["severity"]), "unknown"),
+                    summary=clean_summary(", ".join(said)),
+                    details=details,
+                )
+            )
+    except (KeyError, TypeError, AttributeError) as exc:
+        said = f"the record of open alerts has another shape ({type(exc).__name__})"
+        raise MappingError(said) from None
+    except ValueError as exc:
+        raise MappingError(str(exc)) from None
+    return out
+
+
 Builtin = Callable[[Any, Mapping[str, Any], float], list[Draft]]
 BUILTINS: dict[str, Builtin] = {
     "invariants-results": invariants_results,
@@ -881,6 +929,7 @@ BUILTINS: dict[str, Builtin] = {
     "table-snapshot-age": table_snapshot_age,
     "backup-snapshot-age": backup_snapshot_age,
     "drill-records": drill_records,
+    "case-alerts": case_alerts,
 }
 
 

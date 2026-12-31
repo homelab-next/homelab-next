@@ -86,6 +86,16 @@ status_hub_sender_hold_s: 3600
 # The broker action the sender asks for. A site can name a narrower action of its own that runs the same
 # handler, so that the sender's grant says which agents it may send.
 status_hub_sender_action: agent.job.submit
+
+# "Close this alert" (docs/status.md, "Close one alert"; ADR-0072): `hnx status closer` under a user of its own, on a
+# socket only the hub may open. Off: no button, and POST /alert/close answers 405. Needs a source mapped `case-alerts`,
+# the Approvals page (status_hub_approvals_socket), and a broker manifest that lists status_hub_closer_user as a caller
+# granted alert.close alone, with the handler's settings on the broker's host.
+status_hub_closer: false
+status_hub_closer_user: hnx-hub-closer
+status_hub_closer_config_dir: /etc/hnx-hub-closer
+status_hub_closer_broker_socket: /run/hnx-broker/broker.sock
+status_hub_closer_max_per_hour: 30
 # The memory reader (docs/status.md "The memory reader"; ADR-0070): `hnx status memory-reader` under a user of its
 # own, on a socket only the hub may open. It signs in to one other machine with a key whose line there runs one forced
 # command (modules/memory-files/docs/page.md) and hands the text on without storing it. Whoever holds the key can read

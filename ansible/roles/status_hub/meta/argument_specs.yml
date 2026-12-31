@@ -341,6 +341,26 @@ argument_specs:
         type: str
         description: "The broker action the sender asks for."
         default: agent.job.submit
+      status_hub_closer:
+        type: bool
+        description: "Close one alert (docs/status.md): run `hnx status closer` as a user of its own. Needs status_hub_collect, status_hub_approvals_socket, a source mapped case-alerts and a broker manifest naming that user as a caller granted alert.close alone."
+        default: false
+      status_hub_closer_user:
+        type: str
+        description: "The closer's own account and group (never the hub's or the sender's); the hub joins the group to open the socket."
+        default: hnx-hub-closer
+      status_hub_closer_config_dir:
+        type: path
+        description: "The closer's copy of the registry."
+        default: /etc/hnx-hub-closer
+      status_hub_closer_broker_socket:
+        type: path
+        description: "The broker's socket the closer calls over."
+        default: /run/hnx-broker/broker.sock
+      status_hub_closer_max_per_hour:
+        type: int
+        description: "Alerts the hub may ask to close in an hour."
+        default: 30
       status_hub_memory_reader:
         type: bool
         description: "The memory reader (docs/status.md): run `hnx status memory-reader` as a user of its own, which asks one machine for a page of memory entries over one SSH forced command and stores none of it."
@@ -489,6 +509,14 @@ argument_specs:
         type: str
         description: "The sender's group."
         default: hnx-hub-sender
+      status_hub_closer:
+        type: bool
+        description: "Close one alert: the restored state file goes back to the closer's group (when the sender is off)."
+        default: false
+      status_hub_closer_user:
+        type: str
+        description: "The closer's group."
+        default: hnx-hub-closer
       status_hub_restore_source:
         type: path
         description: A directory holding a copy of the state directory.

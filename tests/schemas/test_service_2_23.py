@@ -25,10 +25,9 @@ ADMIN = "secret:llm-gateway/admin-key"
 FRONT = "secret:status/front-door-secret"  # the example's status-hub front_door
 
 
-def test_version_is_2_23_frozen_and_additive():
-    assert CURRENT["$id"].endswith("/platform/service/2.23")
-    assert FROZEN_223 == CURRENT
-    assert sc.is_additive(FROZEN_222, CURRENT) == []
+def test_2_23_is_additive_over_2_22():
+    assert FROZEN_223["$id"].endswith("/platform/service/2.23")
+    assert sc.is_additive(FROZEN_222, FROZEN_223) == []
 
 
 def _with(**rows: dict) -> str:

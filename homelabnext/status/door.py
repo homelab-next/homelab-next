@@ -41,9 +41,10 @@ NOTIFY = "/settings/notify"
 PICK = "/memory/pick"
 #: a person's answer to a written question (ADR-0072 part 1)
 ANSWER = "/question/answer"
+CLOSE = "/alert/close"  # close one security alert with a reason (ADR-0072 part 2)
 #: every ``POST`` the hub may ever answer (ADR-0065 decision 1).  A route on it that no page site
 #: serves answers ``405`` like any other
-WRITES = (DECIDE, "/item/dismiss", "/item/undo", DISPATCH, NOTIFY, PICK, ANSWER)
+WRITES = (DECIDE, "/item/dismiss", "/item/undo", DISPATCH, NOTIFY, PICK, ANSWER, CLOSE)
 
 FORM_TYPE = "application/x-www-form-urlencoded"
 TOKEN_TTL_S = 1800

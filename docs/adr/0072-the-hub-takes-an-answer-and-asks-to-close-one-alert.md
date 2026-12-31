@@ -5,8 +5,8 @@ build: partly
 ---
 # ADR-0072: The hub takes an answer and asks to close one alert
 
-- **Status:** accepted (decisions 1 to 8; part 1 accepted by the owner 2026-12-31; part 2 accepted,
-  built later)
+- **Status:** accepted (decisions 1 to 8; part 1 accepted by the owner 2026-12-31; part 2 accepted
+  and built, off until a site sets it up)
 - **Date:** 2026-12-31
 - **Related:** ADR-0013 (the hub), ADR-0017 (the broker), ADR-0054 (the risk gate), ADR-0070 (the
   sixth write), [status hub guide](../status.md) ("The closed list of writes and their door",
@@ -162,7 +162,9 @@ As in ADR-0065, a person can always overrule: every limit below is site data.
     as params. The case manager's history names the closing account, and only the note names the
     person. Each close sends one message that names the alert. Reopening is done in the case
     manager by a person signed in there. The hub has no reopen. Closing silences nothing: the same
-    finding tomorrow is a new alert.
+    finding tomorrow is a new alert. A hub whose messages are not on still closes, because a closed
+    alert can be opened again in the case manager, and the message about it is marked told only once
+    a pass with messages on has sent it.
 13. **The closing account, and its key.** DFIR-IRIS has no right "close only". The account gets
     `alerts_read` and `alerts_write`, no other permission, and no access to cases. Unlike the
     account of `case.open` it must see the security alerts, so a customer of its own cannot fence

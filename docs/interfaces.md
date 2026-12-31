@@ -600,7 +600,7 @@ change until its ADR is accepted):
 | `platform/pin_freshness` | 1.0 | `schemas/platform/pin_freshness.schema.json` | stable |
 | `platform/role_interface` | 1.0 | `schemas/platform/role_interface.schema.json` | stable |
 | `platform/script_header` | 1.3 | `schemas/platform/script_header.schema.json` | stable |
-| `platform/service` | 2.23 | `schemas/platform/service.json` | stable |
+| `platform/service` | 2.24 | `schemas/platform/service.json` | stable |
 | `platform/site` | 1.7 | `schemas/platform/site.schema.json` | stable |
 | `platform/slot` | 1.0 | `schemas/platform/slot.schema.json` | draft |
 | `platform/swap_record` | 1.2 | `schemas/platform/swap_record.schema.json` | stable |
@@ -634,6 +634,7 @@ change until its ADR is accepted):
 | `status/app_site` | 1.0 | `schemas/status/app_site.schema.json` | draft |
 | `status/approved_items` | 1.0 | `schemas/status/approved_items.schema.json` | draft |
 | `status/brief` | 1.0 | `schemas/status/brief.schema.json` | draft |
+| `status/case-alerts` | 1.0 | `schemas/status/case_alerts.schema.json` | draft |
 | `status/file_results` | 1.0 | `schemas/status/file_results.schema.json` | draft |
 | `status/fleet_record` | 1.0 | `schemas/status/fleet_record.schema.json` | draft |
 | `status/lab_map` | 1.0 | `schemas/status/lab_map.schema.json` | draft |

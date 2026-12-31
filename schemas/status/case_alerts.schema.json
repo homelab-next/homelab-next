@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/status/case-alerts/1.0",
+  "x-draft": "ADR-0072 part 2; not frozen until it has run for real",
+  "title": "The case store's open alerts",
+  "description": "The file `hnx cases alerts-record` writes (docs/status.md, \"Close one alert\") and the status mapping `case-alerts` reads. An alert's title is data from outside. `changes` says when the closing account changed an alert, for the daily check.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "generated_at", "valid_until", "open", "alerts", "account", "changes_since", "changes"],
+  "properties": {
+    "schema": {"const": "homelabnext.status.case-alerts/1.0"},
+    "generated_at": {"$ref": "#/$defs/time"},
+    "valid_until": {"$ref": "#/$defs/time", "description": "Past this the record is not shown as current."},
+    "open": {"type": "integer", "minimum": 0, "description": "How many alerts are open; more than the list holds when it was cut."},
+    "alerts": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title", "severity", "status", "customer", "time", "changes", "in_case", "digest"],
+        "properties": {
+          "id": {"$ref": "#/$defs/id"},
+          "title": {"type": "string", "maxLength": 500},
+          "severity": {"type": "string"},
+          "status": {"enum": ["New", "Assigned", "In progress", "Pending"]},
+          "customer": {"type": "string"},
+          "time": {"type": "string", "description": "When the event happened, as the store says it; may be empty."},
+          "changes": {"type": "integer", "minimum": 0},
+          "in_case": {"type": "boolean"},
+          "digest": {"type": "string", "pattern": "^[0-9a-f]{32}$(?!\\n)"}
+        }
+      }
+    },
+    "account": {"type": "string", "description": "The closing account's login; empty: its changes are not listed."},
+    "changes_since": {"$ref": "#/$defs/time"},
+    "changes": {
+      "type": "array",
+      "maxItems": 5000,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["alert", "at"],
+        "properties": {
+          "alert": {"$ref": "#/$defs/id"},
+          "at": {"type": "number", "description": "Seconds since 1970, the store's own history key."}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[0-9]{1,12}$(?!\\n)"},
+    "time": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$(?!\\n)"}
+  }
+}

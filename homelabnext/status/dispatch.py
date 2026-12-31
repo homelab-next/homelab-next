@@ -18,6 +18,7 @@ import json
 import os
 import re
 import socket
+import stat
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
@@ -199,6 +200,14 @@ def _following(body: dict[str, Any], after: str) -> dict[str, Any]:
     """``body`` with the run a second send follows.  The key is absent otherwise: an older sender
     refuses one it does not know."""
     return {**body, AFTER_KEY: after} if after else body
+
+
+def listening(socket_path: str | os.PathLike[str]) -> bool:
+    """Whether a service's socket is there: without it there is no button and no route."""
+    try:
+        return stat.S_ISSOCK(os.stat(socket_path).st_mode)
+    except OSError:
+        return False
 
 
 def _ask(

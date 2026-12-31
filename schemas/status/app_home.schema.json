@@ -775,6 +775,7 @@
         "links"
       ],
       "properties": {
+        "closable": {"type": "boolean", "description": "This is one open alert that can be closed from its own page (ADR-0072)."},
         "id": {
           "type": "string",
           "pattern": "^[0-9a-f]{16}$(?!\\n)"
@@ -932,7 +933,8 @@
               "sentence": {"type": "string"},
               "send": {"$ref": "#/$defs/send"},
               "send_why": {"type": "string", "minLength": 1},
-              "found": {"$ref": "#/$defs/found"}
+              "found": {"$ref": "#/$defs/found"},
+              "closable": {"type": "boolean", "description": "This is one open alert that can be closed from its own page (ADR-0072)."}
             }
           }
         },

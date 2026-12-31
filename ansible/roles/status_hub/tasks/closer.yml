@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: Apache-2.0
+# "Close this alert" (docs/status.md, "Close one alert"; ADR-0072): `hnx status closer` under a user of its own. It
+# listens on a socket in /run that only its group (itself and the hub) may open, and answers the hub's uid alone. It reads
+# the hub's state file and a copy of the registry, and asks the broker for alert.close. It holds no key of the case store.
+# The broker's manifest must list its user as a caller with that grant and no other.
+- name: Create the closer's account
+  ansible.builtin.user:
+    name: "{{ status_hub_closer_user }}"
+    group: "{{ status_hub_closer_user }}"
+    groups: >-
+      {{ [status_hub_broker_clients_group]
+         + ([status_hub_sender_user] if status_hub_sender | bool else []) }}
+    append: false
+    system: true
+    create_home: false
+    home: /nonexistent
+    shell: /usr/sbin/nologin
+
+- name: Start the state file when the hub has none yet (the closer reads it)
+  ansible.builtin.copy:
+    dest: "{{ status_hub_state_dir }}/state.json"
+    content: '{"schema_version": 1, "data": {}}'
+    force: false
+    owner: "{{ status_hub_user }}"
+    group: "{{ status_hub_sender_user if status_hub_sender | bool else status_hub_closer_user }}"
+    mode: "0640"
+
+- name: Make the state file readable by the closer
+  ansible.builtin.file:
+    path: "{{ status_hub_state_dir }}/state.json"
+    state: file
+    group: "{{ status_hub_sender_user if status_hub_sender | bool else status_hub_closer_user }}"
+    mode: "0640"
+  when: not ansible_check_mode
+
+- name: Create the closer's configuration directory
+  ansible.builtin.file:
+    path: "{{ status_hub_closer_config_dir }}"
+    state: directory
+    owner: root
+    group: "{{ status_hub_closer_user }}"
+    mode: "0750"
+
+- name: Give the closer the registry (the hub's copy, already checked)
+  ansible.builtin.copy:
+    src: "{{ status_hub_config_dir }}/services.yml"
+    remote_src: true
+    dest: "{{ status_hub_closer_config_dir }}/services.yml"
+    owner: root
+    group: "{{ status_hub_closer_user }}"
+    mode: "0640"
+  register: status_hub_closer_registry
+  when: not ansible_check_mode
+
+- name: Write the closer's unit
+  ansible.builtin.template:
+    src: hnx-hub-closer.service.j2
+    dest: "{{ status_hub_systemd_dir }}/hnx-hub-closer.service"
+    owner: root
+    group: root
+    mode: "0644"
+  register: status_hub_closer_unit
+
+- name: Enable and start the closer, restarting it when its unit or configuration changed
+  ansible.builtin.systemd_service:
+    name: hnx-hub-closer.service
+    enabled: true
+    daemon_reload: "{{ status_hub_closer_unit is changed }}"
+    state: >-
+      {{ 'restarted' if (status_hub_closer_unit is changed or status_hub_closer_registry is changed) else 'started' }}
+  when: status_hub_start | bool and not ansible_check_mode

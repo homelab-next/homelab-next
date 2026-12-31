@@ -125,6 +125,13 @@ SAID = {
 }
 
 
+def prepare_ledger(store: StateStore, path: Path) -> None:
+    """A service's ledger at its start: one that cannot be used stops the service."""
+    store.keys()
+    if path.exists():  # a new one gets the mode when it is first written
+        path.chmod(LEDGER_MODE)
+
+
 def _job(key: str, row: Mapping[str, Any]) -> str:
     """The job of a ledger row.  A row of its own job, and one of an older release, names none."""
     return str(row.get("job") or key)
@@ -499,9 +506,7 @@ class Sender:
         return StateStore(self.ledger, quarantine=False, new_file_mode=LEDGER_MODE)
 
     def prepare(self) -> None:
-        self._ledger().keys()  # an unusable ledger stops the service at its start
-        if self.ledger.exists():  # a new one gets the mode when it is first written
-            self.ledger.chmod(LEDGER_MODE)
+        prepare_ledger(self._ledger(), self.ledger)
 
     def handle(self, raw: bytes) -> dict[str, Any]:
         request = _request(raw)

@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 import os
-import stat
 import sys
 import urllib.parse
 from collections.abc import Callable, Mapping, Sequence
@@ -423,11 +422,8 @@ class SendSite(SendReader):
         self.max_per_hour = max_per_hour
 
     def ready(self) -> bool:
-        """Whether the sender's socket is there: without it there is no button and no route."""
-        try:
-            return stat.S_ISSOCK(os.stat(self.socket).st_mode)
-        except OSError:
-            return False
+        """Whether the sender's socket is there."""
+        return dispatch.listening(self.socket)
 
     @staticmethod
     def away() -> tuple[str, bytes]:

@@ -425,7 +425,8 @@ COMMANDS: dict[str, tuple[str, Main]] = {
     "cases": (
         "mcp (the read-only case-management MCP server over streamable HTTP: alerts, cases, "
         "IOCs, assets, timeline and notes; no write tool; the origin and token file are the "
-        "settings'; --check reads one alert)",
+        "settings'; --check reads one alert); alerts-record (the open alerts as one file for the "
+        "status hub, same settings and reads)",
         lambda a: importlib.import_module("homelabnext.cases_mcp").main(a),
     ),
     "backups": (

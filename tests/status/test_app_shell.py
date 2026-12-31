@@ -256,6 +256,7 @@ def test_the_script_has_no_way_to_run_text_or_draw_it_as_html(name):
     app = name == "app.js"
     assert code.count('"POST"') == code.count("POST") == (1 if app else 0)
     addresses = (
+        "/alert/close",
         "/approvals/decide",
         "/item/dispatch",
         "/item/dismiss",
@@ -264,11 +265,13 @@ def test_the_script_has_no_way_to_run_text_or_draw_it_as_html(name):
     )
     for address in addresses:
         assert code.count(f'"{address}"') == (1 if app else 0), address
-    named = re.findall(r'"(/(?:approvals/|item/|settings/|question/)[^"]*)"', code)
+    named = re.findall(r'"(/(?:alert/|approvals/|item/|settings/|question/)[^"]*)"', code)
     assert sorted(named) == (sorted(addresses) if app else [])
-    # every caller of the write names its address: all five, and no other call of it
+    # every caller of the write names its address: all six, and no other call of it
     callers = re.findall(r"\bwrite\((\w+),", code)
-    assert sorted(callers) == (["ANSWER", "DECIDE", "DISMISS", "DISPATCH", "UNDO"] if app else [])
+    assert sorted(callers) == (
+        ["ANSWER", "CLOSE", "DECIDE", "DISMISS", "DISPATCH", "UNDO"] if app else []
+    )
     assert ("sessionStorage" in code) == app
     if app:
         kept = re.findall(r"sessionStorage\.(\w+)", code)
