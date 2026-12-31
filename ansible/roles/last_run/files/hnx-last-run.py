@@ -143,13 +143,14 @@ def env(name, pattern):
 
 def build(args, previous):
     host = socket.gethostname().split(".")[0][:63] or "unknown"
+    at = now()  # read once: a run dated by its end has one time, not two around a full second
     rec = {
         "schema": SCHEMA,
         "job": args.job,
         "unit": args.unit,
         "host": host,
         "on_calendar": args.calendar,
-        "started_at": now(),
+        "started_at": at,
         "finished_at": None,
         "running": True,
         "result": None,
@@ -163,8 +164,8 @@ def build(args, previous):
         # by its end
         started = previous.get("started_at") if previous.get("running") else None
         rec.update(
-            started_at=started or now(),
-            finished_at=now(),
+            started_at=started or at,
+            finished_at=at,
             running=False,
             result=env("SERVICE_RESULT", r"[a-z][a-z-]{0,31}") or "unknown",
             exit_code=env("EXIT_CODE", r"[a-z]{1,16}"),
