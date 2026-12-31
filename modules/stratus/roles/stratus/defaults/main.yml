@@ -18,10 +18,10 @@ stratus_manage_accounts: true
 # --- the CLI ------------------------------------------------------------------------------------
 # pinned, never "latest", and verified by sha256 before it is unpacked. The checksums are the
 # release's published ones (its checksums.txt) for the Linux archives; raise the three together.
-stratus_version: "2.38.2"
+stratus_version: "2.39.0"
 stratus_sha256:
-  x86_64: 2e2448f42dc5ab44aaef602ed2a8d9b7220a82f987d2a06620cf341a192873b4
-  arm64: 20cd30efdbe1e1e6335bbb31dd0e17ba8395e9951693eb91b1fa4d2a8430c252
+  x86_64: c353f5d5618a9e833945e1ad6b6bb30f499776c3d5264db2bb9867bc18fabb51
+  arm64: 44ecf2c4e406c7dbe0e760de1731807cc71acc12a26bfa670bf2596a884faac5
 stratus_release_repository: https://github.com/DataDog/stratus-red-team/releases/download
 # the cloud CLI the guard asks "who am I" with: the distribution's package, or one the site provides
 stratus_manage_aws_cli: true

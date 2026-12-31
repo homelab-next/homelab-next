@@ -800,7 +800,7 @@ def test_a_missing_dependency_is_told_by_what_go_mod_requires(package, covered):
 
 
 def test_the_files_gosec_did_not_fully_load_are_named_from_its_own_words():
-    """As gosec 2.22.5 reports them: by file, and the compiler's report again under no file."""
+    """As gosec 2.30.0 reports them: by file, and the compiler's report again under no file."""
     report = (
         "# command-line-arguments\np/x.go:2:6: syntax error: unexpected {\n./y.go:3: undefined: z"
     )

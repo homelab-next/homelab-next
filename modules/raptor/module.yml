@@ -91,7 +91,7 @@ config:
   raptor_gosec_version:
     type: string
     description: pinned gosec release (moves with raptor_gosec_sha256)
-    default: "2.22.5"
+    default: "2.30.0"
     overlay: optional
   raptor_codeql_enabled:
     type: boolean
@@ -101,7 +101,7 @@ config:
   raptor_codeql_version:
     type: string
     description: pinned CodeQL bundle release (moves with raptor_codeql_sha256)
-    default: "2.19.4"
+    default: "2.27.7"
     overlay: optional
   raptor_snyk_enabled:
     type: boolean
@@ -111,7 +111,7 @@ config:
   raptor_snyk_version:
     type: string
     description: pinned Snyk CLI release (moves with raptor_snyk_sha256)
-    default: "1.1298.1"
+    default: "1.1309.1"
     overlay: optional
 lifecycle:
   install: {playbook: playbooks/install.yml, note: "clones the pinned source and installs its requirements, Semgrep with its rules, Bandit and gosec (CodeQL and Snyk where switched on), then scans a built-in sample; the egress needed is install-time only, a proxy will do; no provider credential; starts no run"}

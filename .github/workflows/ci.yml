@@ -614,8 +614,8 @@ jobs:
       # the lab image's version (compose/lab-in-a-box/docker-compose.yml): bump the two together
       NATS_SERVER_VERSION: "v2.15.3"
       NATS_SERVER_SUM_SHA256: "2201c828be0360df6611fc2d3dc74cdfd9aebd71bcbfd141003427d1fe1686cd"
-      ZIZMOR_VERSION: "1.31.1"  # docs/private-overlay.md names the version the templates pass
-      ZIZMOR_SHA256: "58e878eb2dbd2c6183c105e1ac28c14f7dd1eca44a783f1fe2a69647d012c410"  # manylinux_2_28_x86_64 wheel
+      ZIZMOR_VERSION: "1.33.1"  # docs/private-overlay.md names the version the templates pass
+      ZIZMOR_SHA256: "49eb92a95347e7da58c3123e4d5b297dbb6fe8ecc328e9db68df14c08e25e151"  # manylinux_2_28_x86_64 wheel
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -662,7 +662,7 @@ jobs:
             --only-binary :all: -r "$RUNNER_TEMP/zizmor.txt"
           echo "$bin" >> "$GITHUB_PATH"
       - name: actionlint and zizmor on this repository's workflows and actions
-        # medium and above: zizmor 1.31.1 also prints low-severity "self-repository" style help on
+        # medium and above: zizmor 1.33.1 also prints low-severity "self-repository" style help on
         # every local `uses: ./.github/actions/...`, which is not a finding about this repository
         run: |
           actionlint -version
