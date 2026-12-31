@@ -186,6 +186,15 @@ def main(argv: list[str] | None = None, out=None, err=None) -> int:
             "validator refusing each, and lists them for the IdP module's health hook",
         )
         p.add_argument(
+            "--machine-client",
+            action="append",
+            default=None,
+            metavar="NAME=AUDIENCE",
+            help="an account for a program in the IdP realm (repeatable): the idp_realm generator "
+            "renders a client that signs in with its own secret (client_credentials, no browser) "
+            "and whose access token carries AUDIENCE; its secret is idp/clients/NAME",
+        )
+        p.add_argument(
             "--module-row",
             action="append",
             default=None,
@@ -262,6 +271,12 @@ def main(argv: list[str] | None = None, out=None, err=None) -> int:
         if len(module_rows) != len(args.module_row):
             print("hnx: --module-row is ROW=MODULE, each row once", file=err)
             return 2
+    machine_clients: dict[str, str] | None = None
+    if args.machine_client:
+        machine_clients = dict(m.split("=", 1) for m in args.machine_client if "=" in m)
+        if len(machine_clients) != len(args.machine_client):
+            print("hnx: --machine-client is NAME=AUDIENCE, each name once", file=err)
+            return 2
     probe_targets = {"exclude": args.probe_exclude or []} if args.probe_targets else None
     node_targets = (
         None
@@ -278,6 +293,7 @@ def main(argv: list[str] | None = None, out=None, err=None) -> int:
                     "reserved_usernames": args.reserved_username,
                     "mfa_exempt_group": args.mfa_exempt_group,
                     "module_rows": module_rows,
+                    "machine_clients": machine_clients,
                     "node_targets": node_targets,
                     "probe_targets": probe_targets,
                     "scrape_exclude": args.scrape_exclude,

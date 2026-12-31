@@ -1226,6 +1226,101 @@ def _mappers(client: str) -> list[dict]:
     ]
 
 
+def _confidential_client(name: str) -> dict:
+    """What every rendered client is, whoever signs in with it: confidential, the trimmed scopes,
+    no password grant, no implicit flow, and the secret by reference (``$(env:...)``,
+    substituted at import from the secret store)."""
+    env = secret_env_name(client_secret_ref(name))
+    return {
+        "clientAuthenticatorType": "client-secret",
+        "clientId": name,
+        "defaultClientScopes": list(DEFAULT_CLIENT_SCOPES),
+        "directAccessGrantsEnabled": False,
+        "enabled": True,
+        "fullScopeAllowed": False,
+        "implicitFlowEnabled": False,
+        "name": name,
+        "optionalClientScopes": list(OPTIONAL_CLIENT_SCOPES),
+        "protocol": "openid-connect",
+        "secret": f"$(env:{env})",
+    }
+
+
+#: a machine client's name: the pattern of a registry row name (schemas/platform/service.json)
+MACHINE_CLIENT_SHAPE = re.compile(r"[a-z][a-z0-9-]{1,62}\Z")
+#: the audience a machine client's tokens carry: a name or a URL, nothing the import substitutes
+MACHINE_AUDIENCE_SHAPE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}\Z")
+#: the clients the IdP makes itself in every realm: a machine client of one of these names would
+#: be converged over the IdP's own
+IDP_BUILTIN_CLIENTS = frozenset(
+    [
+        "account",
+        "account-console",
+        "admin-cli",
+        "broker",
+        "realm-management",
+        "security-admin-console",
+    ]
+)
+
+
+def _machine_clients(reg: Registry, machine_clients) -> dict[str, str]:
+    """``machine_clients`` checked: ``{client name: audience}``, no name a registry row's."""
+    if machine_clients is None:
+        return {}
+    if not isinstance(machine_clients, Mapping):
+        raise GeneratorRefusal("idp_realm: machine_clients maps a client name to an audience")
+    rows = set(reg.services) | set(reg.non_primary)
+    for name, audience in machine_clients.items():
+        if not isinstance(name, str) or not MACHINE_CLIENT_SHAPE.match(name):
+            raise GeneratorRefusal(
+                f"idp_realm: machine client name {name!r} is not a lower-case letter then 1 to 62 "
+                "letters, digits or '-'"
+            )
+        if name in IDP_BUILTIN_CLIENTS:
+            raise GeneratorRefusal(f"idp_realm: machine client {name!r} is one of the IdP's own")
+        if name in rows:
+            raise GeneratorRefusal(
+                f"idp_realm: machine client {name!r} is the name of a registry row (the auth "
+                "proxy's among them); a program's account has a name of its own"
+            )
+        if not isinstance(audience, str) or not MACHINE_AUDIENCE_SHAPE.match(audience):
+            raise GeneratorRefusal(
+                f"idp_realm: machine client {name!r}: the audience {audience!r} is empty or not "
+                "a name or URL (letters, digits and . _ : / -, at most 128)"
+            )
+    return dict(machine_clients)
+
+
+def _machine_client(name: str, audience: str) -> dict:
+    """A program's account: it asks for a token with its own secret (``client_credentials``) and
+    never sees a browser.  It holds no role and no group; its access token names ``audience``,
+    and the service that receives it decides what it may do."""
+    return {
+        **_confidential_client(name),
+        "attributes": {module_labels.CARRIERS["sso_clients"].key: module_labels.RESERVED_SITE},
+        "description": "program account",
+        "protocolMappers": [
+            {
+                "config": {
+                    "access.token.claim": "true",
+                    "id.token.claim": "false",
+                    "included.custom.audience": audience,
+                },
+                "consentRequired": False,
+                "name": "audience",
+                "protocol": "openid-connect",
+                "protocolMapper": "oidc-audience-mapper",
+            }
+        ],
+        "publicClient": False,
+        "redirectUris": [],
+        "serviceAccountsEnabled": True,
+        "standardFlowEnabled": False,
+        "webOrigins": [],
+    }
+
+
 def _client(
     name: str,
     owner: str,
@@ -1247,29 +1342,18 @@ def _client(
     S256 requirement for this one client, whose product cannot send a code challenge. It is
     refused on a public client: a public client has no secret, so the code challenge is the only
     thing that binds the code to the browser that asked for it."""
-    env = secret_env_name(client_secret_ref(name))
     out = {
+        **_confidential_client(name),
         # an exempt client gets an EMPTY method, never an absent key: the IdP merges attributes on
         # update, so leaving the key out would keep a previous S256 on a client that had it
         "attributes": {
             module_labels.CARRIERS["sso_clients"].key: label,
             "pkce.code.challenge.method": "S256" if pkce else "",
         },
-        "clientAuthenticatorType": "client-secret",
-        "clientId": name,
-        "defaultClientScopes": list(DEFAULT_CLIENT_SCOPES),
         "description": f"owner {owner}",
-        "directAccessGrantsEnabled": False,
-        "enabled": True,
-        "fullScopeAllowed": False,
-        "implicitFlowEnabled": False,
-        "name": name,
-        "optionalClientScopes": list(OPTIONAL_CLIENT_SCOPES),
-        "protocol": "openid-connect",
         "protocolMappers": _mappers(name),
         "publicClient": public,
         "redirectUris": redirects,
-        "secret": f"$(env:{env})",
         "serviceAccountsEnabled": False,
         "standardFlowEnabled": bool(redirects),
         "webOrigins": ["+"] if redirects else [],
@@ -1409,7 +1493,13 @@ def _module_rows(reg: Registry, module_rows) -> dict[str, str]:
     "identity provider (realm import)",
     when_named=require_realm_idp,
     dirs=("idp",),
-    options=("reserved_usernames", "edge_hosts", "mfa_exempt_group", "module_rows"),
+    options=(
+        "reserved_usernames",
+        "edge_hosts",
+        "mfa_exempt_group",
+        "module_rows",
+        "machine_clients",
+    ),
 )
 def idp_realm(
     reg: Registry,
@@ -1417,6 +1507,7 @@ def idp_realm(
     edge_hosts=None,
     mfa_exempt_group=None,
     module_rows=None,
+    machine_clients=None,
 ) -> dict[str, str]:
     """The IdP's realm as an importable realm document (ADR-0034): one confidential OIDC client
     per ``auth: idp`` service (redirects under its public hostname) and one for the auth proxy
@@ -1444,7 +1535,11 @@ def idp_realm(
     ``module_rows`` (a mapping of registry row name to the module id that contributes it, from
     :func:`homelabnext.modules.registry_rows.expected_rows`) decides each client's ``hnx.module``
     attribute: the module's id for a row it contributes, ``hnx:site`` for any other row (the
-    site's own registry), ``hnx:core`` for the auth proxy's client (the core's)."""
+    site's own registry), ``hnx:core`` for the auth proxy's client (the core's).
+
+    ``machine_clients`` (a mapping of client name to audience, default none) adds one account for
+    a program each (:func:`_machine_client`), whatever ``edge_hosts`` says.  Given when no realm
+    is rendered, it is refused."""
     owners = _module_rows(reg, module_rows)
     if mfa_exempt_group is not None and (
         not isinstance(mfa_exempt_group, str) or not _EXEMPT_GROUP.fullmatch(mfa_exempt_group)
@@ -1453,7 +1548,12 @@ def idp_realm(
             "idp_realm: mfa_exempt_group is one lower-case group name (letters, digits, '-')"
         )
     reserved = reserved_usernames_of(reserved_usernames)
+    machines = _machine_clients(reg, machine_clients)
     if realm_idp(reg) is None:
+        if machines:
+            raise GeneratorRefusal(
+                "idp_realm: machine clients were asked for and this registry renders no realm"
+            )
         return {}
     gated = _realm_services(reg, edge_hosts)
     clients, roles = [], {}
@@ -1487,6 +1587,7 @@ def idp_realm(
         clients.append(
             _client(proxy.name, proxy.owner, callbacks, None, label=module_labels.RESERVED_CORE)
         )
+    clients += [_machine_client(name, audience) for name, audience in machines.items()]
     clients.sort(key=lambda c: c["clientId"])
     grants = registry_grants(reg) if edge_hosts is None else _realm_grants(gated)
     groups = [

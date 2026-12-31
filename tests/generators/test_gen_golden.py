@@ -871,3 +871,111 @@ def test_idp_realm_without_an_exempt_group_renders_no_exemption():
 def test_idp_realm_refuses_a_bad_exempt_group(bad):
     with pytest.raises(Exception, match="mfa_exempt_group"):
         _exempt_realm(bad)
+
+
+# ------------------------------------------------------------------ machine clients (programs)
+
+
+def _machine_realm(machines, reg=REG, **options) -> str:
+    opts = {"machine_clients": machines, **options}
+    return generate(reg, ["idp_realm"], opts)["idp_realm"]["idp/realm.json"]
+
+
+def test_idp_realm_renders_a_machine_client_exactly():
+    realm = json.loads(_machine_realm({"lake-engine": "lake-catalog"}))
+    clients = {c["clientId"]: c for c in realm["clients"]}
+    assert clients["lake-engine"] == {
+        "attributes": {"hnx.module": "hnx:site"},
+        "clientAuthenticatorType": "client-secret",
+        "clientId": "lake-engine",
+        "defaultClientScopes": ["basic"],
+        "description": "program account",
+        "directAccessGrantsEnabled": False,
+        "enabled": True,
+        "fullScopeAllowed": False,
+        "implicitFlowEnabled": False,
+        "name": "lake-engine",
+        "optionalClientScopes": ["email", "profile"],
+        "protocol": "openid-connect",
+        "protocolMappers": [
+            {
+                "config": {
+                    "access.token.claim": "true",
+                    "id.token.claim": "false",
+                    "included.custom.audience": "lake-catalog",
+                },
+                "consentRequired": False,
+                "name": "audience",
+                "protocol": "openid-connect",
+                "protocolMapper": "oidc-audience-mapper",
+            }
+        ],
+        "publicClient": False,
+        "redirectUris": [],
+        "secret": "$(env:HNX_SECRET_IDP_CLIENTS_LAKE_ENGINE)",
+        "serviceAccountsEnabled": True,
+        "standardFlowEnabled": False,
+        "webOrigins": [],
+    }
+    # it adds that one client and nothing else: no role, no group, no other client touched
+    plain = _realm()
+    assert [c for c in realm["clients"] if c["clientId"] != "lake-engine"] == plain["clients"]
+    assert {**realm, "clients": None} == {**plain, "clients": None}
+    assert [c["clientId"] for c in realm["clients"]] == sorted(clients)
+
+
+@pytest.mark.parametrize("none", [None, {}])
+def test_idp_realm_without_machine_clients_is_byte_identical(none):
+    assert _machine_realm(none) == (GOLDEN / "idp" / "realm.json").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("machines", "says"),
+    [
+        ({"Lake-Engine": "lake-catalog"}, "machine client name"),
+        ({"x": "lake-catalog"}, "machine client name"),
+        ({"a" * 64: "lake-catalog"}, "machine client name"),
+        ({"lake_engine": "lake-catalog"}, "machine client name"),
+        ({"lake-engine\n": "lake-catalog"}, "machine client name"),
+        *(
+            ({name: "lake-catalog"}, "one of the IdP's own")
+            for name in (
+                "account",
+                "account-console",
+                "admin-cli",
+                "broker",
+                "realm-management",
+                "security-admin-console",
+            )
+        ),
+        ({"dashboards": "lake-catalog"}, "name of a registry row"),
+        ({"auth-proxy": "lake-catalog"}, "name of a registry row"),
+        ({"lake-engine": ""}, "empty or not"),
+        ({"lake-engine": None}, "empty or not"),
+        ({"lake-engine": "lake catalog"}, "empty or not"),
+        ({"lake-engine": "$(env:HNX_SECRET_X)"}, "empty or not"),
+        ([("lake-engine", "lake-catalog")], "maps a client name to an audience"),
+    ],
+)
+def test_idp_realm_refuses_a_bad_machine_client(machines, says):
+    from homelabnext.generators import GeneratorRefusal
+
+    with pytest.raises(GeneratorRefusal, match=says):
+        _machine_realm(machines)
+
+
+def test_idp_realm_refuses_a_machine_client_named_after_a_non_primary_row():
+    from homelabnext.generators import GeneratorRefusal
+
+    reg = load(ROOT / "tests" / "generators" / "fixtures" / "all-tiers.services.yml")
+    with pytest.raises(GeneratorRefusal, match="name of a registry row"):
+        _machine_realm({"hub-oldlab": "lake-catalog"}, reg)
+
+
+def test_idp_realm_refuses_a_machine_client_when_no_realm_is_rendered():
+    from homelabnext.generators import GeneratorRefusal
+
+    reg = load(ROOT / "examples" / "minimal" / "services.yml")
+    assert generate(reg)["idp_realm"] == {}
+    with pytest.raises(GeneratorRefusal, match="renders no realm"):
+        generate(reg, None, {"machine_clients": {"lake-engine": "lake-catalog"}})
