@@ -58,6 +58,8 @@ listed_dns:
 | `user-shell-start` | T1546.004 | a new home folder holding a comment-only `.profile`, 5 s; no account | nothing |
 | `authorized-key` | T1098.004 | a new home folder holding a comment-only `authorized_keys` (no key), 5 s; no account | nothing |
 | `service-env-file` | T1574.006 | a comment-only file in `/etc/default`, read by no service, 5 s | nothing |
+| `udev-rule` | T1546.017 | a comment-only file in `/etc/udev/rules.d`, no rule in it, 5 s | nothing |
+| `kernel-module-list` | T1547.006 | a comment-only file in `/etc/modules-load.d`, naming no module, 5 s | nothing |
 | `ssh-refused` | T1110.001 | one sign-in as `claude` from the target to itself, with no key or password | the refusal in the logs |
 | `dns-listed-name` | T1071.004 | one question for a listed name to your own resolver, recursion off | the question in the logs |
 
