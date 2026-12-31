@@ -245,6 +245,8 @@ needs `stackstorm_failed_runs_ingest_url` and `..._ingest_ref`.
   back. A resend is the same row. A run that stays unfinished for over 7 days can be missed.
 * It fails (and its last-run record says so) when StackStorm cannot be read or the receiver refuses an
   event, and after more than 3 passes without reaching the receiver. "0 failed or refused" is success.
+* An install restarts what the feed reads, so it ends with one more pass when the last one failed (or
+  the unit changed), and fails when that pass fails too.
 * See what it did: `journalctl -u hnx-st2-failed-runs`. Query:
   `SELECT time, tool_name, action_outcome, raw_data FROM soc.agent_audit WHERE source_app = 'stackstorm'`.
 

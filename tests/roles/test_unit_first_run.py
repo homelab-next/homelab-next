@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 import yaml
 from rolerun import calls, fake, run_role
+from test_automation_role import ID as AUTOMATION
 
 ROOT = Path(__file__).resolve().parents[2]
 UNIT = "hnx-example.service"
@@ -114,4 +115,5 @@ def test_no_other_role_starts_a_unit_this_way_without_being_listed_here():
         for p in ROOT.glob(f"{top}/*/tasks/*.yml")
         if "name: unit_first_run" in p.read_text(encoding="utf-8")
     }
-    assert found == set(DECLARED)
+    # the automation module repeats its feed's failed pass (test_automation_failed_runs.py)
+    assert found - set(DECLARED) == {AUTOMATION} and set(DECLARED) <= found
