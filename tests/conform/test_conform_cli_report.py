@@ -10,6 +10,7 @@ import pytest
 
 from homelabnext import cli as hnx
 from homelabnext.conform import CAPABILITIES, EXPERIMENTAL, build_report
+from homelabnext.conform import report as report_module
 from homelabnext.conform.cli import main
 from homelabnext.conform.registry import load_module
 
@@ -140,6 +141,112 @@ def test_report_all_green_on_the_fakes(capsys):
     assert sorted(rep["experimental_skipped"]) == sorted(EXPERIMENTAL)
     e = rep["capabilities"]["secrets"]
     assert e["passing"] and e["executed"] >= 6 and e["mutants"][0]["detected"] is True
+
+
+def test_report_build_order_holds_under_parallel_workers(monkeypatch):
+    # build_report's outer loop runs every capability through its fake and mutants; one
+    # capability waits on nothing another does, so ADR-0041 decision 5 (one factory per
+    # capability) lets a thread-pool parallelize the outer loop.  The report's content AND
+    # the capabilities' order must not depend on how many workers ran: a serial pass and a
+    # parallel pass have to produce the same dict.  A fake ``_build_one`` here, so this test
+    # proves the parallelisation shape of ``build_report`` without paying another run of
+    # every suite -- ``test_report_all_green_on_the_fakes`` above already runs them all.
+    import threading
+    import time
+
+    seen: list[tuple[str, str]] = []
+    lock = threading.Lock()
+
+    def fake_build_one(cap, target, r, with_mutants):
+        time.sleep(0.05)  # enough wall-clock to let other workers run beside this one
+        entry = {
+            "suite": True,
+            "passing": True,
+            "verdict": "pass",
+            "executed": 7,
+            "failed_must": [],
+            "failed_should": [],
+            "skipped": [],
+            "untested": [],
+            "error": None,
+            "contract_version": "1.0",
+            "suite_version": "1",
+            "suite_digest": "d",
+            "provenance": {},
+        }
+        with lock:
+            seen.append((cap, threading.current_thread().name))
+        return cap, entry, 0
+
+    monkeypatch.setattr(report_module, "_build_one", fake_build_one)
+    # ignore the real set of capabilities for this test; the list form is enough
+    monkeypatch.setattr(
+        report_module,
+        "declared_capabilities",
+        lambda r: ["c-a", "c-b", "c-c", "c-d", "c-e", "c-f"],
+    )
+    monkeypatch.setattr(report_module, "REPORT_WORKERS", 1)
+    serial = report_module.build_report()
+
+    seen.clear()
+    monkeypatch.setattr(report_module, "REPORT_WORKERS", 4)
+    parallel = report_module.build_report()
+
+    # same content, same order (list(caps) equality, not set equality)
+    expected_order = ["c-a", "c-b", "c-c", "c-d", "c-e", "c-f"]
+    assert list(serial["capabilities"]) == expected_order
+    assert list(parallel["capabilities"]) == expected_order
+    assert serial == parallel
+    # the pool actually used more than one worker thread (that no serial run could)
+    worker_threads = {name for _, name in seen}
+    assert len(worker_threads) >= 2, worker_threads
+    # no wall-clock assertion: an "is it faster" check is flaky under loaded CI and the
+    # thread-name check above already proves the pool ran in parallel
+
+
+def test_a_real_target_gets_one_suite_at_a_time(monkeypatch):
+    # four suites at once are fine on fakes in this process, not on a service people use
+    import threading
+
+    names: list[str] = []
+
+    def fake_build_one(cap, target, r, with_mutants):
+        names.append(threading.current_thread().name)
+        return cap, {"suite": True, "passing": True, "verdict": "pass"}, 0
+
+    monkeypatch.setattr(report_module, "_build_one", fake_build_one)
+    monkeypatch.setattr(report_module, "REPORT_WORKERS", 4)
+    report_module.build_report(target="t", mutants=False, capabilities=["secrets", "notify"])
+    assert names == [threading.current_thread().name] * 2
+    names.clear()
+    report_module.build_report(target="fake", mutants=False, capabilities=["secrets", "notify"])
+    assert len(names) == 2 and threading.current_thread().name not in names
+
+
+def test_report_workers_env_is_at_least_one(monkeypatch):
+    # a blank or zero HOMELABNEXT_CONFORM_REPORT_WORKERS reads as 1, never 0 or negative: the
+    # env var moves workers up from the default, it does not disable the pool below serial.
+    # The module is reloaded by this test so the import-time parse runs again; a finaliser puts
+    # REPORT_WORKERS back to the file's default for the rest of the session.
+    import importlib
+
+    def restore_default():
+        monkeypatch.delenv("HOMELABNEXT_CONFORM_REPORT_WORKERS", raising=False)
+        importlib.reload(report_module)
+
+    monkeypatch.undo()  # drop any env-var patch the outer fixture set
+    orig_value = report_module.REPORT_WORKERS
+    try:
+        for bad in ("", "0", "-3"):
+            monkeypatch.setenv("HOMELABNEXT_CONFORM_REPORT_WORKERS", bad)
+            reloaded = importlib.reload(report_module)
+            assert reloaded.REPORT_WORKERS == 1, bad
+        monkeypatch.setenv("HOMELABNEXT_CONFORM_REPORT_WORKERS", "7")
+        reloaded = importlib.reload(report_module)
+        assert reloaded.REPORT_WORKERS == 7
+    finally:
+        restore_default()
+        assert orig_value == report_module.REPORT_WORKERS or orig_value == 4
 
 
 def test_report_names_capabilities_without_a_passing_test(monkeypatch, tmp_path):
