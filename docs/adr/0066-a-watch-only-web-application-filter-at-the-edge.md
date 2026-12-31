@@ -4,7 +4,7 @@ summary_of: outline:sha256:1d694f5502d4a45a
 ---
 # ADR-0066: A watch-only web-application filter at the edge
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-31)
 - **Date:** 2026-12-25
 - **Related:** ADR-0004 (role interface and capability groups), ADR-0040 (modules are replaceable by construction), module `caddy` README (why the edge is not rebuilt with extra modules), module `suricata` (where virtual-patch signatures live today)
 

@@ -7,7 +7,7 @@ build_total: 13
 ---
 # ADR-0070: Memory kept as markdown files is read and tidied by a person
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-31)
 - **Date:** 2026-12-29
 - **Related:** ADR-0017, ADR-0044, ADR-0055, ADR-0061, ADR-0065, [Agent profiles](../agent.md)
   ("Agent memory (M-09)"), [Broker](../broker.md), [the decide package](../decide.md),
