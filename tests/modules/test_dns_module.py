@@ -14,7 +14,10 @@
 from __future__ import annotations
 
 import copy
+import importlib.util
+import io
 import ipaddress
+import json
 import shutil
 import subprocess
 import sys
@@ -32,7 +35,7 @@ from homelabnext.conform.target import load_target, make_factory
 from homelabnext.modules import cli as mcli
 from homelabnext.modules import loader as ld
 from tests.modules.dns_front import FakeDnsAdmin
-from tests.modules.dns_module import MID, MODULE, P, ref
+from tests.modules.dns_module import CTL, MID, MODULE, ROLE_DIR, P, ref
 from tests.modules.play_vars import without_footprint
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -298,6 +301,59 @@ def test_the_adapter_never_puts_the_password_or_token_in_a_url(monkeypatch):
         monkeypatch.setenv("HNX_DNS_PASSWORD", PASSWORD)
         _target_factory()().close()
     assert seen and not any("token=" in u or "pass=" in u or PASSWORD in u for u in seen)
+
+
+# ----------------------------------------------------------------------------- first zones
+
+
+def _zones_ensure(monkeypatch, capsys, api: str, *names: str) -> tuple[int, str, str]:
+    spec = importlib.util.spec_from_file_location("first_zones_ctl", CTL)
+    ctl = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ctl)
+    monkeypatch.setenv("FIRST_ZONES_PW", "")  # the role hands the password on stdin
+    monkeypatch.setattr(sys, "stdin", io.StringIO("admin-password-fake\n"))
+    args = ["zones-ensure", "--api", api, "--password-env", "FIRST_ZONES_PW", "--password-stdin"]
+    rc = ctl.main(args + [f"--zone={n}" for n in names])
+    out = capsys.readouterr()
+    return rc, out.out, out.err
+
+
+def test_first_zones_creates_only_the_missing_one_and_then_nothing(monkeypatch, capsys):
+    with FakeDnsAdmin() as server:
+        server.add_zone("kept.test")
+        before = list(server.zones["kept.test"])
+        rc, out, _ = _zones_ensure(monkeypatch, capsys, server.url, "Kept.Test.", "new.test")
+        assert rc == 0 and json.loads(out) == {"created": ["new.test"], "had": ["kept.test"]}
+        assert server.create_requests == [("new.test", "Primary")]
+        assert server.zones["kept.test"] == before
+        rc, out, _ = _zones_ensure(monkeypatch, capsys, server.url, "kept.test", "new.test.")
+        assert rc == 0 and json.loads(out) == {"created": [], "had": ["kept.test", "new.test"]}
+        assert len(server.create_requests) == 1
+
+
+def test_first_zones_refuses_a_zone_of_another_type_before_creating_any(monkeypatch, capsys):
+    with FakeDnsAdmin() as server:
+        server.add_zone("copy.test")
+        server.zone_types["copy.test"] = "Secondary"
+        rc, _, err = _zones_ensure(monkeypatch, capsys, server.url, "new.test", "copy.test")
+        assert rc == 1 and "copy.test exists as a Secondary zone, not Primary" in err
+        assert server.create_requests == []
+
+
+def test_first_zones_a_refused_create_is_an_error(monkeypatch, capsys):
+    with FakeDnsAdmin() as server:
+        server.refuse_create = True
+        rc, out, err = _zones_ensure(monkeypatch, capsys, server.url, "new.test")
+        assert rc == 1 and out == "" and "Access was denied." in err
+
+
+def test_first_zones_are_wired_for_install_only():
+    assert yaml.safe_load((ROLE_DIR / "defaults" / "main.yml").read_text())[P + "first_zones"] == []
+    tasks = ROLE_DIR / "tasks"
+    including = [p.name for p in tasks.glob("*.yml") if "first_zones.yml" in p.read_text()]
+    assert including == ["main.yml"]
+    upgrade = yaml.safe_load((MODULE / "playbooks" / "upgrade.yml").read_text())[0]["tasks"]
+    assert upgrade[-1]["vars"][P + "first_zones"] == []
 
 
 # ----------------------------------------------------------------------------- lint

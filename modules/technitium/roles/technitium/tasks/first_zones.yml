@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# A new server has no zone at all, and health refuses that: create the named primary zones that
+# are missing. Install only; an existing zone is never touched and nothing is deleted.
+- name: Create the missing primary zones
+  when: not ansible_check_mode
+  ansible.builtin.command:
+    argv: >-
+      {{ ['python3', '-I', technitium_ctl_path, 'zones-ensure', '--api', technitium_api_url,
+          '--user', technitium_admin_user, '--password-stdin']
+         + technitium_first_zones | map('regex_replace', '^', '--zone=') | list }}
+    # on stdin: an environment keyword would put it on the privilege tool's command line
+    stdin: "{{ lookup('hnx_secret', technitium_admin_login_ref) }}"
+  register: technitium_first_zones_result
+  changed_when: (technitium_first_zones_result.stdout | default('{}', true) | from_json).created | default([]) | length > 0
+  # compose returns before a new server listens; a repeat creates only what is still missing
+  until: technitium_first_zones_result is succeeded
+  retries: 10
+  delay: 3
+  no_log: true

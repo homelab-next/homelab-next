@@ -40,6 +40,12 @@
     compose_app_secret_env: "{{ technitium_secret_env }}"
   no_log: true
 
+- name: Create the first zones the server does not have
+  ansible.builtin.include_tasks: first_zones.yml
+  when:
+    - technitium_first_zones | length > 0
+    - technitium_start | bool
+
 - name: Ensure query log app when enabled
   ansible.builtin.include_tasks: query_log.yml
   when: technitium_query_log_enabled | bool
