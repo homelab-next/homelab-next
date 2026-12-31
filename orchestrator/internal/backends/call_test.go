@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/homelab-next/homelab-next/orchestrator/internal/inference"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/runner"
@@ -683,6 +684,23 @@ func TestLegUsagePath(t *testing.T) {
 func TestRunLabel(t *testing.T) {
 	if runLabel("") != "-" || runLabel("abc") != "abc" {
 		t.Error("runLabel")
+	}
+}
+
+// A program that ends badly says why in its last lines: the reason keeps them.
+func TestCall_TheFailureReasonKeepsTheEndOfTheText(t *testing.T) {
+	text := "exec runner: exit status 1: " + strings.Repeat("INFO a request was answered\n", 40) + "ValueError: no forecast to grade é"
+	r := runnertest.New(runnertest.Fail(runner.TurnFailed, text))
+	p, _ := newPool(r, Backend{Name: "a"})
+	p.CloudHome = ""
+	res, _ := p.Call(context.Background(), session("run-1"), CloudFallback, noAffinity, "")
+	if !strings.HasPrefix(res.LocalFailedReason, "turn-failed: exec runner: exit status 1: ") || !strings.HasSuffix(res.LocalFailedReason, "ValueError: no forecast to grade é") {
+		t.Errorf("reason = %q", res.LocalFailedReason)
+	}
+	for n := 1; n < len("ééééé"); n++ {
+		if got := bothEnds("ééééé", n); !utf8.ValidString(got) {
+			t.Errorf("bothEnds(%d) cut a character: %q", n, got)
+		}
 	}
 }
 

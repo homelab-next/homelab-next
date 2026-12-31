@@ -167,10 +167,10 @@ $ hnx mcp call section --args '{"id_or_path": "lesson:<uid>", "heading": "root-c
 The `repo`, `vault`, `tasking`, `library`, `facts` and `ghidra` servers write one JSON line to
 stderr for every tool call that did not end well: `event` (`tool_call_refused`), `server`,
 `caller`, `tool` (a tool the server has, else `unknown`), `outcome` (`refused`, or `failed` for an
-unexpected error), `at` (source file and line) and `ms`. It holds nothing the caller or a file
-wrote. A call that ends well leaves no such line, and neither does an ordinary answer that says
-`written: false`. The servers with no named caller write none; the [lake server](mcp-lake.md) has
-its own line.
+unexpected error), `at` (source file and line), `in` (the function around it, the same from one
+release to the next) and `ms`. It holds nothing the caller or a file wrote. A call that ends well
+leaves no such line, and neither does an ordinary answer that says `written: false`. The servers
+with no named caller write none; the [lake server](mcp-lake.md) has its own line.
 
 ## Security model
 

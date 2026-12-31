@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import ast
 import copy
 import dataclasses
 import http.client
@@ -16,9 +17,11 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 import pytest
 
+import homelabnext
 from homelabnext import repo_mcp
 from homelabnext._mcp_serve import log_refusal
 from homelabnext.metrics_mcp import MAX_BODY
@@ -807,7 +810,7 @@ def test_a_refused_call_leaves_one_line_with_nothing_of_the_callers(repo, served
         "md_section", "md_section", "read_repo_file", "md_section", "unknown", "scope_check",
     ]  # fmt: skip
     for g in got:
-        assert set(g) == {"event", "server", "caller", "tool", "outcome", "at", "ms"}
+        assert set(g) == {"event", "server", "caller", "tool", "outcome", "at", "in", "ms"}
         assert (g["event"], g["server"], g["caller"], g["outcome"]) == (
             "tool_call_refused",
             "hnx-repo",
@@ -816,6 +819,15 @@ def test_a_refused_call_leaves_one_line_with_nothing_of_the_callers(repo, served
         )
         assert re.fullmatch(r"[a-z_]+\.py:\d+", g["at"]) and type(g["ms"]) is int
     assert got[0]["at"].startswith("repo_mcp.py:") and got[4]["at"].startswith("metrics_mcp.py:")
+    source = {f: Path(homelabnext.__file__).with_name(f) for f in ("repo_mcp.py", "metrics_mcp.py")}
+    for g in got:  # the function named is the one around the line named
+        name, line = g["at"].split(":")
+        around = [
+            n
+            for n in ast.walk(ast.parse(source[name].read_text(encoding="utf-8")))
+            if isinstance(n, ast.FunctionDef) and n.lineno <= int(line) <= n.end_lineno
+        ]
+        assert g["in"] == max(around, key=lambda n: n.lineno).name
 
 
 def tool_is_not_offered(srv, name):

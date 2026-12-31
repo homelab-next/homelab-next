@@ -199,7 +199,7 @@ func (p *Policy) Call(ctx context.Context, s runner.Session, locality Locality, 
 	out := &Result{}
 	deadline := func(lastErr error) (*Result, error) {
 		reason := jobDeadlineReason(ctx, lastErr)
-		out.LocalFailedReason = headSnippet(reason, reasonMaxBytes)
+		out.LocalFailedReason = bothEnds(reason, reasonMaxBytes)
 		out.LocalFailedDetail = reason
 		return out, fmt.Errorf("%w: %s", ErrJobDeadline, reason)
 	}
@@ -318,7 +318,7 @@ func (p *Policy) Call(ctx context.Context, s runner.Session, locality Locality, 
 				}
 				return out, nil
 			}
-			p.logf("backends: run=%s backend=%s attempt=%d retry=%d failed (%s): %s", rid, backend.Name, out.LocalAttempts, retry, class, headSnippet(err.Error(), reasonMaxBytes))
+			p.logf("backends: run=%s backend=%s attempt=%d retry=%d failed (%s): %s", rid, backend.Name, out.LocalAttempts, retry, class, bothEnds(err.Error(), reasonMaxBytes))
 			if errors.Is(err, runner.TurnCap) {
 				if !counted {
 					p.giveSlot(backend)
@@ -507,10 +507,26 @@ func (p *Policy) pause(ctx context.Context) bool {
 // reasonMaxBytes bounds the failure text kept in a reason or a log line.
 const reasonMaxBytes = 400
 
+// bothEnds bounds a failure text to n bytes and a mark: its first quarter says what failed, its end says why (a
+// program's error stands in the last lines of its output).
+func bothEnds(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	head, from := n/4, len(s)-(n-n/4)
+	for head > 0 && s[head]&0xC0 == 0x80 {
+		head--
+	}
+	for from < len(s) && s[from]&0xC0 == 0x80 {
+		from++
+	}
+	return s[:head] + " ...[cut]... " + s[from:]
+}
+
 // setLocalFailure records err as the last local failure: bounded in the reason, whole in the detail.
 func setLocalFailure(out *Result, err error) {
 	text := err.Error()
-	out.LocalFailedReason = runner.ClassOf(err).String() + ": " + headSnippet(text, reasonMaxBytes)
+	out.LocalFailedReason = runner.ClassOf(err).String() + ": " + bothEnds(text, reasonMaxBytes)
 	out.LocalFailedDetail = text
 }
 

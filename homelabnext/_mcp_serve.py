@@ -53,17 +53,17 @@ _PACKAGE = os.path.dirname(os.path.abspath(__file__)) + os.sep
 _WRITING = threading.Lock()  # calls end in different threads: one whole line at a time
 
 
-def _raised_at(exc: BaseException | None, here: FrameType) -> str:
-    """``file.py:line`` of the innermost frame inside this package that ``exc`` went through; with
-    no exception, of ``here``."""
-    at = (here.f_code.co_filename, here.f_lineno)
+def _raised_at(exc: BaseException | None, here: FrameType) -> tuple[str, str]:
+    """``file.py:line`` and the function of the innermost frame inside this package that ``exc``
+    went through; with no exception, of ``here``. A release moves the line, not the name."""
+    at = (here.f_code, here.f_lineno)
     tb = exc.__traceback__ if exc is not None else None
     while tb is not None:
-        name = tb.tb_frame.f_code.co_filename
-        if name.startswith(_PACKAGE):
-            at = (name, tb.tb_lineno)
+        code = tb.tb_frame.f_code
+        if code.co_filename.startswith(_PACKAGE):
+            at = (code, tb.tb_lineno)
         tb = tb.tb_next
-    return f"{os.path.basename(at[0])}:{at[1]}"
+    return f"{os.path.basename(at[0].co_filename)}:{at[1]}", at[0].co_name
 
 
 def log_refusal(
@@ -75,16 +75,18 @@ def log_refusal(
     exc: BaseException | None = None,
 ) -> None:
     """Write the line to stderr. ``outcome`` is ``refused`` or ``failed``; ``exc`` gives only the
-    source line (without it, the line that called this). No message, argument or value is taken.
-    It never raises: a log that cannot be written costs the line, not the call."""
+    source line and its function (without it, those that called this). No message, argument or
+    value is taken. It never raises: a log that cannot be written costs the line, not the call."""
     with contextlib.suppress(Exception):
+        at, function = _raised_at(exc, sys._getframe(1))
         line = {
             "event": REFUSAL_EVENT,
             "server": server,
             "caller": caller or "unknown",
             "tool": tool or "unknown",
             "outcome": outcome,
-            "at": _raised_at(exc, sys._getframe(1)),
+            "at": at,
+            "in": function,
             "ms": ms,
         }
         with _WRITING:
