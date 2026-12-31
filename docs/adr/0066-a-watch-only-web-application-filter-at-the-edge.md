@@ -1,6 +1,7 @@
 ---
 summary: A watch-only web-application filter behind the edge, as its own container with the OWASP rule set, not compiled into the edge image.
 summary_of: outline:sha256:1d694f5502d4a45a
+build: none
 ---
 # ADR-0066: A watch-only web-application filter at the edge
 
