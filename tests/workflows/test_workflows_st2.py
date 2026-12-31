@@ -81,7 +81,7 @@ def pinned_dir(tmp_path, b: dict | None = None, packs: dict | None = None):
 
 
 def calls_of(out: dict) -> list[dict]:
-    return st2_runtime.decode(out["state"])["calls"]
+    return decode(out["state"])["calls"]
 
 
 def event_of(got: dict) -> dict:
@@ -396,7 +396,7 @@ def test_the_shipped_binding_passes_and_starts_in_shadow():
     assert res.problems == []
     assert {r["mode"] for r in binding()["rules"]} == {"shadow"}
     pins = [json.loads(t) for p, t in res.files.items() if "/pinned/" in p]
-    assert len(pins) == 12 and {p["mode"] for p in pins} == {"shadow"}
+    assert len(pins) == 13 and {p["mode"] for p in pins} == {"shadow"}
     assert binding()["approved_run"]["mode"] == "shadow"
     for rule in rules_of().values():
         assert "mode" not in rule["action"]["parameters"]  # never a parameter
@@ -490,6 +490,37 @@ def test_d07_starts_one_follow_up_after_an_accepted_patch_report_and_says_why_no
     assert admit(first) == "admitted"
     assert admit(first) == "duplicate"
     assert admit(first | {"id": "evt-patch-report-0099"}) == "coalesced"
+    for name, ev in events.items():
+        if ev is not first:
+            assert admit(ev) == "not-triggered", name
+
+
+def test_d08_starts_one_request_job_after_an_alert_finding_that_says_act():
+    d08 = pack("act-finding-request")
+    (step,) = d08["steps"]
+    assert step["action"] == "agent.job.submit" and step["params"]["agent_key"] == "host-health"
+    assert step["params"]["priority"] == 60
+    task = step["params"]["task_description"]
+    # the event names the run, never the finding: the task names the folder and refuses on the file
+    assert "$" not in task and len(task) <= 4000
+    assert "agents/findings/alerts/" in task and "`escalate: true`" in task
+    assert "call write_proposal exactly once" in task
+    (rule,) = [r for r in binding()["rules"] if r["pack"] == "act-finding-request"]
+    assert rule["id"] == "D08" and rule["mode"] == "shadow"
+    assert rule["coalesce"] == {"key": "$event.data.agent_key", "window_s": 3600}
+    kv = KV()
+
+    def admit(ev):
+        got = admit_event(
+            pack=d08["pack"], trigger=d08["trigger"], event=ev, coalesce=rule["coalesce"], kv=kv
+        )
+        return got["reason"]
+
+    events = {f["name"]: f["event"] for f in d08["fixtures"]}
+    first = events["a-finding-that-says-act-queues-one-request-job"]
+    assert admit(first) == "admitted"
+    assert admit(first) == "duplicate"
+    assert admit(first | {"id": "evt-act-finding-0099"}) == "coalesced"
     for name, ev in events.items():
         if ev is not first:
             assert admit(ev) == "not-triggered", name
@@ -1560,6 +1591,7 @@ def test_every_called_action_has_its_handler_pinned_in_the_tree(tmp_path):
     assert {(p.rule, p.detail.split(":")[0]) for p in res.problems} == {
         ("st2-handler", name)
         for name in (
+            "act-finding-request",
             "actor-update-detect",
             "agent-accepted-page",
             "agent-job-retry",
