@@ -64,16 +64,15 @@ def test_a_missed_mutant_is_a_failure_even_beside_an_outage(monkeypatch):
     _canned_runs(
         monkeypatch,
         {
-            "events": CapabilityRun("events", "fake", results=_passes(8)),
+            "projects": CapabilityRun("projects", "fake", results=_passes(8)),
             "secrets": CapabilityRun("secrets", "fake", error="down", error_kind="unmeasured"),
         },
     )
-    mod = load_module("events")
-    monkeypatch.setitem(
-        mod.MUTANTS, "harmless", Mutant(mod.PortableEventBus, "ack-settles-once", "n")
-    )
-    rep = build_report(target="fake", capabilities=["events", "secrets"])
-    assert rep["capabilities"]["events"]["verdict"] == "fail"
+    mod = load_module("projects")
+    harmless = Mutant(mod.fakes.FakeProjectStore, "last-step-closes-project", "n")
+    monkeypatch.setitem(mod.MUTANTS, "harmless", harmless)
+    rep = build_report(target="fake", capabilities=["projects", "secrets"])
+    assert rep["capabilities"]["projects"]["verdict"] == "fail"
     assert exit_code(rep) == 1
 
 

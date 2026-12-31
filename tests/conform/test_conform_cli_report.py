@@ -112,7 +112,7 @@ def test_mutants_command(capsys, monkeypatch):
     out = capsys.readouterr().out
     n = len(load_module("secrets").MUTANTS) + len(load_module("idp").MUTANTS)
     assert out.count("caught") == n and "MISSED" not in out
-    assert main(["mutants", "events", "--json"]) == 0
+    assert main(["mutants", "projects", "--json"]) == 0
     doc = json.loads(capsys.readouterr().out)
     assert doc["mutants"][0]["detected"] is True
 
@@ -165,15 +165,10 @@ def shutil_tree(dst):
 
 def test_report_flags_a_vacuous_suite(monkeypatch):
     """A suite whose broken fake is not caught does not count as a passing test."""
-    from homelabnext.conform.core import Mutant
-
-    mod = load_module("events")
-    monkeypatch.setitem(
-        mod.MUTANTS, "harmless", Mutant(mod.PortableEventBus, "ack-settles-once", "n")
-    )
-    rep = build_report(capabilities=["events", "secrets"])
-    assert rep["capabilities_without_passing_test"] == ["events"]
-    assert "harmless" in rep["capabilities"]["events"]["reason"]
+    _vacuous_projects_suite(monkeypatch)
+    rep = build_report(capabilities=["projects", "secrets"])
+    assert rep["capabilities_without_passing_test"] == ["projects"]
+    assert "harmless" in rep["capabilities"]["projects"]["reason"]
 
 
 def _vacuous_projects_suite(monkeypatch):
@@ -184,14 +179,25 @@ def _vacuous_projects_suite(monkeypatch):
     monkeypatch.setitem(mod.MUTANTS, "harmless", harmless)
 
 
+def _three_declared(monkeypatch):
+    # which declared capabilities a report blocks on needs no run of every suite;
+    # test_report_all_green_on_the_fakes holds the whole set, projects among them
+    monkeypatch.setattr(
+        "homelabnext.conform.report.declared_capabilities",
+        lambda root: ["idp", "projects", "secrets"],
+    )
+
+
 def test_a_frozen_capability_does_not_block_the_report_unless_named(monkeypatch, capsys):
     # a capability listed as frozen in tools/experimental.yml still runs when named (make
     # experimental), but a failure there no longer fails the blocking report; projects stands in
     # for one here because its suite is quick to make vacuous
     _vacuous_projects_suite(monkeypatch)
+    _three_declared(monkeypatch)
     monkeypatch.setattr("homelabnext.conform.report.EXPERIMENTAL", ("projects",))
     rep = build_report(capabilities=None, mutants=True)
-    assert "projects" not in rep["capabilities"] and "projects" in rep["experimental_skipped"]
+    assert set(rep["capabilities"]) == {"idp", "secrets"} and rep["ok"] is True
+    assert rep["experimental_skipped"] == ["projects"]
     assert main(["report", "--capability", "projects", "--json"]) == 1
     named = json.loads(capsys.readouterr().out)
     assert named["capabilities_without_passing_test"] == ["projects"]
@@ -202,9 +208,10 @@ def test_projects_stays_in_the_blocking_report(monkeypatch):
     # the home-built projects store is frozen, but the projects suite also holds the OpenProject
     # adapter (the lab's one backend) to the contract, so a vacuous projects suite still fails
     _vacuous_projects_suite(monkeypatch)
+    _three_declared(monkeypatch)
     rep = build_report(capabilities=None, mutants=True)
     assert "projects" not in rep["experimental_skipped"]
-    assert "projects" in rep["capabilities_without_passing_test"]
+    assert rep["capabilities_without_passing_test"] == ["projects"]
 
 
 def test_report_flags_a_failing_must_check_on_a_real_target(tmp_path):
