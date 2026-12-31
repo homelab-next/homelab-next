@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import ipaddress
 import json
+from datetime import UTC, datetime
 
 import pytest
 import yaml
@@ -277,3 +278,300 @@ def test_a_value_cannot_break_the_front_matter(tmp_path, value):
     assert meta["status"] == "pending" and meta["related"] == []
     assert meta["problem"] == value.replace("\ud800", "\ufffd")
     assert note.count("\n---\n") == 1
+
+
+# ---------------------------------------------------------------- older notes about the same thing
+
+RULE = {"same": ["part", "known"], "text": "problem", "answer": ["ref"], "days": 30, "max": 3}
+ALIKE_FORM = {
+    "schema_version": 1,
+    "mode": "require",
+    "fields": [
+        {"name": "part", "options": {"widget": "", "gear": "", "unknown": ""}},
+        {"name": "known", "options": {"new": "", "old": "", "unknown": ""}},
+        {"name": "problem"},
+        {"name": "ref", "needed_when": {"part": ["gear"]}},
+    ],
+    "alike": RULE,
+}
+MINE = {"part": "widget", "known": "new", "problem": "the widget is slow"}
+NOW = datetime(2030, 6, 30, 12, 0, tzinfo=UTC)
+OLD = "2030-06-01-example-old.md"
+
+
+def older(tmp_path, path=f"snapshot/proposed/{OLD}", body="secret words", **over):
+    """An older note at ``path`` under the vault, its front matter ``MINE`` but for ``over``."""
+    p = tmp_path / "vault" / path
+    p.parent.mkdir(parents=True, exist_ok=True)
+    lines = "".join(f"{k}: {json.dumps(v)}\n" for k, v in {**MINE, **over}.items() if v is not None)
+    p.write_text(f"---\ntitle: hidden title\n{lines}---\n\n{body}\n")
+    return p
+
+
+def propose(tmp_path, mode="report", rule=RULE, **args):
+    """One ``write_proposal`` under the ``alike`` form at :data:`NOW`: (is_error, text)."""
+    doc = {**copy.deepcopy(ALIKE_FORM), "mode": mode, "alike": rule}
+    p = settings(tmp_path, proposal_form=str(write_form(tmp_path, doc)))
+    s = load_settings(p, contracts="")
+    vault = Vault(s)
+    vault._now = lambda: NOW
+    scope = vault._scope(s.callers[0], "real")
+    params = {"name": "write_proposal", "arguments": {**NOTE, **MINE, **args}}
+    msg = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}
+    result = handle_message(vault, scope, msg)["result"]
+    return result["isError"], result["content"][0]["text"]
+
+
+def reported(tmp_path, **kw):
+    err, text = propose(tmp_path, **kw)
+    assert not err, text
+    return json.loads(text)
+
+
+def paths(answer):
+    return [hit["path"] for hit in answer["alike"]]
+
+
+def alike_with(**over):
+    return lambda d: d["alike"].update(over)
+
+
+@pytest.mark.parametrize(
+    "mutate, needle",
+    [
+        (lambda d: d.update(alike=[]), "nothing else"),
+        (alike_with(extra=1), "alike has"),
+        (lambda d: d["alike"].pop("max"), "alike has"),
+        (alike_with(same=[]), "same is a list of 1 to 4"),
+        (alike_with(same="part"), "same is a list of 1 to 4"),
+        (alike_with(same=["part"] * 5), "same is a list of 1 to 4"),
+        (alike_with(same=["part", "part"]), "same: a field is there twice"),
+        (alike_with(same=["nothing"]), "same: no field 'nothing'"),
+        (alike_with(same=[["part"]]), "same: no field"),
+        (alike_with(same=["problem"]), "same: field problem has no options"),
+        (alike_with(text="part"), "text: field part has options"),
+        (alike_with(text=["problem"]), "text: no field"),
+        (alike_with(answer=[]), "answer is a list of 1 to 3"),
+        (alike_with(answer=["ref"] * 4), "answer is a list of 1 to 3"),
+        (alike_with(answer=["known"]), "answer: field known has options"),
+        (alike_with(days=0), "days is a number from 1 to 3650"),
+        (alike_with(days=3651), "days is a number from 1 to 3650"),
+        (alike_with(days=True), "days is a number"),
+        (alike_with(max=0), "max is a number from 1 to 20"),
+        (alike_with(max=21), "max is a number from 1 to 20"),
+    ],
+)
+def test_alike_settings_refused(tmp_path, mutate, needle):
+    doc = copy.deepcopy(ALIKE_FORM)
+    mutate(doc)
+    path = write_form(tmp_path, doc)
+    with pytest.raises(proposal_form.FormError, match=needle) as err:
+        proposal_form.load(path)
+    assert str(path) in str(err.value)
+
+
+@pytest.mark.parametrize(
+    "folder, state",
+    [
+        ("snapshot/proposed", "waiting"),
+        ("snapshot/human/approved", "approved"),
+        ("snapshot/human/denied", "denied"),
+        ("snapshot/human/completed", "done"),
+        ("outbox/proposed", "waiting"),
+    ],
+)
+def test_a_hit_in_each_folder_with_its_state(tmp_path, folder, state):
+    older(tmp_path, f"{folder}/{OLD}")
+    path = f"{folder.partition('/')[2]}/{OLD}"
+    assert reported(tmp_path)["alike"] == [{"path": path, "state": state}]
+
+
+def test_the_outbox_copy_of_a_note_the_vault_has_is_no_second_hit(tmp_path):
+    older(tmp_path, f"outbox/proposed/{OLD}")
+    older(tmp_path, f"snapshot/human/denied/{OLD}")
+    assert reported(tmp_path)["alike"] == [{"path": f"human/denied/{OLD}", "state": "denied"}]
+
+
+def test_only_md_files_dated_within_days(tmp_path):
+    for name in ("2030-05-31-a.md", "2030-05-30-a.md", "undated.md", "2030-13-01-a.md"):
+        older(tmp_path, f"snapshot/proposed/{name}")
+    older(tmp_path, "snapshot/proposed/2030-06-29-a.txt")
+    older(tmp_path, "snapshot/proposed/sub/2030-06-29-a.md")
+    answer = reported(tmp_path)
+    assert paths(answer) == ["proposed/2030-05-31-a.md"] and "alike_unread" not in answer
+
+
+@pytest.mark.parametrize(
+    "theirs",
+    [
+        {"part": "gear"},
+        {"known": "old"},
+        {"part": "unknown"},
+        {"part": None},
+        {"problem": "a pulley squeaks"},
+        {"problem": None},
+    ],
+)
+def test_no_hit(tmp_path, theirs):
+    older(tmp_path, **theirs)
+    assert reported(tmp_path)["alike"] == []
+
+
+def test_case_is_ignored(tmp_path):
+    older(tmp_path, part="Widget", problem="The WIDGET, is-slow!")
+    assert paths(reported(tmp_path)) == [f"proposed/{OLD}"]
+
+
+@pytest.mark.parametrize(
+    "mine, theirs, hit",
+    [
+        ("slow", "Slow.", True),  # equal words
+        ("slow", "slow today", False),  # one word in common
+        ("aa bb cc dd ee", "aa bb cc xx yy", True),  # 3 of 5: 60 %
+        ("aa bb cc dd ee", "aa bb xx yy zz", False),  # 2 of 5
+        ("aa bb cc dd", "aa bb xx yy", False),  # 2 of 4: 50 %
+        ("aa bb cc", "aa bb xx yy zz ww", True),  # 2 of the shorter 3
+        ("aa_bb", "aa bb", True),
+        ("aa bb cc dd", "aa aa aa aa bb", True),  # different words count, not repeats
+        ("aa aa aa bb cc dd", "aa xx yy zz", False),
+        ("!!", "??", False),
+    ],
+)
+def test_texts_alike(mine, theirs, hit):
+    rule = proposal_form.parse(copy.deepcopy(ALIKE_FORM)).alike
+    args = {**MINE, "problem": mine}
+    assert (not rule.unsearchable(args) and rule.matches(args, {**MINE, "problem": theirs})) is hit
+
+
+def test_a_long_text_is_compared_as_a_note_is_read(tmp_path):
+    long = " ".join(f"w{i}" for i in range(40))  # over TITLE_MAX characters
+    older(tmp_path, problem="x" * 200)
+    assert paths(reported(tmp_path, problem="x" * 200 + " tail")) == [f"proposed/{OLD}"]
+    older(tmp_path, problem=long)
+    assert paths(reported(tmp_path, problem=long)) == [f"proposed/{OLD}"]
+
+
+@pytest.mark.parametrize(
+    "over, named",
+    [
+        ({"part": "unknown", "gap_part": "a pulley"}, "part"),
+        ({"known": "Unknown"}, "known"),
+        ({"known": None}, "known"),
+        ({"problem": " "}, "problem"),
+    ],
+)
+def test_nothing_to_compare_is_said(tmp_path, over, named):
+    older(tmp_path, part="unknown")
+    answer = reported(tmp_path, **over)
+    assert answer["alike_skipped"] == f"nothing was searched: {named} is missing or unknown"
+    assert "alike" not in answer
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"ref": f"see {OLD}."},
+        {"ref": f"human/denied/{OLD}"},
+        {"related": [f"human/denied/{OLD}"]},
+        {"related": [OLD]},
+    ],
+)
+def test_an_answered_hit_is_no_problem(tmp_path, args):
+    older(tmp_path, f"snapshot/human/denied/{OLD}")
+    for mode in proposal_form.MODES:
+        answer = reported(tmp_path, mode=mode, **args)
+        assert paths(answer) == [f"human/denied/{OLD}"]
+        assert answer.get("form", []) == []
+        (tmp_path / "vault" / "outbox" / answer["path"]).unlink()  # or the next call finds it
+
+
+@pytest.mark.parametrize("ref", [f"x{OLD}", f"{OLD}x", "example-old"])
+def test_part_of_a_name_answers_nothing(tmp_path, ref):
+    older(tmp_path)
+    assert len(reported(tmp_path, ref=ref)["form"]) == 1
+
+
+def test_report_writes_and_counts_require_refuses(tmp_path):
+    older(tmp_path, f"snapshot/human/denied/{OLD}")
+    line = (
+        f"alike: human/denied/{OLD} (denied) is about the same thing: "
+        "name it in ref, or change the note"
+    )
+    answer = reported(tmp_path)
+    assert answer["form"] == [line]
+    note = (tmp_path / "vault" / "outbox" / answer["path"]).read_text()
+    assert "\nform_problems: 1\n" in note
+    (tmp_path / "vault" / "outbox" / answer["path"]).unlink()
+    err, text = propose(tmp_path, "require")
+    assert err and text == f"nothing was written: {line}"
+    assert not list((tmp_path / "vault" / "outbox").rglob("*.md"))
+    # a missing field and an unanswered hit are named in one refusal
+    older(tmp_path, f"snapshot/proposed/{OLD}", part="gear")
+    err, text = propose(tmp_path, "require", part="gear")
+    assert err and "ref is missing" in text and "alike: proposed/" in text
+
+
+def test_newest_first_at_most_max_and_the_number_of_the_others(tmp_path):
+    folders = ("snapshot/proposed", "snapshot/human/denied", "outbox/proposed")
+    for day in range(1, 6):
+        older(tmp_path, f"{folders[day % 3]}/2030-06-0{day}-a.md")
+    answer = reported(tmp_path)
+    assert [p[-15:-5] for p in paths(answer)] == ["2030-06-05", "2030-06-04", "2030-06-03"]
+    assert answer["alike_more"] == 2 and len(answer["form"]) == 3
+    refs = [p.rpartition("/")[2] for p in paths(answer)]
+    (tmp_path / "vault" / "outbox" / answer["path"]).unlink()
+    assert reported(tmp_path, related=refs)["form"] == []  # the others are not asked for
+
+
+def test_a_lane_that_cannot_read_human_gets_the_path_only(tmp_path):
+    older(tmp_path, f"snapshot/human/denied/{OLD}")
+    lane = load_settings(settings(tmp_path), contracts="").callers[0].lanes["real"]
+    assert not lane.readable and lane.writable == ("proposed/",)
+    for mode in proposal_form.MODES:
+        _, text = propose(tmp_path, mode)
+        assert f"human/denied/{OLD}" in text
+        assert "hidden title" not in text and "secret words" not in text
+
+
+def test_what_cannot_be_read_is_counted(tmp_path):
+    older(tmp_path)
+    proposed = tmp_path / "vault" / "snapshot" / "proposed"
+    (proposed / "2030-06-02-link.md").symlink_to(proposed / OLD)
+    (proposed / "2030-06-03-broken.md").write_text("---\npart: widget\n")
+    (proposed / "2030-06-04-bare.md").write_text("no front matter\n---\n")
+    (proposed / "2030-06-05-big.md").write_text("---\n" + "x: y\n" * 200_000 + "---\n")
+    older(tmp_path, "snapshot/proposed/2030-06-06 spaced.md")
+    answer = reported(tmp_path)
+    assert paths(answer) == [f"proposed/{OLD}"] and answer["alike_unread"] == 5
+
+
+def test_a_big_note_is_read_by_its_head(tmp_path):
+    older(tmp_path, body="x" * (1 << 20))
+    answer = reported(tmp_path)
+    assert paths(answer) == [f"proposed/{OLD}"] and "alike_unread" not in answer
+
+
+def test_a_folder_that_is_a_link_is_counted(tmp_path):
+    older(tmp_path, f"elsewhere/{OLD}")
+    human = tmp_path / "vault" / "snapshot" / "human"
+    human.mkdir(parents=True)
+    (human / "denied").symlink_to(tmp_path / "vault" / "elsewhere")
+    answer = reported(tmp_path)
+    assert answer["alike"] == [] and answer["alike_unread"] == 1
+
+
+@pytest.mark.parametrize("limit, value", [("ALIKE_FILES", 2), ("ALIKE_SECONDS", 0)])
+def test_the_search_ends_at_its_limits_and_says_so(tmp_path, monkeypatch, limit, value):
+    for day in range(1, 6):
+        older(tmp_path, f"snapshot/proposed/2030-06-0{day}-a.md")
+    monkeypatch.setattr(notevault_mcp, limit, value)
+    answer = reported(tmp_path, mode="require", related=[f"2030-06-0{d}-a.md" for d in (4, 5)])
+    assert len(answer["alike"]) == value and answer["alike_unread"] == 5 - value
+    assert set(answer) <= {"path", "alike", "alike_unread"}
+
+
+def test_without_alike_the_answer_is_as_before(tmp_path):
+    older(tmp_path, f"snapshot/proposed/{OLD}", part="widget", problem=GOOD["problem"])
+    for mode, expected in (("report", ["path", "form"]), ("require", ["path"])):
+        err, answer, _, _ = call(tmp_path, mode, GOOD)
+        assert not err and sorted(answer) == sorted(expected) and answer.get("form", []) == []

@@ -397,6 +397,27 @@ the list lacks. Free text is one line, at most `max_chars` (200), with optional 
 limit). Given fields go into the front matter; `report` adds `form_problems: <number>`. A broken file
 stops the start and `--check`. A release without the setting does not start with it.
 
+**Older notes about the same thing.** With the optional key `alike` the server does that search itself:
+
+```json
+"alike": {"same": ["kind", "system"], "text": "thing", "answer": ["known_ref"], "days": 365, "max": 5}
+```
+
+All five are needed: `same` 1 to 4 fields with options, `text` one field without, `answer` 1 to 3
+fields without, `days` 1 to 3650, `max` 1 to 20. A release without this key refuses such a file.
+Searched: each `.md` directly in `proposed/`, `human/approved/`, `human/denied/` and `human/completed/`
+of the snapshot and in the outbox's `proposed/`, whose name starts with a date within `days`. Only
+the front matter is read (at most 16 KiB). A hit has every `same` field equal (case ignored, none
+`unknown`) and a `text` with the same words, or with at least two words in common that are 60 % of
+those of the shorter one. The answer has `alike`: path and state (`waiting`, `approved`, `denied`,
+`done`), newest first, at most `max`, and `alike_more` for the rest. A hit shown there whose file name
+is in no `answer` field and not in `related` is one more problem (`report` counts it, `require`
+refuses). A missing or `unknown` field to compare gives `alike_skipped` and no search. `alike_unread`
+counts what could not be read (a link, a broken note, a folder) or was left after 20,000 notes or 5 s;
+that alone refuses nothing. **Your choice when you set `alike`:** every caller that writes proposals
+gets the path and state of a hit, also in `human/` folders it may not read. No content is told, but
+a file name usually carries the title's words.
+
 ## The case-management server (`hnx cases mcp`)
 
 `hnx cases mcp --config FILE [--check]` lets an agent read a DFIR-IRIS instance's alert queue and

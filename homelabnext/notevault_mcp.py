@@ -98,9 +98,10 @@ import re
 import stat
 import sys
 import threading
+import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -203,6 +204,18 @@ VERDICTS = (
 PROPOSALS_MAX = 50
 PROPOSALS_SCAN = 200
 PROPOSAL_HEAD = 4096
+# the search for older notes about the same thing (a proposal form with ``alike``)
+ALIKE_HEAD = 16 << 10
+ALIKE_FILES = 20000
+ALIKE_SECONDS = 5.0
+#: folder -> what a note in it is; the outbox's ``proposed/`` is waiting too
+_ALIKE_FOLDERS = {
+    "proposed/": "waiting",
+    "human/approved/": "approved",
+    "human/denied/": "denied",
+    "human/completed/": "done",
+}
+_DATED = re.compile(r"\d{4}-\d\d-\d\d")
 ADJUDICATION = "agents/findings/adjudication/"
 _PROPOSAL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,200}\.md")
 #: where a person's decision moves a proposal; only the snapshot has these
@@ -787,6 +800,82 @@ def _trees(root: str) -> Iterator[tuple[int, int]]:
     finally:
         for fd in fds:
             os.close(fd)
+
+
+def _alike_names(base: int, folder: str, since: date) -> list[tuple[str, str]]:
+    """``(date, name)`` of each ``.md`` directly in ``folder`` whose name is dated ``since`` or
+    later. Raises like :func:`_open_dir`."""
+    fd = _open_dir(base, [s for s in folder.split("/") if s])
+    try:
+        names = os.listdir(fd)
+    finally:
+        os.close(fd)
+    out = []
+    for name in names:
+        if name.endswith(".md") and (m := _DATED.match(name)):
+            with contextlib.suppress(ValueError):
+                if date.fromisoformat(m[0]) >= since:
+                    out.append((m[0], name))
+    return out
+
+
+def _alike_front(base: int, path: str) -> dict[str, str] | None:
+    """The front matter of the note ``path``; None when it cannot be read or does not close
+    within :data:`ALIKE_HEAD` bytes."""
+    try:
+        fd = _open_file(base, path)
+        try:
+            head = os.pread(fd, ALIKE_HEAD, 0)
+        finally:
+            os.close(fd)
+    except (OSError, _Refused):
+        return None
+    lines = head.split(b"\n")
+    if lines[0].strip() != b"---" or b"---" not in (line.strip() for line in lines[1:]):
+        return None
+    return Vault._front(head)
+
+
+def _alike_search(
+    snap: int,
+    out: int,
+    rule: proposal_form.Alike,
+    args: Mapping[str, Any],
+    since: date,
+) -> tuple[list[tuple[str, str]], int]:
+    """``([(path, state)], unread)``: the notes dated ``since`` or later that are about the same
+    thing as ``args``, newest first. ``unread`` counts the notes (and folders) that could not be
+    read, and those left when :data:`ALIKE_FILES` or :data:`ALIKE_SECONDS` ended the search."""
+    end = time.monotonic() + ALIKE_SECONDS
+    mine = {k: v[:TITLE_MAX] for k, v in args.items() if isinstance(v, str)}  # as a note is read
+    found: list[tuple[str, str, int, str]] = []  # date, name, tree, folder
+    unread = 0
+    taken: set[str] = set()  # the outbox keeps its copy of a note the vault has moved on
+    trees = [(snap, folder) for folder in _ALIKE_FOLDERS] + [(out, "proposed/")]
+    for base, folder in trees:
+        try:
+            names = _alike_names(base, folder, since)
+        except FileNotFoundError:
+            continue
+        except (OSError, _Refused):
+            unread += 1
+            continue
+        if base == snap:
+            taken.update(name for _, name in names)
+        found += [(d, n, base, folder) for d, n in names if base == snap or n not in taken]
+    found.sort(key=lambda f: (f[0], f[1]), reverse=True)
+    hits = []
+    for i, (_, name, base, folder) in enumerate(found):
+        if i >= ALIKE_FILES or time.monotonic() >= end:
+            unread += len(found) - i
+            break
+        # a name that is no plain file name of a proposal is never put into an answer
+        front = _alike_front(base, folder + name) if _PROPOSAL.fullmatch(name) else None
+        if front is None:
+            unread += 1
+        elif rule.matches(mine, front):
+            hits.append((folder + name, _ALIKE_FOLDERS[folder]))
+    return hits, unread
 
 
 # ---------------------------------------------------------------------------------------------
@@ -2958,11 +3047,39 @@ class Vault(CallerAuth):
                 os.close(parent)
         return {"path": rel, "replaced": own}
 
+    def _alike(
+        self, rule: proposal_form.Alike, args: Mapping[str, Any]
+    ) -> tuple[dict[str, Any], list[str]]:
+        """``(what the answer says, one problem for each hit shown and not answered)``. Of a hit
+        only its path and state are told, whatever the lane may read."""
+        if missing := rule.unsearchable(args):
+            why = f"nothing was searched: {', '.join(missing)} is missing or unknown"
+            return {"alike_skipped": why}, []
+        since = self._now().astimezone(UTC).date() - timedelta(days=rule.days)
+        with _trees(self.s.root) as (snap, out):
+            hits, unread = _alike_search(snap, out, rule, args, since)
+        said: dict[str, Any] = {"alike": [{"path": p, "state": s} for p, s in hits[: rule.max]]}
+        if len(hits) > rule.max:
+            said["alike_more"] = len(hits) - rule.max
+        if unread:
+            said["alike_unread"] = unread
+        problems = [
+            f"alike: {path} ({state}) is about the same thing: name it in "
+            f"{' or '.join(rule.answer)}, or change the note"
+            for path, state in hits[: rule.max]
+            if not rule.answered(path.rpartition("/")[2], args)
+        ]
+        return said, problems
+
     def write_proposal(self, scope: Scope, args: Mapping[str, Any]) -> dict[str, Any]:
         if not matches(scope.lane_scope.writable, "proposed/x.md"):
             raise ToolError("this lane cannot write proposals")
         form = self.s.form
         problems = form.problems(args) if form is not None else []
+        alike: dict[str, Any] = {}
+        if form is not None and form.alike is not None:
+            alike, unanswered = self._alike(form.alike, args)
+            problems += unanswered
         held = problems if form is not None and form.mode == "require" else []
         missing = [k for k in FLOOR_FIELDS if args.get(k) is None]
         if missing:
@@ -2989,8 +3106,8 @@ class Vault(CallerAuth):
         stem = f"{now:%Y-%m-%d}-{scope.agent}-{_slug(title)}"
         rel = self._create(scope, "proposed/", stem, ".md", f"---\n{fm}---\n\n{body}\n")
         if form is not None and form.mode == "report":
-            return {"path": rel, "form": problems}
-        return {"path": rel}
+            return {"path": rel, "form": problems, **alike}
+        return {"path": rel, **alike}
 
 
 def handle_message(vault: Vault, scope: Scope, msg: Any) -> dict[str, Any] | None:
