@@ -4,24 +4,29 @@
 * one token serves calls until it is about to end, and a 401 fetches another exactly once;
 * plain http to a host that is not loopback is refused, for the token endpoint and for the catalog;
 * neither the secret nor the token is in any message;
-* no token, no commit: the engine is sent no statement while the token endpoint gives none.
+* no token, no commit: the engine is sent no statement while the token endpoint gives none;
+* a private CA is trusted for the token endpoint beside the system's roots, and alone for the catalog.
 """
 
 from __future__ import annotations
 
 import http.server
 import json
+import ssl
+import subprocess
 import threading
 import urllib.parse
 
 import pytest
 from fake_lab import LOOPBACK, FakeLab
 
+from homelabnext._http import credential_opener
 from homelabnext.conform.adapters._env import AdapterConfigError
 from homelabnext.conform.adapters.lake import make_clients, make_lake
 from homelabnext.lake import LakeError
 from homelabnext.lake.client_credentials import ClientCredentials
 from homelabnext.lake.rest_catalog import RestCatalog
+from tests.suite_policy import require_tool
 
 VALUE = "-".join(["cl13nt", "v4lue"] * 3)  # built at run time: nothing here looks like a key
 REMOTE = "http://idp.example.com/token"
@@ -166,3 +171,43 @@ def test_no_token_no_commit(idp, monkeypatch):
         with pytest.raises(LakeError, match="catalog sign-in"):
             lake.write_batch("authentication", [row], idempotency_key="k1")
         assert lab.statements[before:] == []
+
+
+@pytest.fixture
+def two_cas(tmp_path):
+    """Two self-signed certificates for the loopback address, each its own CA: public, private."""
+    out = []
+    for name in ("public", "private"):
+        crt, key = tmp_path / f"{name}.pem", tmp_path / f"{name}.key"
+        subprocess.run(
+            [require_tool("openssl"), "req", "-x509", "-newkey", "ec", "-pkeyopt",
+             "ec_paramgen_curve:prime256v1", "-nodes", "-days", "1", "-subj", f"/CN={name}",
+             "-addext", f"subjectAltName=IP:{LOOPBACK}", "-keyout", str(key), "-out", str(crt)],
+            check=True, capture_output=True,
+        )  # fmt: skip
+        out.append((str(crt), str(key)))
+    return out
+
+
+def test_a_private_ca_does_not_shut_out_a_provider_with_a_public_certificate(
+    idp, two_cas, monkeypatch
+):
+    (public, public_key), (private, _) = two_cas
+    server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server.minimum_version = ssl.TLSVersion.TLSv1_2
+    server.load_cert_chain(public, public_key)
+    idp.socket = server.wrap_socket(idp.socket, server_side=True)
+    url = idp.url.replace("http:", "https:")
+    token = ClientCredentials(url + "/token", "writer", lambda: VALUE, ca_file=private)
+    with pytest.raises(LakeError, match="no token from the token endpoint"):
+        token()  # neither the private CA nor a root of the system signed it
+    assert idp.forms == []
+
+    monkeypatch.setenv("SSL_CERT_FILE", public)  # the system's roots, as this process sees them
+    token = ClientCredentials(url + "/token", "writer", lambda: VALUE, ca_file=private)
+    assert token() == "Bearer tok1"
+    # the catalog is the site's own service: the private CA alone vouches for it
+    cat = RestCatalog(url, warehouse="lake", auth=token, opener=credential_opener(private))
+    with pytest.raises(LakeError):
+        cat.list_namespaces()
+    assert idp.catalog == []

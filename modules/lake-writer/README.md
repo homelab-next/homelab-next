@@ -255,8 +255,9 @@ lake_writer_catalog_client_audience: lake-catalog    # optional, for a provider 
 lake_writer_lake_catalog_url: https://lake-catalog.example.com   # https: required with a client
 ```
 
-The token endpoint and the catalog are https; `lake_writer_lake_ca_ref`, when set, is the CA both are
-verified with (so it must hold the provider's CA too). The guest's runtime release must be current
+The token endpoint and the catalog are https. `lake_writer_lake_ca_ref`, when set, is the only CA the
+catalog is verified with; the token endpoint is verified with it and the guest's own roots, so a
+provider with a public certificate needs nothing more. The guest's runtime release must be current
 (`readiness` checks it). With the catalog's sign-in on, every accepted token may do everything
 ([lakekeeper, "Sign-in"](../lakekeeper/README.md#sign-in-off-by-default)).
 

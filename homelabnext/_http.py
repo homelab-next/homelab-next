@@ -136,11 +136,16 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def credential_opener(ca_file: str | None = None) -> urllib.request.OpenerDirector:
+def credential_opener(
+    ca_file: str | None = None, *, system_roots: bool = False
+) -> urllib.request.OpenerDirector:
     """An opener for a request that carries a credential to one origin: https verified
-    (``ca_file`` for a private CA), no redirect followed (a 3xx is the answer), and no proxy (the
+    (``ca_file`` for a private CA, trusted alone, or beside the system's roots with
+    ``system_roots``), no redirect followed (a 3xx is the answer), and no proxy (the
     environment's ``HTTP(S)_PROXY`` would get the credential, in clear for http)."""
     ctx = ssl.create_default_context(cafile=str(ca_file) if ca_file else None)
+    if ca_file and system_roots:
+        ctx.load_default_certs()
     return urllib.request.build_opener(
         _NoRedirect, urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ctx)
     )

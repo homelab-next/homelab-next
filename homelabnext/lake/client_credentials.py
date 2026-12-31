@@ -6,7 +6,8 @@ gives the ``Authorization`` value, fetching a token when there is none or the he
 end, and :meth:`~ClientCredentials.renew` drops the held token (the catalog answered 401).  The
 token is held in memory only, neither it nor the client secret is ever in a message, and a failure
 is a :class:`~.errors.LakeError`: no token, no call.  The token endpoint is https, or plain http to
-loopback only; no redirect is followed and no proxy is used.
+loopback only; ``ca_file`` is trusted for it beside the system's roots, no redirect is followed and
+no proxy is used.
 """
 
 from __future__ import annotations
@@ -57,7 +58,8 @@ class ClientCredentials:
         self._client_id = client_id
         self._secret = secret
         self._extra = {k: v for k, v in (("scope", scope), ("audience", audience)) if v}
-        self._opener = credential_opener(ca_file)
+        # a site's sign-in often has a public certificate while the catalog has the private CA's
+        self._opener = credential_opener(ca_file, system_roots=True)
         self._timeout = timeout
         self._monotonic = monotonic
         self._token: str | None = None
