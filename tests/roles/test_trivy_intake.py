@@ -372,6 +372,17 @@ def test_a_failed_rootfs_scan_with_an_old_report_is_not_sent_as_todays(tmp_path,
     assert doc["scanned_at"] == "2026-12-01T03:20:00Z"  # last-run's time, not the old report's
 
 
+def test_an_engine_that_did_not_list_its_containers_is_named_as_not_scanned(tmp_path, capture):
+    srv, h = capture
+    state = tmp_path / "state"
+    write_scan(state, rootfs=[vuln("CVE-2099-0001", "p", "1")], last_run="1")
+    (state / "images" / "unlisted").write_text("docker\n")
+    assert run_sender(tmp_path, config(tmp_path, url_of(srv))) == 0
+    doc = sent(h)  # without the entry the receiver would read every image's flaws as fixed
+    assert doc["not_scanned"] == ["containers: docker could not list them"]
+    assert len(doc["findings"]) == 1
+
+
 def test_nothing_scanned_at_all_is_still_sent_with_the_list(tmp_path, capture):
     srv, h = capture
     state = tmp_path / "state"

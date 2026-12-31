@@ -20,7 +20,8 @@ One POST is the host's whole scan, a snapshot ``{schema_version, host, scanned_a
 absent from a later snapshot is read as fixed, but only for what the scan covered.  A partial scan is
 sent with ``not_scanned``: the images the scan wrote to ``images/failed``, ``rootfs`` when the root
 filesystem scan failed (its old report on disk is then not read, and ``scanned_at`` is the time of
-``last-run``), and any report that cannot be read.  The running kernel's flaws (``trivy-running-kernel``)
+``last-run``), any report that cannot be read, and ``containers: `` with the engine that could not list
+its containers (which images run is then unknown).  The running kernel's flaws (``trivy-running-kernel``)
 are findings of the host itself, and ``running_kernel`` names the package and version that was scanned, also
 with no finding.  When they could not be told it is empty and ``not_scanned`` holds ``running-kernel: `` and
 the reason.  Only a missing
@@ -126,13 +127,19 @@ def kernel_findings(state: Path, finished: float) -> tuple[str, list[dict[str, A
     return "", [], str(doc.get("NotScanned") or "its check left no result")
 
 
-def failed_names(state: Path) -> list[str]:
-    """What the scan wrote to ``images/failed``: the images it could not scan, and ``rootfs``."""
+def lines_of(path: Path) -> list[str]:
     try:
-        lines = (state / "images" / "failed").read_text(encoding="utf-8").splitlines()
+        return [x.strip() for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
     except OSError:
         return []
-    return [x.strip() for x in lines if x.strip()]
+
+
+def failed_names(state: Path) -> list[str]:
+    """What the scan could not cover: ``images/failed`` (the images it could not scan, and ``rootfs``) and,
+    as ``containers: <reason>``, every engine of ``images/unlisted`` that did not list its containers."""
+    images = state / "images"
+    unlisted = [f"containers: {e} could not list them" for e in lines_of(images / "unlisted")]
+    return lines_of(images / "failed") + unlisted
 
 
 def snapshot(state: Path, host: str, images_only: bool = False) -> dict[str, Any]:
