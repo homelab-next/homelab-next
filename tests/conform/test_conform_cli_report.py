@@ -204,6 +204,25 @@ def test_report_build_order_holds_under_parallel_workers(monkeypatch):
     # thread-name check above already proves the pool ran in parallel
 
 
+def test_a_real_target_gets_one_suite_at_a_time(monkeypatch):
+    # four suites at once are fine on fakes in this process, not on a service people use
+    import threading
+
+    names: list[str] = []
+
+    def fake_build_one(cap, target, r, with_mutants):
+        names.append(threading.current_thread().name)
+        return cap, {"suite": True, "passing": True, "verdict": "pass"}, 0
+
+    monkeypatch.setattr(report_module, "_build_one", fake_build_one)
+    monkeypatch.setattr(report_module, "REPORT_WORKERS", 4)
+    report_module.build_report(target="t", mutants=False, capabilities=["secrets", "notify"])
+    assert names == [threading.current_thread().name] * 2
+    names.clear()
+    report_module.build_report(target="fake", mutants=False, capabilities=["secrets", "notify"])
+    assert len(names) == 2 and threading.current_thread().name not in names
+
+
 def test_report_workers_env_is_at_least_one(monkeypatch):
     # a blank or zero HOMELABNEXT_CONFORM_REPORT_WORKERS reads as 1, never 0 or negative: the
     # env var moves workers up from the default, it does not disable the pool below serial.

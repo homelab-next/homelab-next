@@ -40,7 +40,8 @@ __all__ = ["SCHEMA", "build_report", "declared_capabilities", "exit_code", "rend
 
 #: how many capabilities the report builds at once (ADR-0041 decision 5 is per capability, so
 #: parallel at the outer loop is safe: each capability's runs own their factory and their
-#: loopback ports).  ``HOMELABNEXT_CONFORM_REPORT_WORKERS=1`` turns this off for a serial pass.
+#: loopback ports).  Only the fakes run side by side: a real target gets one suite at a time.
+#: ``HOMELABNEXT_CONFORM_REPORT_WORKERS=1`` turns this off for a serial pass.
 REPORT_WORKERS = max(1, int(os.environ.get("HOMELABNEXT_CONFORM_REPORT_WORKERS", "4") or "1"))
 
 SCHEMA = "homelabnext.conform.report/1"
@@ -231,7 +232,7 @@ def build_report(
         raise ConformError("no capabilities to report on: a report of nothing proves nothing")
     with_mutants = (target == "fake") if mutants is None else mutants
     results: list[tuple[str, dict[str, Any], int]]
-    workers = min(REPORT_WORKERS, len(caps))
+    workers = min(REPORT_WORKERS, len(caps)) if target == "fake" else 1
     if workers > 1:
         # Pre-import every capability's suite module on this thread, so the pool never races
         # on CPython's per-module import lock.  When two pool threads first-import unrelated
