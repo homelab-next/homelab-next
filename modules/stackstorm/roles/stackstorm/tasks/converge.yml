@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# With the stack up: register the pack, apply the RBAC definitions, build the pack's runtime from the
+# With the stack up: register the pack, delete the rules it no longer has, apply the RBAC definitions, build the pack's runtime from the
 # pinned wheel, register the two API keys by their hash and put the runtime's datastore key in the
 # datastore, encrypted. Each step is safe to repeat. Signed in as the admin through the front on this guest.
 - name: Wait for the sign-in service (the stack is up)
@@ -41,6 +41,10 @@
   register: stackstorm_registered
   changed_when: stackstorm_pack_changed | default(false) | bool
   when: not ansible_check_mode
+
+# also in check mode, which only reads and names them
+- name: Delete the rules the rendered pack no longer has
+  ansible.builtin.include_tasks: retired_rules.yml
 
 - name: Build the pack's runtime from the pinned wheel
   ansible.builtin.include_tasks: runtime.yml

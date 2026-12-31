@@ -1487,7 +1487,9 @@ class _Api(BaseHTTPRequestHandler):
             return self._send(200, {"version": meta["version"]})
         if "/rules?" in self.path:
             names = [p.stem for p in (PACK_SRC / "homelabnext" / "rules").glob("*.yaml")]
-            return self._send(200, [{"name": n, "enabled": False} for n in names])
+            pack = "homelabnext"
+            rules = [{"id": n, "pack": pack, "name": n, "enabled": False} for n in names]
+            return self._send(200, rules)
         if "/executions/" in self.path:
             return self._send(200, {"status": self.server.noop})
         if "/keys/" in self.path:
