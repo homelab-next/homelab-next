@@ -2138,7 +2138,7 @@ requests and notes apart. The phone app's number counts requests only; a line on
 
 ### The memory page
 
-ADR-0070 step 4c (proposed). `hnx status serve --memory-reader-socket PATH` adds `/memory`: the entries of
+ADR-0070 step 4c. `hnx status serve --memory-reader-socket PATH` adds `/memory`: the entries of
 a memory index, read only unless picking is on (below). It needs `approvals:` in `agents.yml`. Without the option there is no
 route and no menu entry. Only the approver group gets the page or its menu entry.
 
