@@ -530,6 +530,25 @@
     },
     {
       "exit": {
+        "0": "no file came back",
+        "1": "a file came back",
+        "2": "usage error, or git could not say (an unknown base)"
+      },
+      "id": "brought-back",
+      "inputs": "the git history of BASE..HEAD, and origin/main when there is one",
+      "kind": "check",
+      "language": "python",
+      "outputs": "one line per file that came back, with the commit that deleted it",
+      "owner": "maintainers",
+      "path": "tools/brought_back.py",
+      "purpose": "Fail when a file that this change deleted is back in its merged result, brought there by a merge of main without a conflict.",
+      "status": "active",
+      "trigger": [
+        "make:ratchets"
+      ]
+    },
+    {
+      "exit": {
         "0": "the table was written",
         "2": "usage error or a source that is not an enterprise-attack bundle"
       },

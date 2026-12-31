@@ -187,6 +187,8 @@ not_in_runner:
   allowlist-ratchet: >-
     it holds the repository's own suppression lists to their reviewed counts (a review of this
     tree, not a property of a running fleet); make gates and CI run it on every change
+  brought-back: >-
+    judges a change against its base (what its own commits deleted): on main itself there is nothing to compare
   contract-check: >-
     it holds the repository's own suites to their locks (a review of this tree and its base commit,
     not a property of a running fleet); make gates and CI run it on every change
