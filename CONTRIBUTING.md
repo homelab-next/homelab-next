@@ -113,7 +113,8 @@ when some test files were not run, or `PASS-HOST`
 when what failed also fails at BASE on your host; see docs/ci-local.md) in the clone or worktree
 it runs in (`git push --no-verify` skips it, and must not be used). The precheck also reads every line your commits added
 (`leak_scan.py --history BASE..HEAD`, in the ratchets), so a private address committed and deleted
-again fails the push, as it fails CI; and a new file git does not track yet fails the static run by
+again fails the push, as it fails CI; a file your change deleted that a merge of `main` brought back without a conflict
+fails it too (`tools/brought_back.py`; it happens to a branch stacked on a pull request that the queue squashed); and a new file git does not track yet fails the static run by
 name (`tools/tests/test_no_untracked_files.py`), because the git-based gates cannot see it: `git add`
 it first (`HNX_ALLOW_UNTRACKED=1` waives the rule for one run).
 

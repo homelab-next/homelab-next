@@ -125,11 +125,13 @@ hygiene:
 # allowlist counts never grow, the leak scan reads every line BASE..HEAD added (LL-686),
 # tools/experimental.yml only shrinks (HNX_EXPERIMENTAL_GROWTH), each changed module path's review
 # tier and code owner, a role-table change's swap record, and the decision questions' wording
-# record only grows.  With no BASE every line is empty and the target does nothing.
+# record only grows.  A file the change deleted must not come back through a merge of main (LL-825).
+# With no BASE every line is empty and the target does nothing.
 ratchets:
 	$(if $(BASE),$(PY) tools/product_name_lint.py --base $(BASE) .)
 	$(if $(BASE),$(PY) tools/allowlist_ratchet.py --base $(BASE) .)
 	$(if $(BASE),$(PY) tools/dup_check.py --base $(BASE) .)
+	$(if $(BASE),$(PY) tools/brought_back.py --base $(BASE))
 	$(if $(BASE),$(PY) tools/leak_scan.py --history $(BASE)..HEAD)
 	$(if $(BASE),$(PY) tools/experimental.py ratchet --base $(BASE) .)
 	$(if $(BASE),$(PY) -m homelabnext.cli modules review-tier --base $(BASE))
