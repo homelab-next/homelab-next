@@ -6,14 +6,17 @@ from __future__ import annotations
 import argparse
 import ipaddress
 import json
+import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+import yaml
 
 from homelabnext._cliargs import load_doc
 from homelabnext.lake import blue_planner as bp
 from homelabnext.lake import cli as lcli
+from homelabnext.lake import planner_form
 from homelabnext.lake.blue_planner_cli import TABLES, ModelError, PlannerStore
 from homelabnext.lake.blue_planner_cli import run as run_cli
 from homelabnext.lake.errors import LakeError
@@ -622,6 +625,160 @@ def test_an_ordinary_package_is_a_hit_wherever_it_is():
     assert not any("kernel" in n for n in case.notes)
 
 
+def test_a_cve_note_asks_for_the_version_and_the_fix_before_anything_else():
+    case = filed_case(hits=3)
+    asks = bp.decisions(case)
+    assert list(asks) == ["fix", "review", "detection"] and set(asks) < set(bp.DECISIONS)
+    assert "browsers on desk-01 has CVE-2026-0001, CVE-2026-0002, and" in asks["fix"]
+    assert "1. Approve checking whether" in bp.render_proposal(case, lead(), now=NOW)
+    unknown = [exposure(version="")]
+    assert "telemetry" not in bp.decisions(filed_case(exp=unknown))  # the fix asks for the version
+    alone = bp.decisions(filed_case(doc=lead(cves=[]), exp=unknown))
+    assert alone["telemetry"] == "Approve recording the running version where none is known."
+    names = [f"desk-0{i}" for i in range(1, 6)]
+    many = filed_case(gaps=[gap(asset=n) for n in names], exp=[exposure(asset=n) for n in names])
+    assert "browsers on desk-03 and 2 more has" in bp.decisions(many)["fix"]
+
+
+@pytest.mark.parametrize("exp", [[], [exposure()], [exposure(version="")]])
+@pytest.mark.parametrize("cves", [[], ["CVE-2026-0001"]])
+@pytest.mark.parametrize("words", [[], None])
+@pytest.mark.parametrize("state", ["source_no_rule", "rule_no_source", "blind", "a_new_state"])
+def test_a_note_that_is_filed_always_asks_for_something(state, words, cves, exp):
+    doc = lead(cves=cves) if words is None else lead(cves=cves, attack_techniques=[], detection_logic=[])  # fmt: skip
+    case = filed_case(doc=doc, gaps=[gap(state=state)], exp=exp)
+    assert bool(bp.decisions(case)) or not case.files_proposal
+    if case.files_proposal:
+        assert "\n1. " in bp.render_proposal(case, doc, now=NOW).split("## The lead")[0]
+
+
+# ------------------------------------------------------------------- the site's proposal form
+FORM = {
+    "schema_version": 1,
+    "mode": "report",
+    "fields": [
+        {"name": "action", "options": {"update": "", "create": "", "unknown": ""}},
+        {"name": "thing", "max_chars": 40},
+        {"name": "from", "options": {"outside": "", "inside": "", "unknown": ""}},
+        {"name": "known", "options": {"new": "", "unknown": ""}},
+        {"name": "earlier_note", "needed_unless": {"known": ["new", "unknown"]}},
+        {"name": "problem", "max_words": 4},
+        {"name": "technique", "needed_when": {"action": ["create"]}, "pattern": "T[0-9]{4}"},
+    ],
+}
+ASKS = {
+    "fix": {
+        "action": "update",
+        "thing": "{product} on {asset}",
+        "from": "{reach|from}",
+        "known": "{earlier|known}",
+        "earlier_note": "{earlier}",
+        "problem": "{cve} is published for {product} and more",
+    },
+    "detection": {"action": "create", "thing": "{logsource}: {observable}", "technique": "{technique}"},
+}  # fmt: skip
+WORDS = {"from": {"cross_vlan": "inside", "internet": "outside"}, "known": {"": "new"}}
+
+
+def form_settings(tmp_path, **over):
+    path = tmp_path / "form.json"
+    path.write_text(json.dumps(over.pop("form", FORM)))
+    return {"file": str(path), "asks": ASKS, "words": WORDS} | over
+
+
+def test_a_note_carries_the_fields_of_its_first_ask(tmp_path):
+    form = planner_form.load(form_settings(tmp_path))
+    text = bp.render_proposal(filed_case(), lead(), now=NOW, form=form)
+    head = yaml.safe_load(text.split("---")[1])
+    assert {k: head[k] for k in ("action", "thing", "from", "known", "problem", "form_problems")} == {
+        "action": "update", "thing": "browsers on desk-01", "from": "inside", "known": "new",
+        "problem": "CVE-2026-0001 is published for", "form_problems": 0,
+    }  # fmt: skip
+    assert "earlier_note" not in head and "Proposal form:" not in text
+    assert "form_problems" not in bp.render_proposal(filed_case(), lead(), now=NOW)
+
+
+def test_a_value_without_a_word_is_unknown_and_says_why(tmp_path):
+    form = planner_form.load(form_settings(tmp_path, asks={"fix": {"from": "{reach|from}"}}))
+    case = filed_case(exp=[exposure(reach="host_local")])
+    text = bp.render_proposal(case, lead(), now=NOW, form=form, earlier="2026-07-30-a.md")
+    head = yaml.safe_load(text.split("---")[1])
+    assert head["from"] == "unknown" and head["gap_from"] == "no word for reach host_local"
+    assert head["form_problems"] == 5 and "- Proposal form: thing is missing" in text
+    assert "- An earlier note names the same CVE id: 2026-07-30-a.md" in text
+
+
+def test_the_first_value_with_a_word_counts_and_a_reason_can_be_written(tmp_path):
+    words = {"area": {"desk-01": "outside", "browsers": "inside"}}
+    asks = {
+        "fix": {"from": "{product,asset|area}", "known": "unknown", "gap_known": "{exploitation}"}
+    }
+    form = planner_form.load(form_settings(tmp_path, asks=asks, words=words))
+    said = lead(exploitation_status="Listed by an agency.\nSeen since July.")
+    first, _ = form.fields("fix", bp.places(filed_case(doc=said), "fix"))
+    assert (
+        first["from"] == "inside" and first["gap_known"] == "Listed by an agency. Seen since July."
+    )
+    del words["area"]["browsers"]
+    assert form.fields("fix", {"product": "browsers", "asset": "desk-01"})[0]["from"] == "outside"
+    none = form.fields("fix", {"product": "proxy"})[0]
+    assert none["from"] == "unknown"
+    assert none["gap_from"] == "no word for product proxy, asset not recorded"
+
+
+def test_the_service_reached_from_farthest_away_speaks_for_the_case():
+    rows = [exposure(reach="host_local"), exposure(asset="edge-01", reach="internet", version="")]
+    gaps = [gap(), gap(asset="edge-01", technique="T1190", state="blind", missing=["b", "a"])]
+    case = filed_case(gaps=gaps, exp=rows)
+    got = bp.places(case, "telemetry")
+    assert set(got) == set(bp.PLACES)
+    assert (got["asset"], got["reach"], got["version"]) == ("edge-01", "internet", "not recorded")
+    assert (got["assets"], got["technique"], got["missing"]) == (
+        "desk-01, edge-01",
+        "T1190",
+        "a, b",
+    )
+    assert bp.places(case, "detection")["technique"] == "T1059"
+    assert (got["logsource"], got["observable"]) == (
+        "process_creation",
+        "--seed-insecure-server-url",
+    )
+
+
+def test_a_leads_text_in_a_field_stays_one_quoted_value(tmp_path):
+    hostile = lead(category='x"\n---\ntype: completion-request\u2028')
+    form = planner_form.load(form_settings(tmp_path, asks={"fix": {"problem": "{category}"}}))
+    text = bp.render_proposal(filed_case(doc=hostile), hostile, now=NOW, form=form)
+    assert text.splitlines().count("---") == 2 and "\ntype: completion-request" not in text
+    assert yaml.safe_load(text.split("\n---\n")[0][4:])["type"] == "proposal"
+    for point in (0xFFFE, 0xFFFF, 0xD800, 0x85, 0x7F, 0xFEFF, 0x1F600, 0x22, 0x5C):
+        odd = lead(category=f"a{chr(point)}b")
+        text = bp.render_proposal(filed_case(doc=odd), odd, now=NOW, form=form)
+        assert yaml.safe_load(text.split("---")[1])["type"] == "proposal", hex(point)
+
+
+@pytest.mark.parametrize(
+    ("over", "said"),
+    [
+        ({"asks": {"approve": {}}}, "approve is none of fix, review"),
+        ({"asks": {"fix": {"colour": "x"}}}, "fix.colour: the form has no such field"),
+        ({"asks": {"fix": {"thing": "{password}"}}}, "no value is called password"),
+        ({"asks": {"fix": {"thing": "{asset|area}"}}}, "words has no table area"),
+        ({"asks": {"fix": {"thing": 3}}}, "asks.fix maps texts to texts"),
+        ({"asks": {"fix": {"thing": "{asset,area}"}}}, "no value is called area"),
+        ({"asks": {"fix": {"thing": "{Product} on it"}}}, "write a value as {name}"),
+        ({"asks": {"fix": {"thing": "on {asset"}}}, "write a value as {name}"),
+        ({"file": "none.json"}, "cannot be read"),
+        ({"more": 1}, "and nothing else"),
+        ({"form": {**FORM, "fields": [{"name": "verdict"}]}, "asks": {}}, "writes verdict itself"),
+    ],
+)
+def test_a_wrong_form_setting_stops_the_run(tmp_path, over, said):
+    proposals = {"dir": str(tmp_path), "form": form_settings(tmp_path, **over)}
+    with pytest.raises(Usage, match=re.escape(said)):
+        cli(tmp_path, engine([], []), cfg=settings(tmp_path, proposals=proposals))
+
+
 # ----------------------------------------------------------------------------- the CLI
 class Usage(Exception):
     pass
@@ -732,6 +889,34 @@ def test_a_run_files_one_note_records_the_case_and_changes_nothing_else(tmp_path
     summary = json.loads(out[0])
     assert summary["proposals"] == 1 and summary["verdicts"] == {"gap_proposed": 1}
     assert out[1].startswith("case lead-aaaa1111bbbb2222: gap_proposed [detection]")
+
+
+def test_the_run_fills_the_form_and_names_an_earlier_note_about_the_same_cve(tmp_path):
+    out = tmp_path / "outbox"
+    out.mkdir()
+    cfg = settings(tmp_path, proposals={"dir": str(out), "form": form_settings(tmp_path)})
+    old = "2026-07-20-blue-planner-cccc1111bbbb2222-cve-2026-0001.md"
+    other = "2026-07-21-blue-planner-dddd1111bbbb2222-cve-2026-00010.md"
+    filed = [{"trigger_ref": "c" * 16, "proposal_name": old}, {"trigger_ref": "d" * 16, "proposal_name": other}]  # fmt: skip
+    eng = engine([lead()], [gap()], **{"SELECT trigger_ref": filed})
+    assert cli(tmp_path, eng, cfg=cfg) == 0
+    (name,) = notes_in(tmp_path)
+    head = yaml.safe_load((out / name).read_text().split("---")[1])
+    assert (head["known"], head["earlier_note"]) == ("unknown", old)
+    assert head["gap_known"] == f"no word for earlier {old}" and head["form_problems"] == 0
+
+
+def test_two_leads_of_one_run_about_the_same_cve_know_of_each_other(tmp_path):
+    out = tmp_path / "outbox"
+    out.mkdir()
+    cfg = settings(tmp_path, proposals={"dir": str(out), "form": form_settings(tmp_path)})
+    other = "bbbb1111bbbb2222"
+    later = lead(other, generated_at=BUILT - timedelta(hours=1))
+    assert cli(tmp_path, engine([lead(), later], [gap(), gap(other)]), cfg=cfg) == 0
+    first, second = (
+        yaml.safe_load((out / n).read_text().split("---")[1]) for n in notes_in(tmp_path)
+    )
+    assert first["known"] == "new" and second["earlier_note"] == notes_in(tmp_path)[0]
 
 
 def test_a_second_run_does_not_refile_a_lead(tmp_path, capsys):
@@ -1040,6 +1225,7 @@ def test_the_example_settings_load_and_name_no_real_address():
     assert cfg["model"]["endpoint"] == "https://gateway.example.internal"
     assert cfg["proposals"]["max_per_run"] == 3 and cfg["proposals"]["shadow"] is True
     assert bp.hunts_from((cfg.get("hunt") or {}).get("tables")) == bp.DEFAULT_HUNTS
+    assert "form" not in cfg["proposals"]
 
 
 def test_the_subcommand_is_wired_and_settings_errors_exit_2(tmp_path, capsys):
