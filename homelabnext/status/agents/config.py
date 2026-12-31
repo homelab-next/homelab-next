@@ -125,12 +125,14 @@ class Sender:
     """One push sender: its token, whether it may send the detail tier (True, False, or
     ``"doing"``: that one text and no other detail), and the runtimes it may
     report (empty: any).  Its events are stored ``via push:<name>``, and it may only add to
-    sessions it started (``homelabnext.status.agents.ingest.check_batch``)."""
+    sessions it started (``homelabnext.status.agents.ingest.check_batch``).  Without
+    ``agents_pages`` what it reports is kept for the lab map's session cards alone."""
 
     name: str
     token: str
     detail: bool | str = True
     runtimes: tuple[str, ...] = ()
+    agents_pages: bool = True
 
 
 @dataclass(frozen=True)
@@ -181,6 +183,8 @@ class AgentsConfig:
     front_door: FrontDoor | None = None
     ingest: IngestSettings | None = None
     approvals: ApprovalsSettings | None = None
+    #: the ``via`` of every sender with ``agents_pages: false``, token set or not
+    map_only: frozenset[str] = frozenset()
     warnings: list[str] = field(default_factory=list)
 
     def open_store(self, clock: Callable[[], float]) -> ActivityStore:
@@ -191,6 +195,7 @@ class AgentsConfig:
             redactor=Redactor(personal=self.redact_personal_data, caps=self.caps),
             keep_detail=self.keep_detail,
             thresholds=self.thresholds,
+            map_only=self.map_only,
         )
 
 
@@ -417,12 +422,21 @@ def build_config(
         problems = secret_ref_problems(refs)
         if problems:
             raise AgentsConfigError("invalid agents config", problems)
+        cfg.map_only = frozenset(
+            f"push:{s['name']}" for s in ing["senders"] if not s.get("agents_pages", True)
+        )
         senders = []
         for s in ing["senders"]:
             token = secrets(s["token"])
             if token:
                 senders.append(
-                    Sender(s["name"], token, s.get("detail", True), tuple(s.get("runtimes", ())))
+                    Sender(
+                        s["name"],
+                        token,
+                        s.get("detail", True),
+                        tuple(s.get("runtimes", ())),
+                        s.get("agents_pages", True),
+                    )
                 )
             else:
                 cfg.warnings.append(
