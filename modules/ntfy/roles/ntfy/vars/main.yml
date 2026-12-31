@@ -41,12 +41,18 @@ ntfy_digest: "{{ ntfy_image.split('@')[1] | default('') }}"
 # container's user (setpriv), so it never creates a file the server cannot open. It is a snapshot:
 # every run writes a new one (the hook reports changed).
 ntfy_export_script: |
-  import hashlib, json, os, pathlib, sqlite3, sys
+  import hashlib, json, os, pathlib, sqlite3, stat, sys
   src, dst, names = sys.argv[1], sys.argv[2], sys.argv[3:]
+  def regular(path):
+      # only absence is "no database": a folder this user may not enter raises and fails the export
+      try:
+          return stat.S_ISREG(os.lstat(path).st_mode)
+      except FileNotFoundError:
+          return False
   rows = []
   for name in names:
       path = os.path.join(src, name)
-      if not os.path.isfile(path) or os.path.islink(path):
+      if not regular(path):
           continue
       tmp = os.path.join(dst, "." + name + ".tmp")
       if os.path.lexists(tmp):
@@ -59,7 +65,7 @@ ntfy_export_script: |
       os.replace(tmp, os.path.join(dst, name))
   for name in names:
       out = os.path.join(dst, name)
-      if os.path.isfile(out) and not os.path.islink(out):
+      if regular(out):
           h = hashlib.sha256()
           with open(out, "rb") as f:
               for chunk in iter(lambda: f.read(1 << 20), b""):

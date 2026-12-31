@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from rolerun import fake, first_run, run_role, tree
+from rolerun import ANSIBLE, fake, first_run, run_role, tree
 
 from conformance.fakes.ntfy_api import FakeNtfy
 from tests.modules.ntfy_front import DenyAllNtfy
@@ -353,6 +353,30 @@ def _databases(root: Path) -> None:
         c.execute("insert into t values (?)", (name,))
         c.commit()
         c.close()
+
+
+def test_an_export_that_cannot_enter_the_database_folder_fails(tmp_path):
+    """A database the user may not reach is not an absent one. The refusal is put into the
+    script's own process, because a folder's mode refuses nothing to root."""
+    fixed = yaml.safe_load((ANSIBLE / "roles" / ROLE / "vars" / "main.yml").read_text())
+    src, dst = tmp_path / "db", tmp_path / "export"
+    dst.mkdir()
+    _databases(tmp_path)
+    refuse = f"""
+import errno, os
+def closed(real):
+    def call(path, *a, **kw):
+        if str(path).startswith({str(src) + os.sep!r}):
+            raise PermissionError(errno.EACCES, "Permission denied", str(path))
+        return real(path, *a, **kw)
+    return call
+os.stat, os.lstat = closed(os.stat), closed(os.lstat)
+"""
+    args = [sys.executable, "-I", "-c", refuse + fixed["ntfy_export_script"], str(src), str(dst)]
+    args += fixed["ntfy_databases"]
+    r = subprocess.run(args, capture_output=True, text=True, timeout=60)
+    assert r.returncode != 0 and "PermissionError" in r.stderr, r.stdout + r.stderr
+    assert not (dst / "listing.jsonl").exists()
 
 
 def _first_export_writes_an_object_tree_and_restore_checks_it(tmp_path):
