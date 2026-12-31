@@ -221,6 +221,14 @@ def test_an_unknown_events_key_never_goes_out():
         (f"ssh {B} true", "db-01"),
         (f"ping {A}.", "web-01"),
         ("ssh web-01 'ping db-01'", None),  # two machines
+        # a folder is no machine: the key file's folder has the name of another one
+        ("ssh -o UserKnownHostsFile=/srv/keys/db-01/known_hosts me@web-01 true", "web-01"),
+        ("cd deploy/db-01 && ssh web-01 uptime", "web-01"),
+        ("db-01/run.sh --host web-01", "web-01"),
+        ("cat /srv/db-01/log", None),
+        ("curl https://web-01/health", "web-01"),
+        ("ssh me@web-01", "web-01"),
+        ("scp web-01:/srv/db-01/x .", "web-01"),
         ("ssh web-01; ssh web-01", "web-01"),  # one, twice
         ("ssh web-011 true", None),
         ("ssh my-web-01 true", None),

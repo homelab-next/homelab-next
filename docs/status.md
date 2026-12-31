@@ -1383,8 +1383,8 @@ counted at the foot of the page.
   and with no call "What it's doing isn't recorded". A session that is not working keeps its last
   step, marked "Last:" or, where it ended in an error, "Failed:".
 - **The machine** is the event's `target`, when it is a machine of the map. A command that named no
-  machine, or two, stays at the session's own host and reads "machine not read". A tool that runs no
-  command (reading a file) says the host alone.
+  machine, or two, stays at the session's own host and reads "machine not read"; a folder of a path
+  (`/srv/keys/db-01/x`) names none. A tool that runs no command (reading a file) says the host alone.
 - An alert no agent is on says "On this alert" where a working session's own words name it, else
   "Here for other work" where its command named that machine.
 

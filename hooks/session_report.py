@@ -177,8 +177,22 @@ class Machines:
         """The one machine ``command`` names; None for none, or for two or more."""
         if self.rx is None:
             return None
-        found = {self.of[m.group(0).lower()] for m in self.rx.finditer(command)}
+        found = {
+            self.of[m.group(0).lower()]
+            for m in self.rx.finditer(command)
+            if not _in_path(command, *m.span())
+        }
         return found.pop() if len(found) == 1 else None
+
+
+def _in_path(command: str, start: int, end: int) -> bool:
+    """Whether the word there is a folder of a path, which names no machine: ``/etc/app-01/x`` or
+    ``app-01/x``, and not ``https://app-01/x``, ``me@app-01`` or an address before its page."""
+    if command[max(0, start - 2) : start] == "//" or command[max(0, start - 1) : start] == "@":
+        return False
+    before, after = command[max(0, start - 1) : start], command[end : end + 1]
+    address = not re.search(r"[A-Za-z]", command[start:end])
+    return before in ("/", "\\") or (after == "/" and not address)
 
 
 # ---------------------------------------------------------------- what leaves
