@@ -250,6 +250,11 @@ needs `stackstorm_failed_runs_ingest_url` and `..._ingest_ref`.
 * See what it did: `journalctl -u hnx-st2-failed-runs`. Query:
   `SELECT time, tool_name, action_outcome, raw_data FROM soc.agent_audit WHERE source_app = 'stackstorm'`.
 
+A rule the rendered pack no longer has is deleted from StackStorm by `install.yml`, right after the
+registration (`st2-register-content` never removes one): only this pack's rules, each named in the log;
+a rendered pack without any rule deletes nothing and fails; `--check` only names them. StackStorm removes
+the rule's trigger, and with it its timer, when no other rule uses it. Retired actions stay registered.
+
 ## Health, backup, restore, upgrade
 
 * **Health** (read-only but for one no-op execution): every container healthy (the rules engine and

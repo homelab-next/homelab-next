@@ -1,0 +1,99 @@
+# SPDX-License-Identifier: Apache-2.0
+# st2-register-content adds and updates and never removes: a rule the rendered pack no longer has stays
+# in the database, enabled, its timer firing. This deletes each such rule of this pack (never another
+# pack's). StackStorm then drops the rule's trigger once no rule references it, which ends its timer.
+# Actions are left as they are. Check mode reads and says which rules would go, and deletes nothing.
+- name: List the rendered rule files (the rules that stay)
+  ansible.builtin.find:
+    paths: "{{ stackstorm_pack_src }}/{{ stackstorm_pack_ref }}/rules"
+    patterns: "*.yaml"
+    file_type: file
+  delegate_to: localhost
+  become: false
+  register: stackstorm_kept_files
+
+- name: Read the name each rendered rule registers under
+  ansible.builtin.set_fact:
+    stackstorm_kept_rules: >-
+      {{ query('ansible.builtin.file', *(stackstorm_kept_files.files | map(attribute='path') | sort | list))
+         | map('from_yaml') | map(attribute='name') | list }}
+
+- name: Refuse a rendered pack without a rule (every registered one would count as retired)
+  ansible.builtin.assert:
+    that: stackstorm_kept_rules | length > 0
+    fail_msg: >-
+      stackstorm: {{ stackstorm_pack_src }}/{{ stackstorm_pack_ref }}/rules lists no rule, so no rule is deleted
+      from StackStorm: render the pack again
+
+# check mode on a first install has no API to ask: it says so and goes on
+- name: Sign in as the admin
+  ansible.builtin.uri:
+    url: "http://{{ stackstorm_bind }}:{{ stackstorm_port | int }}/auth/tokens"
+    method: POST
+    user: "{{ stackstorm_admin_user }}"
+    password: "{{ lookup('hnx_secret', stackstorm_admin_login_ref) }}"
+    force_basic_auth: true
+    body_format: json
+    body: {}
+    status_code: [200, 201]
+    timeout: "{{ stackstorm_health_timeout | int }}"
+  register: stackstorm_retired_login
+  failed_when: not ansible_check_mode and stackstorm_retired_login.status | default(0) not in [200, 201]
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Read the pack's registered rules (the API may still be starting after the registration)
+  ansible.builtin.uri:
+    url: "http://{{ stackstorm_bind }}:{{ stackstorm_port | int }}/api/v1/rules?pack={{ stackstorm_pack_ref }}"
+    headers:
+      X-Auth-Token: "{{ stackstorm_retired_login.json.token }}"
+    status_code: 200
+    timeout: "{{ stackstorm_health_timeout | int }}"
+  register: stackstorm_registered_rules
+  until: stackstorm_registered_rules.status | default(0) == 200 or ansible_check_mode
+  retries: "{{ ((stackstorm_ready_timeout | int) / 5) | int }}"
+  delay: 5
+  failed_when: not ansible_check_mode and stackstorm_registered_rules.status | default(0) != 200
+  changed_when: false
+  check_mode: false
+  no_log: true
+  when: stackstorm_retired_login.status | default(0) in [200, 201]
+
+- name: Work out which rules the rendered pack no longer has
+  ansible.builtin.set_fact:
+    stackstorm_retired_rules: >-
+      {%- set out = [] -%}
+      {%- for r in stackstorm_registered_rules.json | default([]) -%}
+      {%-   if r.pack == stackstorm_pack_ref and r.name not in stackstorm_kept_rules -%}
+      {%-     set _ = out.append({'id': r.id, 'name': r.name}) -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: Say that check mode could not read the registered rules
+  ansible.builtin.debug:
+    msg: "stackstorm: the API did not answer, so check mode cannot say which rules a real run would delete"
+  when: ansible_check_mode and stackstorm_registered_rules.status | default(0) != 200
+
+- name: Name the retired rules
+  ansible.builtin.debug:
+    msg: >-
+      stackstorm: {{ 'a real run would delete' if ansible_check_mode else 'deleting' }} the rules the rendered pack
+      no longer has: {{ stackstorm_retired_rules | map(attribute='name') | sort | join(', ') }}
+  when: stackstorm_retired_rules | length > 0
+
+- name: Delete the retired rules
+  ansible.builtin.uri:
+    url: "http://{{ stackstorm_bind }}:{{ stackstorm_port | int }}/api/v1/rules/{{ item.id }}"
+    method: DELETE
+    headers:
+      X-Auth-Token: "{{ stackstorm_retired_login.json.token }}"
+    status_code: 204
+    timeout: "{{ stackstorm_health_timeout | int }}"
+  loop: "{{ stackstorm_retired_rules }}"
+  loop_control:
+    label: "{{ item.name }}"
+  changed_when: true
+  no_log: true
+  when: not ansible_check_mode
