@@ -691,12 +691,13 @@ class Host:
         self.netns = self._probe_netns()
         self.go = shutil.which("go")
         self.mask = ""  # filled by hide_the_seat()
+        self.stand_ins: list[str] = []  # the engines this host lacks; also filled there
 
     def hide_the_seat(self, workdir: Path) -> str:
         """Prepare what makes this host look like a runner to the wrapped jobs; says what it hides."""
         keep = [str(ROOT), self.py, os.path.realpath(self.py), os.environ.get("TMPDIR", "/tmp")]
         dirs, parents = seat_dirs(keep)
-        missing = engine_stand_ins(workdir / "runner-shims")
+        missing = self.stand_ins = engine_stand_ins(workdir / "runner-shims")
         self.mask = mask_script(dirs, parents, workdir / "runner-shims" if missing else None)
         hidden = ", ".join(dirs + parents) or "none here"
         return f"tests run as on a runner: hidden seat folders: {hidden}" + (
@@ -747,6 +748,8 @@ class Host:
             # last: HEAD and BASE must run with the same PATH, or a failure there differs from here
             "PATH": self.runner_path(env.get("VIRTUAL_ENV", "")),
         }
+        if self.stand_ins:  # a test that asks for the real engine is skipped here and runs on CI (suite_policy.require_tool)
+            keep["HNX_STAND_IN_TOOLS"] = ",".join(self.stand_ins)
         argv = ["sudo", "-n", "env", *(f"{k}={v}" for k, v in keep.items())]
         argv += [
             "unshare",

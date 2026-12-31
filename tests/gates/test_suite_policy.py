@@ -149,6 +149,39 @@ def test_require_tool_skips_or_fails(monkeypatch, tmp_path, env, outcome, why):
         sp.require_tool("hnx-fake-lint")
 
 
+def test_require_tool_takes_a_failing_stand_in_for_no_tool(monkeypatch, tmp_path):
+    """On a host without Docker tools/ci_local.py puts a failing stand-in where a runner has it: a test
+    that fakes nothing and needs the real one is skipped there, not red (the 24 rule tests, 2026-12-31)."""
+    tool = tmp_path / "hnx-fake-lint"
+    tool.write_text("#!/bin/sh\nexit 125\n")
+    tool.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.delenv("HNX_REQUIRE_TOOLS", raising=False)
+    monkeypatch.setenv("HNX_STAND_IN_TOOLS", "podman, hnx-fake-lint")
+    with pytest.raises(pytest.skip.Exception, match="hnx-fake-lint is not installed"):
+        sp.require_tool("hnx-fake-lint", lambda: True)
+    monkeypatch.setenv("HNX_REQUIRE_TOOLS", "hnx-fake-lint")
+    with pytest.raises(pytest.fail.Exception):
+        sp.require_tool("hnx-fake-lint")
+
+
+def test_the_local_run_names_its_stand_ins_to_the_tests(monkeypatch, tmp_path):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "ci_local_for_stand_ins", Path(ROOT) / "tools/ci_local.py"
+    )
+    ci_local = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, ci_local)
+    spec.loader.exec_module(ci_local)
+    monkeypatch.setattr(ci_local.Host, "_probe_netns", staticmethod(lambda: True))
+    host = ci_local.Host(sys.executable)
+    assert not any(a.startswith("HNX_STAND_IN_TOOLS=") for a in host.wrap(["true"], {}, True)[0])
+    monkeypatch.setattr(ci_local, "ENGINES", ("hnx-no-such-engine",))
+    host.hide_the_seat(tmp_path)
+    assert "HNX_STAND_IN_TOOLS=hnx-no-such-engine" in host.wrap(["true"], {}, True)[0]
+
+
 def test_require_tool_returns_the_path_and_honours_its_availability_check(monkeypatch, tmp_path):
     tool = tmp_path / "hnx-fake-lint"
     tool.write_text("#!/bin/sh\n")
