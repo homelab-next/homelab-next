@@ -84,8 +84,25 @@
   loop:
     - {src: hnx_velociraptor_lake.py, dest: "{{ velociraptor_server_lake_script }}", mode: "0755"}
     - {src: schemas/hunts.v1.json, dest: "{{ velociraptor_server_lake_config_dir }}/schemas/hunts.v1.json", mode: "0644"}
+    - src: "{{ role_path }}/../../queries/new-since-last-hunt.sql"
+      dest: "{{ velociraptor_server_lake_config_dir }}/new-since-last-hunt.sql"
+      mode: "0644"
   loop_control:
     label: "{{ item.dest }}"
+
+# The exporter's folder is shared: made only when it is missing, an existing one is left as it is
+- name: Look for the textfile directory
+  ansible.builtin.stat:
+    path: "{{ velociraptor_server_lake_textfile_dir }}"
+  register: velociraptor_server_lake_textfile_stat
+  when: velociraptor_server_lake_textfile_dir != ''
+
+- name: Create the textfile directory when it is missing
+  ansible.builtin.file:
+    path: "{{ velociraptor_server_lake_textfile_dir }}"
+    state: directory
+    mode: "0755"
+  when: velociraptor_server_lake_textfile_dir != '' and not velociraptor_server_lake_textfile_stat.stat.exists
 
 - name: The lake's CA certificate
   ansible.builtin.copy:

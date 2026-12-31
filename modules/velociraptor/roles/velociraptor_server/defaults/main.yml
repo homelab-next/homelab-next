@@ -68,3 +68,6 @@ velociraptor_server_lake_account: hnx-velociraptor-lake
 velociraptor_server_lake_manage_accounts: true
 velociraptor_server_lake_python: /opt/hnx/current/bin/python
 velociraptor_server_lake_config_dir: /etc/hnx-modules/velociraptor-lake
+# the node exporter's textfile directory, for what the newest hunt changed (counts and host names);
+# empty publishes no metrics
+velociraptor_server_lake_textfile_dir: ""

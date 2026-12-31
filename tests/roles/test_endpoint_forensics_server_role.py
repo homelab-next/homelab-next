@@ -22,6 +22,7 @@ import os
 import pwd
 import shutil
 import stat
+import subprocess
 import sys
 from pathlib import Path
 
@@ -593,6 +594,62 @@ def test_the_lake_sender_is_off_unless_switched_on_and_goes_again(tmp_path, monk
     assert installed(tmp_path) == before and not (tmp_path / "lake-etc").exists()
     said = (tmp_path / "sc.log").read_text()
     assert f"disable --now {LAKE_UNIT}.timer" in said and f"stop {LAKE_UNIT}.service" in said
+
+
+def test_the_metrics_directory_adds_the_publishing_and_nothing_else(tmp_path):
+    env = tools(tmp_path)
+    textfile = tmp_path / "textfile"
+    v = lake_vars(tmp_path, env, True)
+    everything = {**SECRETS, **SENDER_ENV, **env}
+    assert run_role(tmp_path, ROLE, "main", v, env=everything).returncode == 0
+    without = installed(tmp_path)
+    query = ROOT / "modules" / MID / "queries" / "new-since-last-hunt.sql"
+    assert without["lake-etc/new-since-last-hunt.sql"] == (0o644, query.read_bytes())
+    unit, env_file = f"units/{LAKE_UNIT}.service", "lake-etc/settings.env"
+    assert b"textfile" not in without[unit][1] and b"PROM" not in without[env_file][1]
+
+    on = v | {f"{SP}lake_textfile_dir": str(textfile)}
+    r = run_role(tmp_path, ROLE, "main", on, env=everything)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert textfile.is_dir()
+    after = installed(tmp_path)
+    added = {
+        name: [x for x in after[name][1].decode().splitlines()
+               if x not in without[name][1].decode().splitlines()]
+        for name in (unit, env_file)
+    }  # fmt: skip
+    assert added[env_file] == [
+        f"HNX_VL_PROM_FILE=/run/hnx-{MID}-lake/status/hnx_velociraptor_hunts.prom"
+    ]
+    (publish,) = [x for x in added[unit] if not x.startswith("#")]
+    assert publish.startswith("ExecStopPost=+/usr/bin/sh -c '")
+    assert len(after[unit][1].splitlines()) == len(without[unit][1].splitlines()) + 3
+
+    # the command systemd would run, as root: publishes, and is quiet with nothing to publish
+    command = publish.split(" -c '", 1)[1].removesuffix("'").replace("$$", "$")
+    command = "umask 027; " + command  # the unit's UMask: the exporter must still read the file
+    assert subprocess.run(["sh", "-c", command]).returncode == 0
+    assert list(textfile.iterdir()) == []
+    source = tmp_path / "data" / "lake" / "hnx_velociraptor_hunts.prom"
+    source.write_text("x 1\n")
+    source.chmod(0o600)
+    assert subprocess.run(["sh", "-c", command]).returncode == 0
+    published = textfile / "hnx_velociraptor_hunts.prom"
+    assert list(textfile.iterdir()) == [published] and published.read_text() == "x 1\n"
+    assert stat.S_IMODE(published.stat().st_mode) == 0o644
+
+    off = lake_vars(tmp_path, env, False) | {f"{SP}lake_textfile_dir": str(textfile)}
+    assert run(tmp_path, "main", off, env).returncode == 0
+    assert list(textfile.iterdir()) == [] and not source.exists()
+    assert not (tmp_path / "lake-etc").exists()
+
+
+@pytest.mark.parametrize("bad", ["relative/dir", "/a/../b", "/a b", "/a;b"])
+def test_a_metrics_directory_that_is_no_plain_absolute_path_is_refused(tmp_path, bad):
+    env = tools(tmp_path)
+    v = lake_vars(tmp_path, env, False) | {f"{SP}lake_textfile_dir": bad}
+    r = run(tmp_path, "main", v, env)
+    assert r.returncode != 0 and "absolute path or empty" in r.stdout
 
 
 def test_the_switch_is_refused_while_the_results_group_is_root(tmp_path):

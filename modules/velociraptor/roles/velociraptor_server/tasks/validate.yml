@@ -57,6 +57,15 @@
   when: velociraptor_server_lake_enabled | bool
   tags: [health, backup, restore, export, upgrade, readiness]
 
+# also when the sender is off: its removal deletes a file there
+- name: Validate the lake sender's metrics directory
+  ansible.builtin.assert:
+    that: >-
+      velociraptor_server_lake_textfile_dir == ''
+      or velociraptor_server_lake_textfile_dir is match('^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+)+\Z')
+    fail_msg: "velociraptor lake: velociraptor_server_lake_textfile_dir is an absolute path or empty"
+  tags: [health, backup, restore, export, upgrade, readiness]
+
 # The allow-list is the hunt principal's whole authority: it is read and judged here, before
 # anything is rendered or granted. The principal holds exactly the catalog's permissions, which
 # must be inside the grantable set, and no artifact may need a permission the principal lacks.
