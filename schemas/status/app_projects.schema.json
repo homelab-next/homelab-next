@@ -19,6 +19,271 @@
     "decisions"
   ],
   "properties": {
+    "questions": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "about",
+          "about_in",
+          "since",
+          "age_days",
+          "kind",
+          "kind_said",
+          "ask",
+          "why",
+          "facts",
+          "holds",
+          "options",
+          "pick",
+          "how",
+          "state",
+          "answer",
+          "result",
+          "partly_unread"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Never shown alone."
+          },
+          "about": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What it is about, in words."
+          },
+          "about_in": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "description": "The project the step belongs to."
+          },
+          "since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "age_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "kind": {
+            "enum": [
+              "decide",
+              "tell",
+              "do",
+              null
+            ]
+          },
+          "kind_said": {
+            "type": "string",
+            "minLength": 1
+          },
+          "ask": {
+            "type": "string",
+            "minLength": 1
+          },
+          "why": {
+            "type": "string"
+          },
+          "facts": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "description": "Name and value: the only place for a host name."
+          },
+          "holds": {
+            "type": "string"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "label",
+                "then",
+                "hard_to_undo"
+              ],
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "then": {
+                  "type": "string"
+                },
+                "hard_to_undo": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "pick": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "required": [
+              "option",
+              "because"
+            ],
+            "properties": {
+              "option": {
+                "type": "string",
+                "minLength": 1
+              },
+              "because": {
+                "type": "string"
+              }
+            }
+          },
+          "how": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "state": {
+            "const": "open"
+          },
+          "answer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1
+          },
+          "result": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1
+          },
+          "partly_unread": {
+            "type": "boolean",
+            "description": "Part of the entry could not be read."
+          }
+        }
+      },
+      "description": "Every open question, the longest waiting first. These five fields are absent where the hub is given no questions.yml; null with questions_why: it cannot be read."
+    },
+    "questions_why": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "questions_unread": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0,
+      "description": "Entries of the file that could not be read."
+    },
+    "question_counts": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "open",
+        "decide",
+        "tell",
+        "do",
+        "no_question"
+      ],
+      "properties": {
+        "open": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "decide": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tell": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "do": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "no_question": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      }
+    },
+    "no_question": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "description": "Open cards and steps that wait on the operator with no question written; null: the board cannot be read.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "short",
+          "in",
+          "parked",
+          "project"
+        ],
+        "properties": {
+          "short": {
+            "type": "string",
+            "minLength": 1
+          },
+          "in": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1
+          },
+          "parked": {
+            "type": "boolean"
+          },
+          "project": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1
+          }
+        }
+      }
+    },
     "schema": {
       "const": "homelabnext.app_projects/1"
     },
@@ -179,6 +444,8 @@
                 "done": {
                   "type": "boolean"
                 },
+                "question": {"type": "string", "minLength": 1},
+                "no_question": {"const": true},
                 "date": {
                   "type": [
                     "string",
@@ -200,6 +467,8 @@
             },
             "description": "The design decisions its card names."
           },
+          "questions": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}, "description": "The open questions of this card and its open steps."},
+          "no_question": {"const": true, "description": "It waits on the operator and no question is written."},
           "href": {
             "type": "string",
             "minLength": 1,
@@ -280,6 +549,8 @@
               null
             ]
           },
+          "questions": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}, "description": "The open questions of this card and its open steps."},
+          "no_question": {"const": true, "description": "It waits on the operator and no question is written."},
           "href": {
             "type": "string",
             "minLength": 1,

@@ -492,7 +492,7 @@ def test_a_reason_not_sent_after_the_person_left_is_said_where_they_are(lab):
         before, ["click", "Rotate keys"], *SAID_DENY, ["type", ["note", "mine"]], ["answers", slow],
         ["click", DENY], "back", ["tick", 2000], url="/app/requests",
     )  # fmt: skip
-    assert seen["h1"] == ["Approvals"] and posted(seen) == []
+    assert seen["h1"] == ["Decide"] and posted(seen) == []
     assert "Nothing was sent" in seen["view"]
     assert [AT_REQUEST, "Open the request"] in seen["links"]
 
@@ -633,7 +633,7 @@ def test_each_request_has_its_own_notice_with_its_title(lab):
 def test_a_notice_goes_once_it_was_on_a_view_long_enough_and_the_view_is_left(lab, stayed, there):
     before = rated(lab)
     seen = one(
-        *refused_at_send(before), "back", ["tick", stayed], ["click", "More"], ["click", "Approvals"],
+        *refused_at_send(before), "back", ["tick", stayed], ["click", "More"], ["click", "Decide"],
         url="/app/requests",
     )  # fmt: skip
     assert (NOTHING in seen["view"]) is there

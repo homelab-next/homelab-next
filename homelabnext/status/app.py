@@ -52,7 +52,7 @@ from .model import iso
 from .send_site import confirm_words
 from .views import REGISTER_PANELS
 from .webapp import AppNames
-from .worklist import decisions, open_work
+from .worklist import decisions, open_work, questions
 
 __all__ = ["ROUTES", "AppSite"]
 
@@ -542,6 +542,8 @@ class AppSite:
                 actor = self.hud.actor(client, headers, user)
             if route == HOME:
                 code, said = self._home(document, user, self._sending(client, headers, user), actor)
+                if code == 200:
+                    said |= self._decide(client, headers, user, said["requests"])
             elif route == READING:
                 sending = self._sending(client, headers, user)
                 code, said = self._reading(q, document, user, sending, actor)
@@ -856,6 +858,57 @@ class AppSite:
             "token": self.approvals.token(row["id"], row["digest"], user) if may else None,
         }
 
+    # -- what waits for a decision ----------------------------------------
+    def _decide(
+        self, client: str | None, headers: Any, user: str, requests: int | None
+    ) -> dict[str, Any]:
+        """Questions and requests together, for the number on Now; nothing for a hub that is
+        given no ``questions.yml``.  A count that could not be taken is null, and so is the sum."""
+        if self.registers is None:
+            return {}
+        try:
+            found = self.registers.questions()
+        except R.RegisterError:
+            count, unread = None, True
+        else:
+            if found is None:
+                return {}
+            count, unread = sum(q["state"] == "open" for q in found[0]), bool(found[1])
+        may = self.approvals is not None and self.approvals.may_decide(client, headers, user)
+        asked = None if self.approvals is None else requests
+        total = None
+        if count is not None and not unread and (self.approvals is None or asked is not None):
+            total = count + (asked or 0)
+        parts, lost = [], []
+        for n, one, known in (
+            (count, "question", True),
+            (asked, "request", self.approvals is not None),
+        ):
+            if not known:
+                continue
+            if n is None:
+                lost.append(f"The {one}s could not be counted.")
+            else:
+                parts.append(f"{n} {one}{'' if n == 1 else 's'}")
+        if unread and count is not None:
+            lost.append("Some questions could not be read.")
+        who = "you" if may else "the operator"
+        if total is None:
+            said = "Could not count the decisions"
+        elif not total:
+            said = f"No decision waits for {who}"
+        else:
+            said = f"{'decision waits' if total == 1 else 'decisions wait'} for {who}"
+        joined = " and ".join(parts)
+        if lost:  # each of them is a sentence
+            joined = " ".join([f"{joined}."] * bool(parts) + lost)
+        return {
+            "questions": count,
+            "decide": total,
+            "decide_said": said,
+            "decide_parts": joined,
+        }
+
     # -- the unfinished work ----------------------------------------------
     def _projects(self, can: bool) -> Answer:
         if self.registers is None:
@@ -869,8 +922,10 @@ class AppSite:
             "can_decide": can,
             **decisions(self.registers),
         }
+        asked, board = questions(self.registers)
+        said.update(asked)
         try:
-            return 200, {**said, **open_work(self.registers)}
+            return 200, {**said, **open_work(self.registers, board)}
         except R.RegisterError as exc:  # as the page says it, and no list, not an empty one
             return 200, {**said, "why": f"This register cannot be shown: {exc}"}
 

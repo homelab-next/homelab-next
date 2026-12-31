@@ -42,7 +42,7 @@
   const FEATURES = ofHub("hub-features").split(" ");
   const PARTS = ["requests", "brief", "projects"]; // the views a hub may do without
   const has = (part) => FEATURES.includes(part);
-  const TABS = [["/app", "Now"], ["/app/requests", "Approvals", "requests"], ["/app/lab", "Lab"],
+  const TABS = [["/app", "Now"], ["/app/requests", "Decide", "requests"], ["/app/lab", "Lab"],
     ["/app/projects", "Projects", "projects"], ["/app/more", "More"]]
     .filter(([, , part]) => !part || has(part));
   const DECIDE = "/approvals/decide";
@@ -317,6 +317,7 @@
     if (name === "requests" && query.has("request")) return { name: "request", id: one("request") };
     if (name === "projects" && query.has("project")) return { name: "project", id: one("project") };
     if (name === "projects" && query.has("decision")) return { name: "decision", id: one("decision") };
+    if (name === "projects" && query.has("question")) return { name: "question", id: one("question") };
     if (name === "reading") return { name, source: one("source"), item: one("item") };
     if (name === "group") return { name, id: one("card") };
     return { name };
@@ -328,13 +329,13 @@
   /** The data a view is drawn from, its own first.  A request's text is asked for once (each opening
    *  is a line in the access log); the list then tells whether anything about it changed. */
   function needs(here) {
-    if (here.name === "requests") return [REQUESTS];
+    if (here.name === "requests") return has("projects") && !noQuestions ? [REQUESTS, PROJECTS] : [REQUESTS];
     if (here.name === "request") return held.has(requestData(here.id)) ? [REQUESTS] : [REQUESTS, requestData(here.id)];
     if (here.name === "reading") return [readingData(here.source, here.item), HOME];
     if (here.name === "lab") return [HOME, ...pins.map((p) => readingData(...p))];
     if (here.name === "more") return has("requests") ? [HOME, REQUESTS] : [HOME];
     if (here.name === "brief") return [BRIEF, HOME];
-    if (["projects", "project", "decision"].includes(here.name)) return [PROJECTS, HOME];
+    if (["projects", "project", "decision", "question"].includes(here.name)) return [PROJECTS, HOME];
     return [HOME];
   }
 
@@ -348,6 +349,7 @@
   let nextRound = 0;
   let turnsOld = 0;
   let turnsStale = 0;
+  let noQuestions = false; // the hub gave this person no board: the list of requests stands alone
 
   const clocks = () => [Date.now(), performance.now()];
   // the larger of two clocks: one stops while the phone sleeps, the other can be set back
@@ -431,6 +433,14 @@
     const sending = here.name === "request" && inFlight(here.id);
     const wanted = sending ? [REQUESTS] : needs(here);
     const got = await Promise.all(wanted.map((url) => read(url, mineOnly.signal)));
+    // who may approve need not be allowed to see the board: its questions are then left out
+    const spare = here.name === "requests" ? wanted.indexOf(PROJECTS) : -1;
+    if (spare >= 0 && ["denied", "gone"].includes(got[spare].stop) && mine === round) {
+      noQuestions = true;
+      held.delete(PROJECTS);
+      wanted.splice(spare, 1);
+      got.splice(spare, 1);
+    }
     if (here.name === "request" && !sending && wanted.length === 1 && !got[0].stop && mine === round) {
       const url = requestData(here.id);
       const before = held.get(url);
@@ -465,12 +475,24 @@
     if (left > 0) turnsStale = setTimeout(ask, left); // read again before its Approve goes stale
   }
 
-  /** How many requests wait, for the tab: a number, null for "not known", undefined before any answer. */
-  function waiting() {
-    const counts = [[HOME, "requests"], [REQUESTS, "waiting"]].filter(([url]) => held.has(url))
-      .map(([url, field]) => [ageOf(held.get(url)), held.get(url).doc[field]]).sort((a, b) => a[0] - b[0]);
+  /** A figure of the newest answer that has it: a number, null for "not known" (also when that
+   *  answer is old), undefined where no answer has it. */
+  function figure(places) {
+    const counts = places.filter(([url]) => held.has(url))
+      .map(([url, read]) => [ageOf(held.get(url)), read(held.get(url).doc)])
+      .filter(([, n]) => n !== undefined).sort((a, b) => a[0] - b[0]);
     if (!counts.length) return undefined;
     return counts[0][0] >= OLD_MS ? null : counts[0][1];
+  }
+
+  /** How many requests and questions wait, for the tab: a number, null for "not known", undefined
+   *  before any answer about requests.  A hub without questions has the requests only. */
+  function waiting() {
+    const requests = figure([[HOME, (doc) => doc.requests], [REQUESTS, (doc) => doc.waiting]]);
+    const open = figure([[HOME, (doc) => doc.questions], [PROJECTS, (doc) => (
+      doc.questions_why || doc.questions_unread ? null : doc.question_counts ? doc.question_counts.open : undefined)]]);
+    if (requests === undefined || open === undefined) return requests;
+    return requests === null || open === null ? null : requests + open;
   }
 
   // ---------------------------------------------------------------- deciding
@@ -1817,20 +1839,28 @@
       const read = lastRead(doc.requests_last_read, now);
       const words = n === null && !said.startsWith(NOT_MEASURED) ? [NOT_MEASURED, el("em", "", said)]
         : [n && said.startsWith(n + " ") ? said.slice(String(n).length + 1) : said, read ? el("em", "", read) : null];
-      const hero = !has("requests") ? null : way("/app/requests", "hero" + (n === null ? " dead" : n || doc.notes ? "" : " calm"),
-        el("strong", "", n === null ? "?" : n), " ", el("span", "", words), chevron());
+      // with questions, the hub's sum and its words for both
+      const both = "decide" in doc;
+      const sum = both ? doc.decide : n;
+      const lines = !both ? words : [doc.decide_said, doc.decide_parts ? el("em", "", doc.decide_parts) : null,
+        read ? el("em", "", read) : null];
+      const hero = !has("requests") ? null : way("/app/requests", "hero" + (sum === null ? " dead" : sum || doc.notes ? "" : " calm"),
+        el("strong", "", sum === null ? "?" : sum), " ", el("span", "", lines), chevron());
       return { ...page, age: newest(doc.sources, now), main: [hero, notesLine(doc),
         doc.dismissed_why ? el("div", "say", doc.dismissed_why) : null, goneLine(doc),
         doc.lanes.map((l) => lane(l, now)), dismissedList(doc)] };
     },
 
     requests() {
-      const page = { title: "Approvals", tab: "/app/requests" };
+      const page = { title: "Decide", tab: "/app/requests" };
       const entry = held.get(REQUESTS);
       if (!entry) return { ...page, wait: true, main: waitForIt() };
       const { doc, now } = entry;
+      const asks = questionList();
+      // where there are questions, the requests stand under a heading of their own
+      const titled = (count) => (asks ? keyed("requests", heading("Requests", count)) : null);
       if (!doc.requests) {
-        return { ...page, main: unmeasured(doc.why, doc.last_read && "The approvals service last answered at " + stamp(doc.last_read, now) + ".") };
+        return { ...page, main: [asks, titled("?"), unmeasured(doc.why, doc.last_read && "The approvals service last answered at " + stamp(doc.last_read, now) + ".")] };
       }
       const open = doc.requests.filter((r) => r.approval_state !== "valid");
       const armed = doc.requests.filter((r) => r.approval_state === "valid");
@@ -1851,8 +1881,8 @@
         " could not be read; look at the hub's page. ", out("/approvals", "lnk", "The hub's page")) : null;
       return {
         ...page, age: lastRead(doc.last_read, now), main: [
-          notesLine(doc), unread, open.length > 1 ? chips : null,
-          list.length ? list : unread ? null : el("div", "card", el("div", "t", doc.notes ? "No request waits for a decision" : "Nothing waits for a decision"), el("p", "m", "New requests show up here.")),
+          asks, titled(open.length), notesLine(doc), unread, open.length > 1 ? chips : null,
+          list.length ? list : unread ? null : el("div", "card", el("div", "t", doc.notes || asks ? "No request waits for a decision" : "Nothing waits for a decision"), el("p", "m", "New requests show up here.")),
           cards.size ? holdHow() : null,
           armed.length ? [heading("Approved, waiting to run", armed.length), rows(armed.map(waits))] : null],
       };
@@ -1971,7 +2001,7 @@
       const undecided = (doc.decisions || []).filter((d) => d.open);
       const all = [...doc.projects, ...doc.tasks, ...undecided];
       const keeps = {
-        all: () => true, turn: (x) => (x.waits_on === "operator" && x.held !== "parked") || x.status === "proposed",
+        all: () => true, turn: (x) => ((x.waits_on === "operator" || x.questions) && x.held !== "parked") || x.status === "proposed",
         rest: (x) => Boolean(x.not_moving), decisions: (x) => undecided.includes(x),
       };
       const labels = { all: "All", turn: TURNS.operator(doc)[0].slice(2), rest: "Not moving", decisions: "Decisions" };
@@ -1985,18 +2015,22 @@
       const tasks = doc.tasks.filter(keeps[work]);
       const decisions = undecided.filter(keeps[work]);
       const unread = short(work);
-      const unsaid = work === "turn" ? [...doc.projects, ...doc.tasks].filter((x) => x.held !== "parked" && x.next !== null && !x.waits_on).length : 0;
+      const unsaid = work === "turn" ? [...doc.projects, ...doc.tasks].filter((x) => x.held !== "parked" && x.next !== null && !x.waits_on && !x.questions).length : 0;
       const past = doc.decisions && work === "decisions" ? doc.decisions.length - undecided.length : 0;
       return {
         ...page, age: doc.last_read && "copied " + stamp(doc.last_read, now), main: [
           late, set(el("div", "chips", Object.keys(labels).map(chip)), { role: "group", "aria-label": "Filter the work" }),
           unread ? el("div", "say r", el("b", "", "The decisions could not be read: "), doc.decisions_why) : null,
+          questionsLost(doc),
           unsaid ? el("div", "say", unsaid + (unsaid === 1 ? " other card does" : " other cards do") + " not say whose turn it is. They are under All.") : null,
           projects.length ? [heading("Projects", projects.length), projects.map((p) => keyed(p.id, way(address("/app/projects", { project: p.id }), "card",
             el("div", "two", whose(p, doc), el("span", "m", joined(p.held === "blocked" && "blocked", moved(p)))), el("div", "t", oneLine(p.short)), ...progress(p.done, p.total, "steps done"),
-            p.next ? el("p", "", el("b", "", "Next: "), oneLine(p.steps[p.next - 1].short)) : null)))] : null,
-          tasks.length ? [heading("Single tasks", tasks.length), rows(tasks.map((t) => keyed(t.id, row(out(t.href), oneLine(t.short),
-            joined(whoseWords(t, doc), t.waits_for, t.held === "blocked" && "blocked", t.priority && t.priority + " priority")))))] : null,
+            p.questions ? el("p", "", el("b", "", "Question: "), oneLine(questionOf(doc, p.questions[0]).ask))
+              : p.next ? el("p", "", el("b", "", "Next: "), oneLine(p.steps[p.next - 1].short)) : null,
+            p.no_question && !p.questions ? el("p", "m", NO_QUESTION) : null)))] : null,
+          tasks.length ? [heading("Single tasks", tasks.length), rows(tasks.map((t) => keyed(t.id, row(t.questions ? way(questionAt(t.questions[0]), "") : out(t.href), oneLine(t.short),
+            joined(whoseWords(t, doc), t.questions && "Question: " + oneLine(questionOf(doc, t.questions[0]).ask), t.no_question && NO_QUESTION,
+              t.waits_for, t.held === "blocked" && "blocked", t.priority && t.priority + " priority")))))] : null,
           decisions.length ? [heading("Decisions", decisions.length), decisionRows(decisions, doc)] : null,
           past ? el("p", "m gap", past + (past === 1 ? " other is" : " others are") + " built, need nothing built, or were replaced or turned down.") : null,
           projects.length || tasks.length || decisions.length || unread ? null : el("div", "card", el("div", "t", all.length ? "Nothing here" : "No unfinished work on the board")),
@@ -2021,17 +2055,49 @@
       const open = p.steps.filter((s) => !s.done);
       const rests = (doc.decisions || []).filter((d) => p.decisions.includes(d.number));
       const step = (s) => keyed(s.n, el("li", s.done ? "dn" : s.n === p.next ? "nx" : "", el("span", "", oneLine(s.short)),
-        el("span", "m", s.done ? "Done" + (s.date ? " " + s.date : "") : s.n === p.next ? "Next" : "Later")));
+        el("span", "m", s.done ? "Done" + (s.date ? " " + s.date : "") : s.question ? "A question waits"
+          : joined(s.n === p.next ? "Next" : "Later", s.no_question && NO_QUESTION))));
       return {
         ...page, age: doc.last_read && "copied " + stamp(doc.last_read, now), main: [
           late, whose(p, doc), el("h2", "t top", oneLine(p.short)), p.title ? el("p", "m", oneLine(p.title)) : null,
           el("div", "card", progress(p.done, p.total, "steps done"), el("p", "m", joined(p.held === "blocked" && "blocked", moved(p)))),
           p.waits_for ? el("div", "say", el("b", "", "Waits for: "), oneLine(p.waits_for)) : null,
+          (p.questions || []).map((id) => questionCard(questionOf(doc, id))), questionsLost(doc),
           open.length ? [heading("Still to do", open.length), el("ol", "steps", open.map(step))] : null,
           done.length ? el("details", "fold", el("summary", "", "Done (" + done.length + ")"), el("ol", "steps", done.map(step))) : null,
           rests.length ? [heading("Decisions it names", rests.length), decisionRows(rests, doc)] : null,
           p.decisions.length && doc.decisions_why ? [heading("Decisions it names", p.decisions.length), unmeasured(doc.decisions_why)] : null,
           rows(row(out(p.href), "The full card", "Notes and results of every step, on the website"))],
+      };
+    },
+
+    question(here) {
+      const at = has("requests") ? "/app/requests" : "/app/projects";
+      const page = { title: "Question", tab: at, back: at };
+      const entry = held.get(PROJECTS);
+      if (!entry) return { ...page, wait: true, main: waitForIt() };
+      const { doc, now } = entry;
+      const late = doc.stale ? el("div", "say r", doc.stale) : null;
+      if (!doc.questions) return { ...page, main: [late, unmeasured(doc.questions_why || doc.why || "This hub is given no questions.")] };
+      const q = questionOf(doc, here.id);
+      if (!q.ask) {
+        return { ...page, main: [late, el("div", "card", el("div", "t", "Not on the list of open questions"),
+          el("p", "m", "It may be answered or withdrawn.")), way(at, "btn wide", "Back to the list")] };
+      }
+      const picked = (o) => (q.pick && q.pick.option === o.label
+        ? el("p", "", el("b", "", "The lab would pick this: "), q.pick.because) : null);
+      return {
+        ...page, age: doc.last_read && "copied " + stamp(doc.last_read, now), main: [
+          late, el("p", "m", joined(aboutWords(q), sinceWords(q), q.kind_said)), el("h2", "t top", oneLine(q.ask)),
+          q.partly_unread ? el("div", "say r", "Part of this question could not be read.") : null,
+          q.why ? el("p", "", q.why) : null,
+          q.facts.length ? el("div", "card", el("dl", "", q.facts.map(([name, value]) => [el("dt", "", oneLine(name)), el("dd", "", el("code", "", oneLine(value)))]))) : null,
+          q.holds ? el("p", "gap", el("b", "", "Waits for it: "), q.holds) : null,
+          q.how.length ? [heading("How to do it"), el("ol", "steps", q.how.map((said, n) => keyed(n, el("li", "", el("span", "", said)))))] : null,
+          q.options.length ? [heading("Options", q.options.length), q.options.map((o) => keyed(o.label, el("div", "card",
+            el("div", "t", oneLine(o.label)), o.hard_to_undo ? el("div", "tags", el("span", "tag high", "Hard to undo")) : null,
+            o.then ? el("p", "", o.then) : null, picked(o))))] : null,
+          el("div", "say", "Answering here comes later. For now, answer in the chat.")],
       };
     },
 
@@ -2220,9 +2286,38 @@
     parked: () => ["\u25cb Parked", "unknown"],
     ended: () => ["\u25cb Every step is done; the card is still open", "unknown"],
   };
-  const turnOf = (x, doc) => (x.held === "parked" ? TURNS.parked : x.next === null ? TURNS.ended : from(TURNS, x.waits_on, TURNS.none))(doc);
+  const turnOf = (x, doc) => (x.held === "parked" ? TURNS.parked : x.questions ? TURNS.operator
+    : x.next === null ? TURNS.ended : from(TURNS, x.waits_on, TURNS.none))(doc);
   const whose = (x, doc) => tag(...turnOf(x, doc));
   const whoseWords = (x, doc) => turnOf(x, doc)[0].slice(2);
+  // the questions to the owner: words of the hub, read only
+  const NO_QUESTION = "No question is written yet";
+  const questionAt = (id) => address("/app/projects", { question: id });
+  const questionOf = (doc, id) => (doc.questions || []).find((q) => q.id === id) || { id };
+  const aboutWords = (q) => joined("About: " + oneLine(q.about), q.about_in && "part of " + oneLine(q.about_in));
+  const sinceWords = (q) => (!q.since ? "not known since when" : "asked " + q.since + (q.age_days === null ? ""
+    : q.age_days === 0 ? " (today)" : q.age_days === 1 ? " (yesterday)" : " (" + q.age_days + " days ago)"));
+  const questionCard = (q) => keyed(q.id, way(questionAt(q.id), "card", el("span", "m", joined(q.kind_said, sinceWords(q))),
+    el("div", "t", oneLine(q.ask)), el("p", "m", aboutWords(q))));
+  const questionsLost = (doc) => [doc.questions_why ? keyed("lost", el("div", "say r", el("b", "", "The questions could not be read: "), doc.questions_why)) : null,
+    doc.questions_unread ? keyed("unread", el("div", "say r", "Questions that could not be read: " + doc.questions_unread + ".")) : null];
+
+  /** The questions on the list of what waits, or null on a hub that is given none. */
+  function questionList() {
+    const entry = held.get(PROJECTS);
+    if (!entry || (!entry.doc.questions && !entry.doc.questions_why)) return null;
+    const { doc } = entry;
+    const owed = doc.no_question || [];
+    const list = doc.questions || [];
+    return [doc.stale ? keyed("late", el("div", "say r", doc.stale)) : null,
+      keyed("questions", heading("Questions", doc.questions ? list.length : "?")), questionsLost(doc),
+      list.map(questionCard),
+      doc.questions && !list.length && !doc.questions_unread ? keyed("none", el("div", "card", el("div", "t", "No open question"))) : null,
+      owed.length ? [keyed("owed", heading(NO_QUESTION, owed.length)), keyed("owedrows", rows(owed.map((u, n) => keyed(n, row(
+        u.project ? way(address("/app/projects", { project: u.project }), "") : out("/kanban", ""),
+        oneLine(u.short), joined(u.in && "part of " + oneLine(u.in), u.parked && "parked"))))))] : null];
+  }
+
   const moved = (p) => (!p.done ? "no step done yet" : p.idle_days === null ? "not known when it last moved"
     : p.idle_days === 0 ? "moved today" : p.idle_days === 1 ? "moved yesterday" : "last moved " + p.idle_days + " days ago");
   const progress = (done, total, what) => [picture({ viewBox: "0 0 100 1", preserveAspectRatio: "none", class: "prog" },
