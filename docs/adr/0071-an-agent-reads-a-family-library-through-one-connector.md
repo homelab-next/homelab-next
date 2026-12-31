@@ -1,8 +1,8 @@
 ---
 summary: A family library reaches an agent through one read-only connector, from a pinned copy, with a tool list; its texts are advice only.
-summary_of: outline:sha256:1b4b32a909adc22e
+summary_of: outline:sha256:5a3c55e2b46e3abc
 build: partly
-build_done: 1
+build_done: 3
 build_total: 4
 ---
 # ADR-0071: An agent reads a family library through one connector
@@ -30,13 +30,13 @@ by a person.
 5. **A grant per agent.** The site's operator grants each agent the server. Building it grants
    nothing.
 
-### Status of the build (2026-12-29)
+### Status of the build (2026-12-31)
 
 | Step | State | What shows it works |
 |---|---|---|
 | 1. The connector | Built: [`hnx library mcp`](../mcp-library.md) | tests on a made-up library; HUNT's own server, from a copy, listed and answered four tools through it |
-| 2. HUNT for one agent on a site | Not built | that agent's call in the log |
-| 3. The other libraries in turn | Not built | each one's `--check` and first call |
+| 2. HUNT for one agent on a site | Built: one site's hunting agent has it since 2026-12-30 | that agent's calls in the log: the list and two parts of a plan, all answered; its finding says how the plan was used |
+| 3. The other libraries in turn | Built: CLEAR, HARDEN and ASSESS serve on the same site; no agent has them yet | each one's `--check` and first call, made by the site's operator account |
 | 4. A review after a week | Not built | what the agents asked and what came of it |
 
 ## Consequences
