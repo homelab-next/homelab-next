@@ -86,7 +86,7 @@ and restore of the module are unchanged and remain the whole copy.
 The upstream image keeps the Debian packages of the day it was built, and unpacks Brotli-packed answers
 from foreign sites with a Brotli older than the fixes for CVE-2026-111497. `image/Dockerfile` builds the
 same upstream image (same reference and digest) with every installed Debian package upgraded, and
-`brotli`, `certifi`, `PyJWT`, `GitPython`, `pillow`, `Authlib` and the new `joserfc` it needs (exact
+`pip`, `brotli`, `certifi`, `PyJWT`, `GitPython`, `pillow`, `Authlib` and the new `joserfc` it needs (exact
 versions, wheels by sha256; some pass the upstream's `==` pins). The application, user, entrypoint,
 command and ports are the upstream's. The four application containers share it; the front, database and
 broker are unchanged. With the upstream pin the role works as before.

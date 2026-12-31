@@ -64,9 +64,8 @@ class Python(Image):
         self.brotli = self.args.get("BROTLI_DEB_VERSION", "")
 
     def wheels(self) -> dict[str, tuple[str, str]]:
-        named = {n: n.upper() for n in [*self.names, *self.new]} | (
-            {"authlib": "ALIB"} if "authlib" in self.names else {}
-        )
+        named = {n: n.upper() for n in [*self.names, *self.new]}
+        named |= {n: a for n, a in {"authlib": "ALIB", "pip": "INSTALLER"}.items() if n in named}
         return {n: (self.args[f"{a}_VERSION"], self.args[f"{a}_SHA256"]) for n, a in named.items()}
 
 
@@ -77,7 +76,7 @@ PHP = [
 PYTHON = [
     Python(
         provider("enrichment"),
-        ["brotli", "certifi", "pyjwt", "gitpython", "pillow", "authlib"],
+        ["brotli", "certifi", "pip", "pyjwt", "gitpython", "pillow", "authlib"],
         "/usr/local/bin/python3",
         new=["joserfc"],
     ),
@@ -370,6 +369,9 @@ def test_the_new_driver_is_moved_and_the_removed_libraries_stay_removed(tmp_path
     assert f"mv /usr/bin/chromedriver {driver}" in done
     assert f"chown flaresolverr:flaresolverr {driver}" in done
     assert any(d.startswith("rm -f /usr/lib/x86_64-linux-gnu/libmfxhw") for d in done)
+    gone = next(d for d in done if d.startswith("rm -r "))  # not -f: a path that moved is an error
+    for part in ("linux", "macos", "windows", "selenium-manager.cdx.json"):
+        assert f"/selenium/webdriver/common/{part}" in gone
     assert "options.add_argument('about:blank')" in (tmp_path / "utils.py").read_text()
 
 

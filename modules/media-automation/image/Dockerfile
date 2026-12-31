@@ -25,7 +25,9 @@ USER root
 # The upgrade can put back what the upstream removes or moves: the hardware decoding libraries are
 # removed again, and the new driver is moved to /app/chromedriver, which the application drives (it
 # patches that file at run time, so it belongs to the application's user). The browser and the driver
-# must then be the same version.
+# must then be the same version. Selenium's own download helper goes: it is only asked when no driver is
+# named, the application names one always, and it is a program built with an old zip library
+# (CVE-2026-115905).
 RUN set -eu; \
     export DEBIAN_FRONTEND=noninteractive; \
     app=/usr/local/bin/python3; \
@@ -62,6 +64,9 @@ RUN set -eu; \
       have=$("$app" -I -c 'import importlib.metadata as m, sys; print(m.version(sys.argv[1]))' "${want%%==*}"); \
       [ "$have" = "${want#*==}" ] || { echo "${want%%==*} is $have, not ${want#*==}"; exit 1; }; \
     done < /tmp/wheels.txt; \
+    helper=/usr/local/lib/python3.11/site-packages/selenium/webdriver/common; \
+    rm -r "$helper/linux" "$helper/macos" "$helper/windows" "$helper/selenium-manager.cdx.json" \
+      "$helper/selenium-manager-THIRD-PARTY-NOTICES.txt"; \
     "$app" -I -c 'import certifi'; \
     dists > /tmp/dists.after; \
     cmp /tmp/dists.before /tmp/dists.after || { echo "a Python distribution other than the named ones changed, appeared or went"; exit 1; }; \
