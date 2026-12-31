@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/homelab-next/homelab-next/orchestrator/internal/accept"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/metrics"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/queue"
 )
@@ -30,21 +31,26 @@ type toolCount struct {
 	runs, withError int
 }
 
+type checkedCount struct{ runs, rejected int }
+
 // toolRuns answers, per agent and tool, how many finished runs called it and in how many a call
 // of it did not end ok. It counts from the store, so a restart keeps the numbers.
 type toolRuns struct {
 	read func(since time.Time, limit int, each func(agent, entries string)) error
 	// prompts gives each agent's largest prompt of one model call; nil: not written
 	prompts func(since time.Time, limit int) (map[string]int, error)
-	now     func() time.Time
-	logf    func(format string, a ...any)
+	// acceptances gives each run's stored acceptance record; nil: not written
+	acceptances func(since time.Time, limit int, each func(agent, record string)) error
+	now         func() time.Time
+	logf        func(format string, a ...any)
 
 	mu      sync.Mutex
 	at      time.Time // of the last read; zero before the first
 	counts  []toolCount
 	leftOut int
-	largest map[string]int // by agent
-	failed  string         // the last read's error, "" when it worked
+	largest map[string]int          // by agent
+	checked map[string]checkedCount // by agent
+	failed  string                  // the last read's error, "" when it worked
 }
 
 func (t *toolRuns) write(m *metrics.Writer) {
@@ -54,7 +60,7 @@ func (t *toolRuns) write(m *metrics.Writer) {
 		t.at = now
 		t.refresh(now)
 	}
-	m.Family(metrics.Name("agent_tool_runs_read_ok"), "gauge", "Whether the last read of the runs' tool calls and prompt sizes from the store worked (1) or not (0); at 0 the agent_tool_runs and agent_prompt_tokens_max gauges are not written.")
+	m.Family(metrics.Name("agent_tool_runs_read_ok"), "gauge", "Whether the last read of the runs' tool calls, prompt sizes and acceptance records from the store worked (1) or not (0); at 0 the agent_tool_runs, agent_prompt_tokens_max and agent_runs_checked gauges are not written.")
 	m.Sample(metrics.Name("agent_tool_runs_read_ok"), metrics.Bool(t.failed == ""))
 	if t.failed != "" {
 		return
@@ -75,6 +81,15 @@ func (t *toolRuns) write(m *metrics.Writer) {
 	m.Family(metrics.Name("agent_prompt_tokens_max"), "gauge", "The largest prompt of one model call, cached input included, in the agent's finished runs of the last 72 hours (among the newest 5000 jobs of all agents). A run in which a call reported no size is left out.")
 	for _, agent := range slices.Sorted(maps.Keys(t.largest)) {
 		m.Sample(metrics.Name("agent_prompt_tokens_max"), float64(t.largest[agent]), metrics.Label{Name: "agent", Value: agent})
+	}
+	agents := slices.Sorted(maps.Keys(t.checked))
+	m.Family(metrics.Name("agent_runs_checked"), "gauge", "The agent's finished runs of the last 72 hours (among the newest 5000 jobs of all agents) that its acceptance contract accepted or rejected, in either mode. A run whose checks could not all be measured is left out.")
+	for _, agent := range agents {
+		m.Sample(metrics.Name("agent_runs_checked"), float64(t.checked[agent].runs), metrics.Label{Name: "agent", Value: agent})
+	}
+	m.Family(metrics.Name("agent_runs_rejected"), "gauge", "Of agent_runs_checked, the runs the contract rejected. In shadow mode a rejected run still ends done, so nothing else shows it.")
+	for _, agent := range agents {
+		m.Sample(metrics.Name("agent_runs_rejected"), float64(t.checked[agent].rejected), metrics.Label{Name: "agent", Value: agent})
 	}
 }
 
@@ -108,11 +123,26 @@ func (t *toolRuns) refresh(now time.Time) {
 	if err == nil && t.prompts != nil {
 		largest, err = t.prompts(now.Add(-toolRunsWindow), toolRunsMaxJobs)
 	}
+	checked := map[string]checkedCount{}
+	if err == nil && t.acceptances != nil {
+		err = t.acceptances(now.Add(-toolRunsWindow), toolRunsMaxJobs, func(agent, record string) {
+			rec, ok := accept.DecodeRecord(record)
+			if !ok || rec.State != accept.StateAccepted && rec.State != accept.StateRejected {
+				return
+			}
+			n := checked[agent]
+			n.runs++
+			if rec.State == accept.StateRejected {
+				n.rejected++
+			}
+			checked[agent] = n
+		})
+	}
 	if err != nil {
 		if err.Error() != t.failed {
-			t.logf("controller: metrics: cannot read the runs' tool calls: %v", err)
+			t.logf("controller: metrics: cannot read the runs' records: %v", err)
 		}
-		t.failed, t.counts, t.leftOut, t.largest = err.Error(), nil, 0, nil
+		t.failed, t.counts, t.leftOut, t.largest, t.checked = err.Error(), nil, 0, nil, nil
 		return
 	}
 	counts := make([]toolCount, 0, len(sets))
@@ -124,5 +154,5 @@ func (t *toolRuns) refresh(now time.Time) {
 			cmp.Compare(a.agent, b.agent), cmp.Compare(a.server, b.server), cmp.Compare(a.tool, b.tool))
 	})
 	t.failed, t.leftOut = "", max(0, len(counts)-toolRunsMaxSets)
-	t.counts, t.largest = counts[:len(counts)-t.leftOut], largest
+	t.counts, t.largest, t.checked = counts[:len(counts)-t.leftOut], largest, checked
 }

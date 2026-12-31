@@ -492,11 +492,15 @@ docs say).
   `hnx_orchestrator_agent_tool_runs_with_error == hnx_orchestrator_agent_tool_runs and hnx_orchestrator_agent_tool_runs >= 3`.
   Both are read from the store, so a restart keeps them: at most every 5 minutes, among the
   newest 5,000 jobs. At most 2,000 label sets, most errors first
-  (`hnx_orchestrator_agent_tool_runs_left_out` counts the rest). A failed read leaves these three out and
+  (`hnx_orchestrator_agent_tool_runs_left_out` counts the rest). A failed read leaves all of these out and
   sets `hnx_orchestrator_agent_tool_runs_read_ok` to 0.
   `hnx_orchestrator_agent_prompt_tokens_max{agent}`, read with them, is the largest prompt of one model
   call (cached input included) in those runs: compare it with the model's context window to see an agent
   outgrow it before a run fails as `ContextExceeded`. Runs with a call of unknown size are left out.
+  `hnx_orchestrator_agent_runs_checked{agent}` and `..._runs_rejected`, read with them, count those runs that
+  the agent's acceptance contract decided and rejected. A contract in shadow mode only records: its
+  rejected run ends `done`, also one skipped because the job was still running, so an invariant has to
+  read these two.
 * **Events**: with `orchestration_events_forwarder_url` the controller emits
   `homelabnext.agent.job.finished` and `agent.job.failed` (and `agent.job.accepted` / `.rejected` for a run with an acceptance contract) through its durable outbox, source
   `svc:<instance>` ([orchestration telemetry](../../docs/orchestration-telemetry.md)). The bearer
