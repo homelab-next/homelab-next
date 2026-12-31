@@ -556,20 +556,21 @@ func TestScheduler_AnswerIsBounded(t *testing.T) {
 	}
 }
 
-// The stored reason and the log carry the pool's bounded reason behind the class, never the whole
-// text of the failure, which can quote a session.
+// The stored reason and the log carry the pool's bounded reason behind the class: the start and the end of the failure's
+// text, never the whole of it, which can quote a session.
 func TestScheduler_ReasonIsBoundedAndNeverTheErrorText(t *testing.T) {
-	tail := "TAIL-OF-THE-SESSION-OUTPUT"
-	run := runnertest.New(runnertest.Fail(runner.TurnFailed, strings.Repeat("x", 2000)+tail))
+	middle := "MIDDLE-OF-THE-SESSION-OUTPUT"
+	run := runnertest.New(runnertest.Fail(runner.TurnFailed, strings.Repeat("x", 1000)+middle+strings.Repeat("x", 1000)+"the error"))
 	r := newRig(t, rigOptions{runner: run})
 	r.submit("run-1", defaultProfile)
 	r.tick()
 	j := r.job("run-1")
-	if strings.Contains(j.LocalFailedReason, tail) || len(j.LocalFailedReason) > 600 || !strings.HasPrefix(j.LocalFailedReason, "handler-error: ") {
+	if strings.Contains(j.LocalFailedReason, middle) || len(j.LocalFailedReason) > 600 || !strings.HasPrefix(j.LocalFailedReason, "handler-error: ") ||
+		!strings.HasSuffix(j.LocalFailedReason, "the error") {
 		t.Fatalf("reason (%d bytes) = %.80q", len(j.LocalFailedReason), j.LocalFailedReason)
 	}
 	for _, l := range r.log.all() {
-		if strings.Contains(l, tail) {
+		if strings.Contains(l, middle) {
 			t.Fatalf("the log quotes the failure's whole text: %.120q", l)
 		}
 	}

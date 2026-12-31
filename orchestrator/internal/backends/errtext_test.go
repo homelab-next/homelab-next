@@ -17,10 +17,10 @@ import (
 // on an error's text or a session's output, or imports regexp (package errtext). The scrape package
 // it reads metrics with is held to the same.
 //
-// The pool's own sinks, each of which only bounds, logs or keeps the text: headSnippet (bounds an
+// The pool's own sinks, each of which only bounds, logs or keeps the text: headSnippet and bothEnds (bound an
 // excerpt), logf (the log), setHealth (keeps a health record's reason for the admin view), and
 // CheckAnswer, the runner's own answer check (a runner reads its output; the pool does not).
-var poolSinks = errtext.Options{Sinks: []string{"headSnippet", ".logf", ".setHealth", ".CheckAnswer"}}
+var poolSinks = errtext.Options{Sinks: []string{"headSnippet", "bothEnds", ".logf", ".setHealth", ".CheckAnswer"}}
 
 func TestTheCoreReadsNoErrorText(t *testing.T) {
 	for _, dir := range []string{".", "../scrape"} {
