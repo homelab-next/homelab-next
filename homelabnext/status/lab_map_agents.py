@@ -168,6 +168,7 @@ class Agent:
     own: str = ""  # its own words for exactly that call
     words: str = ""  # the layout's words for that call's tool
     over: str = ""  # "Finished ... ago" or "Failed ... ago" once its session is over
+    session: str = ""
 
     @property
     def doing(self) -> str:
@@ -254,6 +255,7 @@ def read(
             agent = Agent(name)
             roster.extra.append(agent)
         agent.reported = True
+        agent.session = s["session_id"]
         agent.state = s["state"]
         agent.working = s["state"] == "working"
         agent.started = parse_iso(s["first_seen"])

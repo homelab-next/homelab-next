@@ -49,6 +49,17 @@ UNDO = "/item/undo"
 VIEW_DISMISS = "item-dismiss"
 VIEW_UNDO = "item-undo"
 MAX_FORM_BYTES = 2048
+#: the most other cards one Dismiss names beside its own (the start page's folded card), and the
+#: fields that name them: ``<occurrence>|<seen>|<token>``, each as a Dismiss of that card alone
+MAX_ALSO = 12
+ALSO = tuple(f"also{n}" for n in range(1, MAX_ALSO + 1))
+MAX_DISMISS_BYTES = MAX_FORM_BYTES + MAX_ALSO * 256  # a field of these is under 200 bytes
+#: the start page asks why: its word (which goes to the access log) to (the label, the choice)
+REASONS: dict[str, tuple[str, str]] = {
+    "known": ("Known, leave it", "worse"),
+    "fixed": ("Fixed", "1d"),
+    "not-a-problem": ("Not a problem", "worse"),
+}
 #: no dismissal is for good (ADR-0065: it ends by itself after seven days at most)
 LONGEST_S = 7 * 86400
 #: choice to how long it lasts at most, in seconds, and its words
@@ -457,6 +468,11 @@ class DismissSite:
             out["seen"] = handle.seen
         return out
 
+    def also_value(self, handle: Handle, user: str) -> str:
+        """What a field of :data:`ALSO` holds for one more card: all that a Dismiss of that card
+        alone would name it by."""
+        return f"{handle.occurrence}|{handle.seen}|{self.token(DISMISS, handle, user)}"
+
     def _hidden(self, route: str, handle: Handle, user: str, back: str) -> str:
         fields = {**self.fields(route, handle, user), "back": back}
         return "".join(
@@ -509,17 +525,28 @@ class DismissSite:
         gate = self.approvals.door()
         attempt = gate.attempt(client, headers, item=None)
         fields = {"token", "item", "occurrence", "back"}
+        choice: set[str] = set()
+        extra: set[str] = set()
         if route == DISMISS:
-            fields |= {"seen", "how"}
+            fields.add("seen")
+            choice = {"how", "why"}  # one of the two
+            extra = set(ALSO)
         f = attempt.form(
             name,
             read_body,
-            max_bytes=MAX_FORM_BYTES,
-            fields=frozenset(fields),
+            max_bytes=MAX_DISMISS_BYTES if route == DISMISS else MAX_FORM_BYTES,
+            fields=frozenset(fields | choice | extra),
             required=frozenset(fields),
         )
         if not isinstance(f, dict):
             return f
+        if choice and len(choice & f.keys()) != 1:
+            return attempt.refuse(400, name, "missing form fields")
+        why = f.get("why", "")
+        if "why" in f:
+            if why not in REASONS:
+                return attempt.refuse(400, name, "not one of the choices")
+            f["how"] = REASONS[why][1]
         user, card = attempt.user, f["item"]
         if not (_ID_RE.fullmatch(card) and _OCCURRENCE_RE.fullmatch(f["occurrence"])):
             return attempt.refuse(400, name, "malformed item")
@@ -532,10 +559,29 @@ class DismissSite:
         seen = f"{card}/{handle.seen}" if route == DISMISS else card
         if not gate.item_token_ok(f["token"], route, seen, handle.occurrence, user):
             return attempt.refuse(403, name, door.STALE_FORM)
+        also: dict[str, Handle] = {}  # by card: every one is checked before anything is written
+        for field_ in (x for x in ALSO if x in f):
+            parts = f[field_].split("|")
+            if not (
+                f["back"] == "home"
+                and len(parts) == 3
+                and _OCCURRENCE_RE.fullmatch(parts[0])
+                and _ID_RE.fullmatch(parts[1])
+            ):
+                return attempt.refuse(400, name, "malformed item")
+            other = Handle(parts[0].partition(".")[0], parts[0], parts[1])
+            if not gate.item_token_ok(
+                parts[2], route, f"{other.card}/{other.seen}", other.occurrence, user
+            ):
+                return attempt.refuse(403, name, door.STALE_FORM)
+            if other.card != card:
+                also[other.card] = other
         try:
             facts = self.facts(self.hud.context(document()))
             if route == DISMISS:
-                return self._dismiss(attempt, facts, handle, f["how"], f["back"], headers)
+                return self._dismiss(
+                    attempt, facts, handle, f["how"], f["back"], headers, why, list(also.values())
+                )
             return self._undo(attempt, facts, handle, f["back"], headers)
         except StoreError as exc:
             print(f"hnx status serve: dismissals: {exc}", file=sys.stderr)
@@ -559,24 +605,53 @@ class DismissSite:
         how: str,
         back: str,
         headers: Any,
+        why: str = "",
+        also: Sequence[Handle] = (),
     ) -> door.Response:
+        shown = _shown(self.store, facts, attempt.user)
+        done = self._one(attempt, facts, shown, handle, how, back, why)
+        if isinstance(done[0], int):
+            return attempt.refuse(done[0], VIEW_DISMISS, done[1])
+        outcome, key = done
+        for other in also:  # each under the same rules; one that is refused stays
+            attempt.log["item"] = other.card
+            try:
+                got = self._one(attempt, facts, shown, other, how, back, why)
+            except StoreError as exc:  # the first is saved: say what was not
+                print(f"hnx status serve: dismissals: {exc}", file=sys.stderr)
+                got = (503, "that could not be saved")
+            if isinstance(got[0], int):
+                attempt.refuse(got[0], VIEW_DISMISS, got[1])
+        return self._back(headers, outcome, handle.card, key)
+
+    def _one(
+        self,
+        attempt: door.Attempt,
+        facts: Facts,
+        shown: Shown,
+        handle: Handle,
+        how: str,
+        back: str,
+        why: str,
+    ) -> tuple[Any, str]:
+        """One card dismissed: ``(outcome, reading key or "")``, else ``(code, why not)`` with
+        nothing written."""
         user = attempt.user
         found = self._find(facts, handle.card, back)
         if found is None:
-            return attempt.refuse(404, VIEW_DISMISS, "this is not on the list any more, reload")
+            return 404, "this is not on the list any more, reload"
         of, key = found
-        shown = _shown(self.store, facts, user)
         covered = shown.covered
         if not facts.dismissable(of):
-            return attempt.refuse(403, VIEW_DISMISS, "this one has no Dismiss")
+            return 403, "this one has no Dismiss"
         current = shown.handle(facts, handle.card, of)
         if (current.occurrence, current.seen) != (handle.occurrence, handle.seen):
-            return attempt.refuse(409, VIEW_DISMISS, "this changed, reload")
+            return 409, "this changed, reload"
         if all(m in covered and covered[m].how == how for m in of):
             self.approvals.access_log.append(
                 user, VIEW_DISMISS, outcome="already", item=handle.card
             )
-            return self._back(headers, "already", handle.card, key)
+            return "already", key
         things = [t for m in of if (t := facts.thing(m)) is not None]
         marks = {sid: str(s.get("last_ok") or "") for sid, s in facts.sources.items()}
         self.store.dismiss(
@@ -590,8 +665,10 @@ class DismissSite:
             beside=facts.beside(of),
             turns={m: facts.turn(m) for m in of},
         )
-        self.approvals.access_log.append(user, VIEW_DISMISS, outcome="ok", item=handle.card)
-        return self._back(headers, "dismissed", handle.card, key)
+        self.approvals.access_log.append(
+            user, VIEW_DISMISS, outcome="ok", item=handle.card, reason=why
+        )
+        return "dismissed", key
 
     def _undo(
         self, attempt: door.Attempt, facts: Facts, handle: Handle, back: str, headers: Any

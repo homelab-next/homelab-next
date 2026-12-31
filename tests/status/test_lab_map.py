@@ -288,10 +288,38 @@ def test_the_worst_light_wins_and_the_list_says_how_many_more(lab):
     assert "broke (+2 more)" in words(lab.page())
 
 
-def test_unknown_never_looks_healthy_and_outranks_a_warning(lab):
+def test_unknown_never_looks_healthy_and_a_warning_outranks_it(lab):
     lab.healthy()
-    lab.rec("jobs", d("a@data-b", "warn"), d("b@data-b", "unknown"))
+    lab.rec("jobs", d("b@data-b", "unknown"))
     assert lab.lights()["data-b"] == "silent"
+    lab.rec("jobs", d("a@data-b", "warn", "slow"), d("b@data-b", "unknown"))
+    assert lab.lights()["data-b"] == "warning"
+    assert drawn(lab.page(), "data-b") == "warning"
+
+
+def test_a_warning_shows_on_a_machine_that_nothing_measures(lab):
+    lab.healthy()
+    lab.rec("up", d("core-a"), d("node-c"), d("app-01"))  # data-b's measurement is gone
+    lab.rec("jobs", d("a@data-b", "warn", "the clean-up failed"))
+    assert lab.lights()["data-b"] == "warning"
+    assert "1 warning" in words(lab.page()) and "the clean-up failed" in words(lab.page())
+
+
+def test_an_alert_that_names_its_subject_stands_there(places):
+    """``instance`` is the machine that measures; the ``host`` label is what it is about."""
+    item = f"CleanUpFailed:{NET}40:9100"
+    assert places.of("named-alerts", item) == ("data-b",)
+    assert places.of("named-alerts", item, {"host": "node-c"}) == ("node-c",)
+    assert places.of("named-alerts", item, {"host": "stranger"}) == ("data-b",)
+
+
+def test_the_list_of_what_has_no_reading(lab):
+    lab.healthy()
+    lab.rec("up", d("core-a"), d("node-c"), d("app-01"))
+    code, _ctype, body, _headers = lab.site.handle(L.ROUTE, "readings=silent", lab.doc())
+    page = words(body.decode())
+    assert code == 200 and "Without a reading" in page
+    assert "data-b" in page and "No measurement of it reaches the hub" in page
 
 
 def test_every_light_has_its_own_shape():

@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import sys
 import urllib.parse
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -58,6 +59,9 @@ from .views import HUD_SECTIONS, PAGE_PANELS, _selected
 
 HOME = "/"
 LIST = "/hud/list"
+#: with a start page (:mod:`.start_page`): the home page it replaced at ``/``, and every page
+CLASSIC = "/hud/home"
+ALL_PAGES = "/hud/pages"
 #: the named view: the module panels from the full (unreleased) document, for a signed-in viewer
 PANELS = "/hud/panels"
 ROUTES = (LIST,)
@@ -534,6 +538,15 @@ def _send_words(sent: Any) -> str:
 def _step_link(r: Reading, sent: Any) -> str:
     """The way to the confirm step of "Send an agent": opening it sends nothing."""
     return f'<a class="btn" href="{esc(reading_href(r))}&amp;send=1">{_send_words(sent)}</a>'
+
+
+def step_link(i: Item, ctx: Ctx, sent: Any) -> str:
+    """:func:`_step_link` for a card of any kind."""
+    if i.kind == "status":
+        return _step_link(ctx.readings[i.key], sent)
+    opens = i.of[0] if i.kind == "source" else "1"
+    href = f"{LIST}?card={i.id}&send={_q(opens)}"
+    return f'<a class="btn" href="{esc(href)}">{_send_words(sent)}</a>'
 
 
 def pick(
@@ -1171,10 +1184,12 @@ class HudSite:
         self.sender: Any = None
         #: Dismiss and Undo (:class:`.dismiss.DismissSite`), None without the item store
         self.dismissals: Any = None
+        #: what ``/`` shows instead (:class:`.start_page.StartPage`), None: the home page
+        self.start: Any = None
 
-    def context(self, doc: Mapping[str, Any]) -> Ctx:
+    def context(self, doc: Mapping[str, Any], user: str = "") -> Ctx:
         """The reading of the hub a page or a write is made from."""
-        return self._context(doc)
+        return self._context(doc, user)
 
     def actor(self, client: str | None, headers: Any, user: str) -> str | None:
         """``user`` when this request may dismiss, else None."""
@@ -1359,6 +1374,28 @@ class HudSite:
     ) -> Response:
         """``GET /`` for a signed-in viewer (the tier is decided by the caller).  ``actor``: the
         viewer when they may dismiss (:meth:`actor`); ``may_send``: they may send an agent."""
+        note = ""
+        if self.start is not None:
+            try:
+                return self.start.page(query, doc, user, actor=actor, may_send=may_send)
+            except Exception as exc:  # the page it replaced still works
+                print(f"hnx status serve: start page: {type(exc).__name__}: {exc}", file=sys.stderr)
+                note = (
+                    f'<p class="calm">The start page could not be built ({type(exc).__name__}).</p>'
+                )
+        return self.classic(query, doc, user, actor=actor, may_send=may_send, note=note)
+
+    def classic(
+        self,
+        query: str,
+        doc: Mapping[str, Any],
+        user: str,
+        *,
+        actor: str | None = None,
+        may_send: bool = False,
+        note: str = "",
+    ) -> Response:
+        """The home page of :meth:`root` where there is no start page."""
         try:
             main, nav = self._home(doc, actor, _params(query).get("dismissed", ""), may_send, user)
         except Exception as exc:  # the home page must never become a 500
@@ -1366,7 +1403,7 @@ class HudSite:
         html = shell_html(
             doc,
             str(doc.get("title", "Status")),
-            main,
+            note + main,
             nav=nav,
             refresh_s=REFRESH_S,
             body_class="hudp",
@@ -1707,11 +1744,7 @@ class HudSite:
             said = f"<p><b>{esc(sent.said)}</b></p>"
         if sent is None or not sent.offer:
             return said + (f'<p class="muted">{esc(why)}</p>' if why else "")
-        if i.kind == "status":
-            return f"{said}<p>{_step_link(ctx.readings[i.key], sent)}</p>"
-        opens = i.of[0] if i.kind == "source" else "1"
-        href = f"{LIST}?card={i.id}&send={_q(opens)}"
-        return f'{said}<p><a class="btn" href="{esc(href)}">{_send_words(sent)}</a></p>'
+        return f"{said}<p>{step_link(i, ctx, sent)}</p>"
 
     def _running(self, ctx: Ctx, lines: Sequence[tuple[str, str, list[Group]]]) -> str:
         rows = running(ctx.obs)
@@ -1772,6 +1805,10 @@ class HudSite:
         gets the button."""
         if route == PANELS:
             return self.panels(doc)
+        if route == CLASSIC and self.start is not None:
+            return self.classic("", doc, user, actor=actor, may_send=may_send)
+        if route == ALL_PAGES and self.start is not None:
+            return self._all_pages(doc)
         if route != LIST:
             return None
         try:
@@ -1784,6 +1821,17 @@ class HudSite:
         if not headers and f'action="{door.DISPATCH}"' in main:
             headers = dict(_FORM_HEADERS)
         return 200, HTML, html.encode("utf-8", "backslashreplace"), headers
+
+    def _all_pages(self, doc: Mapping[str, Any]) -> Response:
+        """The menu, which names every page, and the home page the start page replaced."""
+        main = (
+            '<div class="hlist"><h2>All pages</h2><p><a href="/">The start page</a></p>'
+            f'<p><a href="{CLASSIC}">The old start page</a></p>'
+            "<p>Every other page is in the menu.</p></div>"
+        )
+        nav = self._nav(doc, "every page")
+        html = shell_html(doc, "All pages", main, nav=nav, body_class="hudp")
+        return 200, HTML, html.encode("utf-8"), {}
 
     def _resolve(
         self, q: Mapping[str, str], ctx: Ctx, doc: Mapping[str, Any], menu
@@ -2185,12 +2233,17 @@ class HudSite:
             out.append(entry("check", "The check", checks, r.item))
         if books and said.get("runbook"):
             out.append(entry("runbook", "Runbook", books, str(said["runbook"])))
+        if there := self.open_there(ctx, r):
+            out.append(Fact("open", "Open it there", there[1], there[0]))
+        return out
+
+    def open_there(self, ctx: Ctx, r: Reading) -> tuple[str, str] | None:
+        """``(address, words)`` of the event of one reading in the product that holds it."""
         there = self.opens.get(r.source)
         ident = str((ctx.details.get(r.key) or {}).get("id") or "")
-        if there and (ident or "{id}" not in there[0]):
-            href = there[0].replace("{id}", _q(ident))
-            out.append(Fact("open", "Open it there", there[1], href))
-        return out
+        if not there or (not ident and "{id}" in there[0]):
+            return None
+        return there[0].replace("{id}", _q(ident)), there[1]
 
     def _row(self, r: Reading, ctx: Ctx, mixed: bool) -> str:
         now = ctx.now

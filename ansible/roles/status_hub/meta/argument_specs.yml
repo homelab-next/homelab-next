@@ -197,6 +197,10 @@ argument_specs:
         type: str
         description: "The layout of the lab map (schemas/status/lab_map) on the controller, copied to <status_hub_config_dir>/lab-map.yml (hnx status serve --lab-map); empty: no page."
         default: ""
+      status_hub_lab_map_start:
+        type: bool
+        description: "The hub's start page over the lab map (hnx status serve --lab-map-start): the signed-in viewer's / shows problem cards, the working agents and the map; the old home page stays at /hud/home. Needs status_hub_lab_map_src."
+        default: false
       status_hub_registers_dir:
         type: path
         description: "A directory of register files (kanban.yml, lessons.yml, runbooks.yml, invariants.yml) the hub serves as pages (hnx status serve --registers); empty: none."

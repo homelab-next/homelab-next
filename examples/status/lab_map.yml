@@ -22,3 +22,14 @@ groups:
       - {name: bus-core, short: bus, programs: [Events]}
       - {name: infer-core, short: models, programs: [Inference, Gateway]}
       - {name: spare-01, planned: true}
+
+# For the start page: a check that only counts what another source lists gets no card of its own
+# while that source has one (one problem, one card).
+# counting_checks:
+#   - {check: invariants/INV-001, counts: metrics-alerts}
+#   - {check: invariants/INV-002, counts: metrics-alerts/UnitFailed}   # only that alarm rule
+# For the start page: cards of these sources about one HOST:PORT are one card while a down target
+# or probe is among them.
+# same_endpoint:
+#   alarms: [metrics-alerts]
+#   targets: [metrics-targets, metrics-probes]
