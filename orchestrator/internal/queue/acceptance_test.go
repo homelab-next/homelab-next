@@ -4,8 +4,11 @@ package queue
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/homelab-next/homelab-next/orchestrator/internal/accept"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/runner"
@@ -134,6 +137,43 @@ func TestAcceptance_UncheckedNeverRejects(t *testing.T) {
 	evs := outboxEvents(t, r.st, "run-1")
 	if evs[EventJobAccepted] != nil || evs[EventJobRejected] != nil {
 		t.Fatalf("events = %v", evs)
+	}
+}
+
+// A second finding beside the run's own rejects a run that was alone, and leaves one that another
+// run of the agent overlapped unchecked, in enforce mode too.
+func TestAcceptance_AnotherRunsFindingRejectsNobody(t *testing.T) {
+	for _, overlapped := range []bool{false, true} {
+		root := t.TempDir()
+		r := acceptRig(t, accept.ModeEnforce, "VERDICT: NO PAGE", root, root)
+		dir := filepath.Join(root, "notes/findings/watcher")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "of-the-other.md"), []byte("---\ntitle: x\n---\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		r.submit("run-1", defaultProfile)
+		if overlapped {
+			other, began := *r.job("run-1"), time.Now()
+			other.RunID, other.IdempotencyKey, other.State, other.StartedAt = "run-0", "", store.StateRunning, &began
+			if err := r.st.CreateJob(&other); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r.tick()
+		j := r.job("run-1")
+		rec, ok := accept.DecodeRecord(j.Acceptance)
+		if !ok {
+			t.Fatalf("record = %q", j.Acceptance)
+		}
+		want, state := accept.StateRejected, store.StateFailed
+		if overlapped {
+			want, state = accept.StateUnchecked, store.StateDone
+		}
+		if rec.State != want || j.State != state {
+			t.Errorf("overlapped %v: %s, job %s %q", overlapped, rec.State, j.State, j.LocalFailedReason)
+		}
 	}
 }
 

@@ -88,8 +88,12 @@ func (sch *Scheduler) verifyAcceptance(job *store.Job, prof *profile.Profile, re
 	if c == nil {
 		return "", accept.Result{}
 	}
+	shared, err := sch.cfg.Store.OverlapsAnotherRun(job.RunID, start)
+	if err != nil {
+		sch.logf("queue: run=%s cannot tell whether another run of the agent was going: %v", job.RunID, err)
+	}
 	r := c.Evaluate(accept.Input{
-		TreeRoot: sch.cfg.TreeRoot, Prefix: prof.FindingsPrefix(job.Shadow), Start: start,
+		TreeRoot: sch.cfg.TreeRoot, Prefix: prof.FindingsPrefix(job.Shadow), Start: start, Shared: shared,
 		Answer: boundText(res.Response, MaxResponseBytes),
 	})
 	if err := sch.cfg.Store.UpdateAcceptance(job.RunID, r.Record().Encode()); err != nil {

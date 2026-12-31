@@ -398,3 +398,28 @@ func TestRowRulesAreClosed(t *testing.T) {
 		t.Error("row_rules on the finding's own fields accepted")
 	}
 }
+
+// Two runs of one agent at the same time see each other's findings: what fails because of that is
+// not this run's fault, and what fails anyway still rejects.
+func TestSharedFindingsAreUncheckedNotRejected(t *testing.T) {
+	other := strings.Replace(goodFinding, "status: findings", "status: odd", 1)
+	for _, tc := range []struct {
+		name, answer string
+		files        map[string]string
+		shared       bool
+		want         string
+		failed       string
+	}{
+		{"two findings, alone", "VERDICT: PAGE", map[string]string{"a.md": goodFinding, "b.md": goodFinding}, false, StateRejected, "finding-written finding-values"},
+		{"two findings, shared", "VERDICT: PAGE", map[string]string{"a.md": goodFinding, "b.md": goodFinding}, true, StateUnchecked, ""},
+		{"the answer still counts", "no verdict", map[string]string{"a.md": goodFinding, "b.md": goodFinding}, true, StateRejected, "verdict-line"},
+		{"none written", "VERDICT: PAGE", nil, true, StateRejected, "finding-written finding-fields finding-values verdict-matches rows"},
+		{"one and it is wrong", "VERDICT: PAGE", map[string]string{"a.md": other}, true, StateRejected, "finding-values"},
+		{"one and it is right", "VERDICT: PAGE", map[string]string{"a.md": goodFinding}, true, StateAccepted, ""},
+	} {
+		r := mustParse(t).Evaluate(Input{TreeRoot: tree(t, tc.files), Prefix: "findings/demo/", Start: time.Now().Add(-time.Minute), Answer: tc.answer, Shared: tc.shared})
+		if r.State != tc.want || strings.Join(r.Failed, " ") != tc.failed {
+			t.Errorf("%s: %s %v (unchecked %v), want %s [%s]", tc.name, r.State, r.Failed, r.Unchecked, tc.want, tc.failed)
+		}
+	}
+}
