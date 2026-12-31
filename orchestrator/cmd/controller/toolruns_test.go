@@ -117,8 +117,11 @@ func TestToolRuns_CountsRunsNotCalls(t *testing.T) {
 	first := scrape(t, &toolRuns{read: st.EachFinishedToolRun, now: time.Now, logf: t.Logf})
 	wantSample(t, first, "agent_tool_runs", "alpha", "md_section", 3)
 	wantSample(t, first, "agent_tool_runs_with_error", "alpha", "md_section", 3)
+	// r1 corrected its call and went on; r2 and r3 never got an answer
+	wantSample(t, first, "agent_tool_runs_without_success", "alpha", "md_section", 2)
 	wantSample(t, first, "agent_tool_runs", "alpha", "search", 1)
 	wantSample(t, first, "agent_tool_runs_with_error", "alpha", "search", 0)
+	wantSample(t, first, "agent_tool_runs_without_success", "alpha", "search", 0)
 	wantSample(t, first, "agent_tool_runs", "beta", "md_section", 1)
 	wantSample(t, first, "agent_tool_runs_with_error", "beta", "md_section", 0)
 	if !strings.Contains(first, metrics.Name("agent_tool_runs_read_ok")+" 1\n") || !strings.Contains(first, metrics.Name("agent_tool_runs_left_out")+" 0\n") {
