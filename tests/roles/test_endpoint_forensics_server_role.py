@@ -618,11 +618,9 @@ def test_the_metrics_directory_adds_the_publishing_and_nothing_else(tmp_path):
                if x not in without[name][1].decode().splitlines()]
         for name in (unit, env_file)
     }  # fmt: skip
-    assert added[env_file] == [
-        f"HNX_VL_PROM_FILE=/run/hnx-{MID}-lake/status/hnx_velociraptor_hunts.prom"
-    ]
+    assert added[env_file] == [f"HNX_VL_PROM_FILE=/run/hnx-{MID}-lake/status/hnx_{MID}_hunts.prom"]
     (publish,) = [x for x in added[unit] if not x.startswith("#")]
-    assert publish.startswith("ExecStopPost=+/usr/bin/sh -c '")
+    assert publish.startswith("ExecStartPost=+/usr/bin/sh -c '")
     assert len(after[unit][1].splitlines()) == len(without[unit][1].splitlines()) + 3
 
     # the command systemd would run, as root: publishes, and is quiet with nothing to publish
@@ -630,11 +628,11 @@ def test_the_metrics_directory_adds_the_publishing_and_nothing_else(tmp_path):
     command = "umask 027; " + command  # the unit's UMask: the exporter must still read the file
     assert subprocess.run(["sh", "-c", command]).returncode == 0
     assert list(textfile.iterdir()) == []
-    source = tmp_path / "data" / "lake" / "hnx_velociraptor_hunts.prom"
+    source = tmp_path / "data" / "lake" / f"hnx_{MID}_hunts.prom"
     source.write_text("x 1\n")
     source.chmod(0o600)
     assert subprocess.run(["sh", "-c", command]).returncode == 0
-    published = textfile / "hnx_velociraptor_hunts.prom"
+    published = textfile / f"hnx_{MID}_hunts.prom"
     assert list(textfile.iterdir()) == [published] and published.read_text() == "x 1\n"
     assert stat.S_IMODE(published.stat().st_mode) == 0o644
 

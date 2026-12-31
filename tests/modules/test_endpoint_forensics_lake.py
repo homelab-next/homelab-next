@@ -823,7 +823,7 @@ def notes(text):
     return sorted(
         x.split('what="')[1].rsplit('"', 1)[0]
         for x in text.splitlines()
-        if x.startswith("hnx_velociraptor_hunt_note{")
+        if x.startswith(f"hnx_{MID}_hunt_note{{")
     )
 
 
@@ -847,7 +847,7 @@ def test_every_kind_is_counted_and_the_quiet_ones_are_named(dirs, lake, per):
     }  # fmt: skip
     assert notes(text) == sorted(f"{per} new {one[k] if per == 1 else k} on web-01" for k in one)
     assert f'hunt_changes{{machine="web-01",kind="start files",change="new"}} {per}\n' in text
-    assert "\nhnx_velociraptor_hunt_changes_timestamp_seconds 1772409600\n" in text
+    assert f"\nhnx_{MID}_hunt_changes_timestamp_seconds 1772409600\n" in text
     assert dirs[1].with_name("hunts.prom").stat().st_mode & 0o777 == 0o644
 
 
