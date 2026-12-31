@@ -4616,7 +4616,7 @@
       "outputs": "the metrics file (query numbers and engine names, never a query or a result)",
       "owner": "platform",
       "path": "modules/searxng/roles/searxng/files/hnx-search-canary",
-      "purpose": "Ask the metasearch a few fixed questions and write how many results lie outside the general encyclopaedias, and which engines refused, as node exporter textfile metrics.",
+      "purpose": "Ask the metasearch a few fixed questions and write how many results lie outside the general encyclopaedias, and which engines refused or gave links without a host, as node exporter textfile metrics.",
       "status": "active",
       "trigger": [
         "role:searxng",

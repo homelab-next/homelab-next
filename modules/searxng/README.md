@@ -102,7 +102,9 @@ is written to the shared last-run record (role `last_run`, `/var/lib/homelabnext
 `<dir>/<instance>-canary.prom`: `searxng_canary_timestamp_seconds`, `searxng_canary_blind_queries`
 (queries with fewer than `searxng_canary_min_results` = 3 results outside the encyclopaedias, or no answer),
 `searxng_canary_results{query="1"}`, `searxng_canary_engines_answering` and
-`searxng_canary_engine_unresponsive{engine="..."}`. No query or result text is written, and no other
+`searxng_canary_engine_unresponsive{engine="..."}`. `searxng_canary_engines_without_host` counts the engines that
+gave a link naming no host (`http:///go/...`, an address only the engine's own site resolves: a reader cannot open it), and
+`searxng_canary_engine_without_host{engine="..."}` names them; put such an engine into `searxng_engines_disabled`. No query or result text is written, and no other
 caller's search is read. The alert is the site's lab check on those metrics
 ([`lab-checks`](../lab-checks/README.md), `route: seat` to keep it off the phone); require the timestamp
 to be fresh, so that a stopped canary is not a pass.
