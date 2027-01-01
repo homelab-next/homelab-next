@@ -400,6 +400,21 @@ def test_prose_that_names_no_tool_is_only_a_spent_turn(small):
     assert not trace.attempts and evals.grade(small, task, trace)["passed"]
 
 
+def test_a_file_is_parsed_once_and_every_reader_gets_its_own_copy(tmp_path, monkeypatch):
+    """Each agent reads the same records; the cache goes by content, so a changed file is read."""
+    parsed = []
+    load = evals._yaml.safe_load
+    monkeypatch.setattr(evals._yaml, "safe_load", lambda text: parsed.append(text) or load(text))
+    evals._parsed.cache_clear()
+    path = tmp_path / "record.yml"
+    path.write_text("id: one\ntools: [{name: a}]\n", encoding="utf-8")
+    first = evals._yaml_file(path)
+    first["tools"][0]["name"] = "changed by a reader"
+    assert evals._yaml_file(path) == {"id": "one", "tools": [{"name": "a"}]} and len(parsed) == 1
+    path.write_text("id: two\n", encoding="utf-8")
+    assert evals._yaml_file(path) == {"id": "two"} and len(parsed) == 2
+
+
 def test_a_write_in_any_need_wins(modules, tmp_path):
     block = {
         "tools": ["records.zap"],

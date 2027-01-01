@@ -24,8 +24,9 @@ import json
 import re
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
+from copy import deepcopy
 from dataclasses import dataclass, field
-from functools import cache, partial
+from functools import cache, lru_cache, partial
 from pathlib import Path
 from typing import Any
 
@@ -130,9 +131,16 @@ def _compile(
     return compile_profile({**spec, "ceiling": ceiling}, library, roles=roles)
 
 
+@lru_cache(maxsize=256)
+def _parsed(text: str) -> Any:
+    """``text`` parsed, kept by its content: every agent reads the same records, and parsing them
+    again was most of a run's time.  The caller copies it."""
+    return _yaml.safe_load(text)
+
+
 def _yaml_file(path: Path) -> Any:
     try:
-        return _yaml.safe_load(path.read_text(encoding="utf-8"))
+        return deepcopy(_parsed(path.read_text(encoding="utf-8")))
     except (OSError, ValueError, yaml.YAMLError) as exc:
         raise EvalError(f"{path.name}: {exc}") from None
 

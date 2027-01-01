@@ -371,8 +371,8 @@
       }
     },
     "corpus": "sha256:710d256e07b0529db127d3729773ee13615822006a1699f13b734a95a3ac26a9",
-    "digest": "sha256:ccbab883bc0626a27b647a0439571a0ba7bed60e5f3e0f641e796b6c74983806",
-    "graders": "sha256:088d9741c25e6b38e149192022be58d3b34c21b76736af3e40b03695a7fcf776"
+    "digest": "sha256:dbbfc27f9e97c2128fb85b1979794dafa19dc1c5b255ae13ffdb2aff1e3d2561",
+    "graders": "sha256:7ab228cb222d9bb2a670476f906b3f1af66393ad8ba92dc55bf8f79690982458"
   },
   "mode": "harness",
   "model": {
