@@ -500,6 +500,7 @@ def make_server(
     approved: Any = None,
     work: Any = None,
     file_results: Any = None,
+    attack_tests: Any = None,
     maps: Any = None,
     hud: Any = None,
     lab_map: Any = None,
@@ -538,7 +539,9 @@ def make_server(
     :class:`homelabnext.status.approved.ApprovedSite` adds the page of approved items that wait;
     ``work``: a :class:`homelabnext.status.work_page.WorkSite` adds who works on what;
     ``file_results``: a :class:`homelabnext.status.file_results_page.FileResultsSite` adds the
-    malware sandbox's submissions.
+    malware sandbox's submissions; ``attack_tests``: a
+    :class:`homelabnext.status.attack_tests_page.AttackTestsSite` adds the results of the site's
+    own harmless attack tests.
 
     ``lab_map``: a :class:`homelabnext.status.lab_map.LabMapSite` adds the lab map (a withheld
     route).
@@ -934,6 +937,7 @@ def make_server(
                         approved,
                         work,
                         file_results,
+                        attack_tests,
                         agent_runs,
                         baselines,
                         maps,

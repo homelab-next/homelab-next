@@ -234,6 +234,10 @@ status_hub_fleet_record_dir: ""
 # AssemblyLine module's triage log): serves the page "Files handed in"; empty: no page. The menu
 # entry (panel: file-results) as above.
 status_hub_file_results_dir: ""
+# the folder attack-tests.json is delivered into (schemas/status/attack_tests, the results of the site's own harmless attack
+# tests, readable by the hub's user; the register folder may be it): serves the page "Attack tests"; empty: no page. The menu
+# entry (panel: attack-tests) as above.
+status_hub_attack_tests_dir: ""
 # the layout of the lab map on the controller (schemas/status/lab_map: the site's machines, their
 # groups and places): serves the signed-in page "Lab map"; empty: no page. It needs the signed-in
 # home page (approvals and a hud: block in status_hub_views_file). The menu entry (panel: lab-map)

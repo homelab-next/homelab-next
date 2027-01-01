@@ -23,6 +23,7 @@ from homelabnext.status import webapp
 from homelabnext.status.agent_runs import CSP as AGENT_RUNS_CSP
 from homelabnext.status.agent_runs import AgentRunsSite
 from homelabnext.status.approved import ApprovedSite
+from homelabnext.status.attack_tests_page import AttackTestsSite
 from homelabnext.status.changes import ChangesSite
 from homelabnext.status.file_results_page import FileResultsSite
 from homelabnext.status.hud import HudSite
@@ -91,6 +92,7 @@ def _rig(tmp_path_factory, **kw):
             approved=ApprovedSite(tmp, clock=clock),
             work=WorkSite(tmp, clock=clock),
             file_results=FileResultsSite(tmp, clock=clock),
+            attack_tests=AttackTestsSite(tmp, clock=clock),
             agent_runs=AgentRunsSite(ROOT / "examples" / "status" / "agent-runs.json", clock=clock),
             lab_map=LabMapSite(
                 ROOT / "examples" / "status" / "lab_map.yml",

@@ -248,6 +248,12 @@ menu:
     panel: file-results
     group: private
     tlp: red
+  # the site's own harmless attack tests (listed as unavailable without --attack-tests)
+  - id: attack-tests
+    title: Attack tests
+    panel: attack-tests
+    group: private
+    tlp: red
   # the agents at work (ADR-0067; listed as unavailable without an activity store)
   - id: agent-board
     title: Agent board

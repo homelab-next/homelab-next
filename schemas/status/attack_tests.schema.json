@@ -1,0 +1,212 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/status/attack_tests/1.0",
+  "x-draft": "the first form of the file behind the page Attack tests; not frozen until it has run for real",
+  "title": "Attack tests",
+  "description": "The results of a site's own harmless attack tests, as its exporter writes them for the signed-in page Attack tests (docs/status.md, \"Attack tests page\"). A reader trusts nothing: it checks every entry on its own against this form, drops and counts the others, and computes since when a test is missed, how many runs in a row and how old it is from the runs.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "made_at",
+    "tests",
+    "controls",
+    "never_tested"
+  ],
+  "properties": {
+    "schema": {
+      "const": "hnx-attack-tests/v1"
+    },
+    "made_at": {
+      "$ref": "#/$defs/time",
+      "description": "When this file was made."
+    },
+    "tests": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "$ref": "#/$defs/test"
+      }
+    },
+    "controls": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "$ref": "#/$defs/control"
+      },
+      "description": "Tests that must go unnoticed. A caught run means that the test was noticed."
+    },
+    "never_tested": {
+      "type": "array",
+      "maxItems": 2000,
+      "items": {
+        "$ref": "#/$defs/rule_never"
+      },
+      "description": "Alarm rules that no test expects."
+    }
+  },
+  "$defs": {
+    "time": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|\\+00:00)$(?!\\n)"
+    },
+    "text": {
+      "type": "string",
+      "pattern": "^(?=.*[^ ])[^\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u2028-\\u202e\\u2066-\\u2069\\ud800-\\udfff]*$(?!\\n)"
+    },
+    "technique": {
+      "type": "string",
+      "pattern": "^T[0-9]{4}(\\.[0-9]{3})?$(?!\\n)"
+    },
+    "target": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$(?!\\n)",
+      "description": "The name of the machine the test runs on."
+    },
+    "number": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 999999
+    },
+    "runs": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 6,
+      "items": {
+        "$ref": "#/$defs/run"
+      },
+      "description": "The last runs, at most 6."
+    },
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "at",
+        "verdict",
+        "seconds_to_alert"
+      ],
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/time"
+        },
+        "verdict": {
+          "enum": [
+            "caught",
+            "missed"
+          ]
+        },
+        "seconds_to_alert": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 86400
+        }
+      }
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "number",
+        "title"
+      ],
+      "properties": {
+        "number": {
+          "$ref": "#/$defs/number"
+        },
+        "title": {
+          "$ref": "#/$defs/text",
+          "maxLength": 160
+        }
+      }
+    },
+    "test": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "technique",
+        "target",
+        "rules",
+        "runs"
+      ],
+      "properties": {
+        "title": {
+          "$ref": "#/$defs/text",
+          "maxLength": 120
+        },
+        "technique": {
+          "$ref": "#/$defs/technique"
+        },
+        "target": {
+          "$ref": "#/$defs/target"
+        },
+        "rules": {
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "$ref": "#/$defs/rule"
+          },
+          "description": "The alarm rules that should fire; empty when none is written."
+        },
+        "runs": {
+          "$ref": "#/$defs/runs"
+        },
+        "next": {
+          "$ref": "#/$defs/text",
+          "maxLength": 300
+        }
+      }
+    },
+    "control": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "technique",
+        "target",
+        "runs"
+      ],
+      "properties": {
+        "title": {
+          "$ref": "#/$defs/text",
+          "maxLength": 120
+        },
+        "technique": {
+          "$ref": "#/$defs/technique"
+        },
+        "target": {
+          "$ref": "#/$defs/target"
+        },
+        "runs": {
+          "$ref": "#/$defs/runs"
+        }
+      }
+    },
+    "rule_never": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "number",
+        "title",
+        "level"
+      ],
+      "properties": {
+        "number": {
+          "$ref": "#/$defs/number"
+        },
+        "title": {
+          "$ref": "#/$defs/text",
+          "maxLength": 160
+        },
+        "level": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16
+        }
+      }
+    }
+  }
+}

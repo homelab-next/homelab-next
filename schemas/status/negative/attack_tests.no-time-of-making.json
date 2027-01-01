@@ -1,0 +1,73 @@
+{
+  "schema": "hnx-attack-tests/v1",
+  "tests": [
+    {
+      "title": "Give an account full admin rights",
+      "technique": "T1548.003",
+      "target": "test-box-2",
+      "rules": [
+        {
+          "number": 900031,
+          "title": "Admin rights were given to an account"
+        }
+      ],
+      "runs": [
+        {
+          "at": "2027-01-02T09:00:00Z",
+          "verdict": "caught",
+          "seconds_to_alert": 12
+        },
+        {
+          "at": "2027-01-08T09:00:00Z",
+          "verdict": "missed",
+          "seconds_to_alert": null
+        },
+        {
+          "at": "2027-01-14T09:00:00Z",
+          "verdict": "missed",
+          "seconds_to_alert": null
+        }
+      ],
+      "next": "A repair of the rule is being written."
+    },
+    {
+      "title": "Add a scheduled job that starts by itself",
+      "technique": "T1053.003",
+      "target": "test-box-1",
+      "rules": [
+        {
+          "number": 900012,
+          "title": "A scheduled job was changed"
+        }
+      ],
+      "runs": [
+        {
+          "at": "2027-01-14T09:05:00Z",
+          "verdict": "caught",
+          "seconds_to_alert": 37
+        }
+      ]
+    }
+  ],
+  "controls": [
+    {
+      "title": "Look up a made-up name that nothing should flag",
+      "technique": "T1071.004",
+      "target": "test-box-1",
+      "runs": [
+        {
+          "at": "2027-01-14T09:10:00Z",
+          "verdict": "missed",
+          "seconds_to_alert": null
+        }
+      ]
+    }
+  ],
+  "never_tested": [
+    {
+      "number": 900050,
+      "title": "A program was started from a temporary folder",
+      "level": 8
+    }
+  ]
+}

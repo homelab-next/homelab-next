@@ -35,6 +35,7 @@ from homelabnext.status.agents import ActivityStore, boardpage
 from homelabnext.status.agents.pages import AgentSite
 from homelabnext.status.approvals import ApprovalsSite
 from homelabnext.status.approved import ApprovedSite
+from homelabnext.status.attack_tests_page import AttackTestsSite
 from homelabnext.status.brief import BriefSite
 from homelabnext.status.changes import ChangesSite
 from homelabnext.status.file_results_page import FileResultsSite
@@ -137,6 +138,7 @@ def served(tmp_path, clock):
                 "approved": ApprovedSite(empty, clock=clock),
                 "work": WorkSite(empty, clock=clock),
                 "file_results": FileResultsSite(empty, clock=clock),
+                "attack_tests": AttackTestsSite(empty, clock=clock),
                 "agent_runs": AgentRunsSite(
                     ROOT / "examples" / "status" / "agent-runs.json", clock=clock
                 ),

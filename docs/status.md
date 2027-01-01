@@ -1,6 +1,6 @@
 ---
 summary: 'The status hub, read-only but for a few writes: sources, collector, mTLS edge, Approvals, messages, registers, phone app, send an agent, memory page.'
-summary_of: outline:sha256:9d83986f85fc9b0a
+summary_of: outline:sha256:85773e8fa69b143a
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Status hub: one read-only place for activity and status
@@ -1251,6 +1251,49 @@ the file into a folder the hub's group can read (an entry of `status_hub_pulls` 
 the role variable, and add the menu entry to `views.yml`:
 `{id: work, title: Who works on what, panel: work, group: private, tlp: red}` or
 `{id: file-results, title: Files handed in, panel: file-results, group: private, tlp: red}`.
+
+### Attack tests page
+
+`hnx status serve --attack-tests DIR` adds `/attack-tests` (the `attack-tests` panel, `tlp: red`;
+role variable `status_hub_attack_tests_dir`; views 1.33): what the site's own harmless attack tests
+showed. It reads `DIR/attack-tests.json`
+([`schemas/status/attack_tests.schema.json`](../schemas/status/attack_tests.schema.json), draft),
+which the site's own exporter writes and delivers. A test is one thing done to one machine; `runs`
+are its last runs, at most 6.
+
+```json
+{"schema": "hnx-attack-tests/v1", "made_at": "2027-01-15T08:00:00Z",
+ "tests": [{"title": "Give an account full admin rights", "technique": "T1548.003",
+            "target": "test-box-2",
+            "rules": [{"number": 900031, "title": "Admin rights were given to an account"}],
+            "runs": [{"at": "2027-01-14T09:00:00Z", "verdict": "missed",
+                      "seconds_to_alert": null}],
+            "next": "A repair of the rule is being written."}],
+ "controls": [], "never_tested": [{"number": 900050, "title": "A new kernel module", "level": 8}]}
+```
+
+| Field | What it is |
+|---|---|
+| `tests[].title` | What was done, in plain words; at most 120 characters. At most 200 tests. |
+| `tests[].rules` | The alarm rules that should fire (number and plain title), at most 5; empty: none is written. |
+| `tests[].runs` | `at` (UTC), `verdict` `caught` or `missed`, `seconds_to_alert` or `null`. |
+| `tests[].next` | Optional sentence for "What happens next"; without it the page says that nobody has written it down. |
+| `controls[]` | Tests that must go unnoticed (`title`, `technique`, `target`, `runs`); `caught` means it was noticed. At most 20. |
+| `never_tested[]` | Alarm rules (`number`, `title`, `level`) that no test expects. Which rules count is the exporter's choice. At most 2000. |
+
+- The page shows the tests missed at their last run first, as cards: since when, how many runs in a
+  row and when it was last noticed are computed from the runs. Then the noticed ones with the time
+  to the alarm. A last run more than 14 days old is marked old.
+- A control is never shown as missed: one quiet line, and a red card only when its last run was
+  noticed.
+- `/attack-tests/never` lists the `never_tested` rules, the highest level first.
+- Each entry is checked on its own. One that does not have its form, or has a time still to come,
+  is left out and counted, and nothing of it is shown. A file delivered or made more than two hours
+  ago is marked old. Days are those of `--time-zone`.
+
+To turn it on: install a release that has it, deliver the file into a folder the hub's group can
+read, set the role variable, and add the menu entry
+`{id: attack-tests, title: Attack tests, panel: attack-tests, group: private, tlp: red}`.
 
 ### Agent runs page
 

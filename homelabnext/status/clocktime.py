@@ -5,7 +5,7 @@ files, JSON and logs stay UTC; only what these two pages show is turned into the
 from __future__ import annotations
 
 import re
-from datetime import UTC, datetime, timedelta, tzinfo
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from zoneinfo import ZoneInfo
 
 __all__ = ["LocalClock"]
@@ -33,6 +33,10 @@ class LocalClock:
 
     def _local(self, t: float) -> datetime:
         return datetime.fromtimestamp(t, self.zone or UTC)
+
+    def day(self, t: float) -> date:
+        """The day of ``t`` in the zone."""
+        return self._local(t).date()
 
     def now_words(self, t: float) -> str:
         """``17:36 UTC``; in a zone ``12:36 PM CST``."""
