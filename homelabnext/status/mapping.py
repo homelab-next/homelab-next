@@ -902,6 +902,10 @@ def case_alerts(payload: Any, mapping: Mapping[str, Any], now: float) -> list[Dr
             if a["time"]:
                 with contextlib.suppress(ValueError, OverflowError):
                     details["first"] = iso(parse_iso(str(a["time"])))
+            # the site's own (`mapping.details`, out of the record's `context`) never replace what
+            # the closing of an alert goes by
+            more = _details(a, mapping.get("details") or {}, details["id"])
+            details.update({k: v for k, v in more.items() if k == "first" or k not in details})
             out.append(
                 Draft(
                     item=clean_item(str(a["id"]), "alert"),

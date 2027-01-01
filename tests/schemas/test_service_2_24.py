@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """platform/service 2.24 (additive): the ``case-alerts`` built-in mapper, a ``poll-file`` source
-that takes the module name and nothing else (ADR-0072 part 2)."""
+that takes the module name, ``details`` for the page and nothing else (ADR-0072 part 2)."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ def test_version_is_2_24_frozen_and_additive():
     assert sc.is_additive(FROZEN_223, CURRENT) == []
 
 
-def test_the_mapper_is_a_file_mapper_with_a_module_and_no_other_key():
+def test_the_mapper_is_a_file_mapper_with_a_module_and_details_and_no_other_key():
     enum = CURRENT["$defs"]["status_mapping"]["properties"]["builtin"]["enum"]
     assert "case-alerts" in enum
-    assert _KIND_BUILTINS["case-alerts"] == ("poll-file", {"module"})
+    assert _KIND_BUILTINS["case-alerts"] == ("poll-file", {"module", "details"})

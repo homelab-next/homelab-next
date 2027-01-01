@@ -28,7 +28,14 @@
           "time": {"type": "string", "description": "When the event happened, as the store says it; may be empty."},
           "changes": {"type": "integer", "minimum": 0},
           "in_case": {"type": "boolean"},
-          "digest": {"type": "string", "pattern": "^[0-9a-f]{32}$(?!\\n)"}
+          "digest": {"type": "string", "pattern": "^[0-9a-f]{32}$(?!\\n)"},
+          "context": {
+            "type": "object",
+            "description": "What `--context` named of the alert's own context (the machine, the rule): data from outside, for the page only and not part of the digest.",
+            "maxProperties": 20,
+            "propertyNames": {"pattern": "^[A-Za-z0-9_]{1,64}$(?!\\n)"},
+            "additionalProperties": {"type": "string", "maxLength": 300}
+          }
         }
       }
     },

@@ -2896,11 +2896,16 @@ the case manager, with a reason
 ([ADR-0072](adr/0072-the-hub-takes-an-answer-and-asks-to-close-one-alert.md) part 2). There is no bulk
 close, no silencing, no case closing and no reopening from the hub.
 
-- **The alerts.** `hnx cases alerts-record --config FILE --out FILE [--account LOGIN]`, run where
-  `hnx cases mcp` runs and with its read-only account, writes the open alerts with their ids
-  (`schemas/status/case_alerts.schema.json`). Run it every few minutes: after 15 the record is old.
-  Bring the file to the hub as any named record (`hnx-status-reader --record`), and register a source
-  with `mapping: {builtin: case-alerts}`, marked `security` in the views. The hub holds no key for it.
+- **The alerts.** `hnx cases alerts-record --config FILE --out FILE [--account LOGIN [--context
+  NAME,...]]`, run where `hnx cases mcp` runs and with its read-only account, writes the open alerts
+  with their ids (`schemas/status/case_alerts.schema.json`). Run it every few minutes: after 15 the
+  record is old. Bring the file to the hub as any named record (`hnx-status-reader --record`), and
+  register a source with `mapping: {builtin: case-alerts}`, marked `security` in the views. The hub
+  holds no key for it.
+- **The machine and the rule.** `--context` copies the values of these names from the alert's own
+  context into the record. The source says which is which, as for any other:
+  `details: {host: context.seen_on, rule: context.rule_id}`. They are for the page only. The digest
+  leaves them out, and they never replace the alert's id, status or severity.
 - **Where the button is.** On the alert's own page and on its cards and rows in the app (press and
   hold, 0.9 s), and on `GET /hud/alert?item=<source>/<module>/<id>`, a confirm page. Only for a
   person who may decide on the Approvals page. An alert in a case has no button.
