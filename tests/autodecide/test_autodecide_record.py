@@ -357,6 +357,29 @@ def test_a_new_rule_is_approved_whatever_its_own_words(title, body, rule):
 
 
 @pytest.mark.parametrize(
+    ("undo", "held"),
+    [
+        ("Remove the proposed rule; alerts already stored stay.", False),
+        ("Disable/remove the new rule from the manager.", False),
+        ("Take the rule out again. Then delete the rule file.", False),
+        ("Delete rule 5710 as well.", True),
+        ("Remove the existing rule.", True),
+    ],
+)
+def test_the_way_back_speaks_of_the_proposed_rule(undo, held):
+    """The proposal form asks every note for its ``undo``: read as a request, it held every new rule."""
+    fields = {"type": "detection-rule", "agent": "detection-engineering", "title": "New rule"}
+    live = by_effect(proposal(**fields, undo=undo, body="Flag it.\n" + RULE))
+    assert (live.code == "detection-change") is held, live.reasons
+    assert live.enforceable is not held
+    # the same words anywhere else are a request
+    if not held:
+        text = by_effect(proposal(**fields, body="Remove the proposed rule.\n" + RULE))
+        other = by_effect(proposal(**fields, done_when="Remove the proposed rule", body=RULE))
+        assert text.code == other.code == "detection-change"
+
+
+@pytest.mark.parametrize(
     "body",
     [
         "Flag mshta spawning calc.\n",

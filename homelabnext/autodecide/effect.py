@@ -198,6 +198,9 @@ _THE_ASKS = re.compile(
 )
 _CONDITION = re.compile(r"\b(?:if|when|unless|roll(?:ing|ed)?[ -]?back|rollback)\b", re.I)
 _SENTENCE_END = re.compile(r"[.!?](?=\s)|\n[ \t]*\n")
+#: the proposal form's way back (``undo:`` in the note's front matter): "the rule" there is the one
+#: that is proposed, so _THE_ASKS does not read it; a number or an "existing" rule in it still counts
+_WAY_BACK = re.compile(r"\A---[ \t]*\n(?:(?!---|undo:)[^\n]*\n)*+(?P<line>undo:[^\n]*)")
 #: marks Markdown puts around a number or a name: taken out before the text is read for _ASKS
 _MARKS = str.maketrans("", "", "`*#")
 #: signs before a word, on its own line (across lines the search would be quadratic)
@@ -330,6 +333,9 @@ def asks_for_a_change(title: str, text: str) -> str:
     plain = text.translate(_MARKS)
     found = asked or _ASKS.search(plain)
     if not found:
+        way_back = _WAY_BACK.match(plain)
+        if way_back:
+            plain = plain[: way_back.start("line")] + plain[way_back.end() :]
         sentences = _SENTENCE_END.split(plain)
         found = next(
             (m for x in sentences if not _CONDITION.search(x) and (m := _THE_ASKS.search(x))), None
