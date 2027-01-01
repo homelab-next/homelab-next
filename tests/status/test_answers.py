@@ -6,6 +6,7 @@ answer that is hard to undo, the website and the app.  Synthetic data only."""
 from __future__ import annotations
 
 import ast
+import hashlib
 import html
 import json
 import re
@@ -18,7 +19,7 @@ import pytest
 from agent_helpers import request
 from status_helpers import ROOT, T0
 from test_app import APPROVER, AUTHORIZED, BOTH, Rig
-from test_app_questions import deliver, question, usual_board
+from test_app_questions import board, deliver, project, question, step, usual_board
 from test_app_script import drive, in_jsdom, one, told
 from test_hub_messages import collect_args
 
@@ -733,6 +734,63 @@ def test_the_file_says_when_the_question_changed_after_the_answer(rig):
     assert schema_errors("status", "answers", rig.filed()) == []
     deliver(rig, question())
     assert refreshed(rig) == {"Q-101": False}
+
+
+def project_board(r, *, name="Move the share", names=None):
+    """One project; with ``names``, its step names that question."""
+    waits = {"waits_on": "operator", **({"question": names} if names else {})}
+    board(r, project(step(2, short="Pick a day", **waits), short=name))
+
+
+def stands(r):
+    """The answer is unchanged in the file and on both pages."""
+    assert refreshed(r) == {"Q-101": False}
+    assert r.shown()["recorded"]["stands"] is True
+    assert "The question changed after this answer" not in page(r)
+
+
+def test_a_card_linked_after_the_answer_does_not_change_the_question(rig):
+    deliver(rig, question(about="the share"))
+    project_board(rig)
+    rig.post(rig.fields())
+    assert rig.shown()["about_in"] is None
+    project_board(rig, names="Q-101")
+    assert rig.shown()["about_in"] == "Pick a day"
+    stands(rig)
+
+
+def test_a_card_renamed_after_the_answer_does_not_change_the_question(rig):
+    rig.post(rig.fields())
+    project_board(rig, name="Move the files", names="Q-101")
+    assert rig.shown()["about_in"] == "Move the files"
+    stands(rig)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"ask": "Which day may the share be on?"},
+        {"options": [{"label": "Sunday", "then": "We copy on Sunday.", "hard_to_undo": False}]},
+    ],
+)
+def test_other_words_after_the_answer_still_change_the_question(rig, change):
+    rig.post(rig.fields())
+    deliver(rig, question(**{"pick": None, **change}))
+    assert refreshed(rig) == {"Q-101": True}
+
+
+def test_a_stored_fingerprint_of_a_question_without_a_card_still_counts(rig):
+    deliver(rig, question(about="the share"))
+    project_board(rig)
+    (read,) = rig.registers.questions()[0]
+    # the form the table already holds: the question as read but for its state, [about, no card]
+    asked = {k: v for k, v in read.items() if k not in ("state", "answer", "answer_seq", "result")}
+    seen = json.dumps([asked, ["the share", None]], sort_keys=True, ensure_ascii=True)
+    new = {"by": "operator", "question": "Q-101", "digest": "0" * 64, "mode": "answer",
+           "options": ["Saturday"], "hard": False, "text": "", "then": "open",
+           "asked": hashlib.sha256(seen.encode("ascii")).hexdigest()}  # fmt: skip
+    rig.store.add(new, lambda rows: False, limits=A.Limits(), message=None)
+    stands(rig)
 
 
 @pytest.mark.parametrize("text", ["questions: [", "", "questions: []\n"])

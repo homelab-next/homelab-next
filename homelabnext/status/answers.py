@@ -276,9 +276,10 @@ def digest_of(q: Mapping[str, Any], about: tuple[str, str | None], seqs: Sequenc
 
 
 def asked_of(q: Mapping[str, Any], about: tuple[str, str | None]) -> str:
-    """Of what was asked alone: not the question's state, and not the answers on record."""
+    """Of what was asked alone: not the question's state, and not the answers on record.  Not the
+    board card either: linking or renaming one later changes none of the question's words."""
     asked = {k: v for k, v in q.items() if k not in _NOT_ASKED}
-    seen = json.dumps([asked, list(about)], sort_keys=True, ensure_ascii=True)
+    seen = json.dumps([asked, [about[0], None]], sort_keys=True, ensure_ascii=True)
     return hashlib.sha256(seen.encode("ascii")).hexdigest()
 
 
