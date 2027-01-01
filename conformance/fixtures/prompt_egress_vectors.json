@@ -1438,6 +1438,411 @@
       ]
     },
     {
+      "name": "colon: a class and its method",
+      "class": "secret",
+      "parts": [
+        "affects the Tok",
+        "ensClearer::clearAll function\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "colon: a class and its call",
+      "class": "secret",
+      "parts": [
+        "see App.SavePass",
+        "wordController::handle().\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "colon: a secret store's permission",
+      "class": "secret",
+      "parts": [
+        "{\"Action\": \"sec",
+        "retsmanager:GetSecretValue\"}\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "colon: a technique's name",
+      "class": "secret",
+      "parts": [
+        "seen: Unsecured Cred",
+        "entials: Private Keys, Phishing\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "colon: a second technique's name",
+      "class": "secret",
+      "parts": [
+        "Forge Web Cred",
+        "entials: SAML Tokens.\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "colon: a sentence",
+      "class": "secret",
+      "parts": [
+        "to steal corporate cred",
+        "entials: attackers altered settings on old routers\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "colon: a sentence with a date",
+      "class": "secret",
+      "parts": [
+        "short-lived cred",
+        "entials: IAM role sessions for services, and more in 2026.\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "colon: a headline",
+      "class": "secret",
+      "parts": [
+        "Beyond Pass",
+        "words: How Attackers Abuse Device Code Flows\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "colon: looks like it 1",
+      "class": "secret",
+      "parts": [
+        "pass",
+        "word: hunter2\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 2",
+      "class": "secret",
+      "parts": [
+        "pass",
+        "word: correct horse\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 3",
+      "class": "secret",
+      "parts": [
+        "to",
+        "ken: abcdef\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 4",
+      "class": "secret",
+      "parts": [
+        "link (pass",
+        "word: examplegroup). The post is old and of no use to us\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 5",
+      "class": "secret",
+      "parts": [
+        "the pass",
+        "word: attackers altered settings on old routers\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 6",
+      "class": "secret",
+      "parts": [
+        "Api",
+        "Key::hunter\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 7",
+      "class": "secret",
+      "parts": [
+        "Tok",
+        "ensClearer::hunter2\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 8",
+      "class": "secret",
+      "parts": [
+        "Tok",
+        "ensClearer::clear.Zq8xK2mVp9\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 9",
+      "class": "secret",
+      "parts": [
+        "Tok",
+        "ensClearer::clear()Zq8xK2mVp9\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 10",
+      "class": "secret",
+      "parts": [
+        "Tok",
+        "ensClearer: clearAll\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 11",
+      "class": "secret",
+      "parts": [
+        "sec",
+        "retsmanager:hunter\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 12",
+      "class": "secret",
+      "parts": [
+        "sec",
+        "retsmanager:GetSecretValue",
+        "/Zq8xK2mVp9\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 13",
+      "class": "secret",
+      "parts": [
+        "sec",
+        "retsmanager=GetSecretValue\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 14",
+      "class": "secret",
+      "parts": [
+        "my sec",
+        "retsmanager: GetSecretValue\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 15",
+      "class": "secret",
+      "parts": [
+        "Unsecured Cred",
+        "entials: Private\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 16",
+      "class": "secret",
+      "parts": [
+        "unsecured cred",
+        "entials: Private Keys\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 17",
+      "class": "secret",
+      "parts": [
+        "Unsecured Cred",
+        "entials: Private KeysZq8x\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 18",
+      "class": "secret",
+      "parts": [
+        "cred",
+        "entials: attackers altered settings on old routers\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 19",
+      "class": "secret",
+      "parts": [
+        "stolen cred",
+        "entials=attackers altered settings on old routers\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 20",
+      "class": "secret",
+      "parts": [
+        "stolen cred",
+        "entials: correct horse battery staple on the table\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 21",
+      "class": "secret",
+      "parts": [
+        "stolen cred",
+        "entials: attackers altered old routers\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 22",
+      "class": "secret",
+      "parts": [
+        "stolen cred",
+        "entials: attackers altered settings, old routers, more\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 23",
+      "class": "secret",
+      "parts": [
+        "stolen cred",
+        "entials: attackers altered settings on old hunter2\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 24",
+      "class": "secret",
+      "parts": [
+        "stolen cred",
+        "entials: attackers altered settings on old routers with Zq8xK2mVp9\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 25",
+      "class": "secret",
+      "parts": [
+        "stolen cred",
+        "entials: attackers say the admin is bob here\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 26",
+      "class": "secret",
+      "parts": [
+        "stolen cred",
+        "entials:\n  attackers altered settings on old routers\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 27",
+      "class": "secret",
+      "parts": [
+        "stolen cred",
+        "entials: 'attackers altered settings on old routers'\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
       "name": "an IPv4 address inside IPv6",
       "class": "private-address",
       "parts": [

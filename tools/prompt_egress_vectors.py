@@ -127,6 +127,53 @@ _REFUSED = (
     ("connect(pass", "word=password Zq8xK2mVp9)\n"),
 )
 
+# A colon that belongs to a name or a sentence (``code_values`` too), and what only looks like it.
+_NAMES_PASSED = {
+    "a class and its method": ("affects the Tok", "ensClearer::clearAll function\n"),
+    "a class and its call": ("see App.SavePass", "wordController::handle().\n"),
+    "a secret store's permission": ('{"Action": "sec', 'retsmanager:GetSecretValue"}\n'),
+    "a technique's name": ("seen: Unsecured Cred", "entials: Private Keys, Phishing\n"),
+    "a second technique's name": ("Forge Web Cred", "entials: SAML Tokens.\n"),
+    "a sentence": (
+        "to steal corporate cred",
+        "entials: attackers altered settings on old routers\n",
+    ),
+    "a sentence with a date": (
+        "short-lived cred",
+        "entials: IAM role sessions for services, and more in 2026.\n",
+    ),
+    "a headline": ("Beyond Pass", "words: How Attackers Abuse Device Code Flows\n"),
+}
+_NAMES_REFUSED = (
+    ("pass", "word: hunter2\n"),
+    ("pass", "word: correct horse\n"),
+    ("to", "ken: abcdef\n"),
+    ("link (pass", "word: examplegroup). The post is old and of no use to us\n"),
+    ("the pass", "word: attackers altered settings on old routers\n"),
+    ("Api", "Key::hunter\n"),
+    ("Tok", "ensClearer::hunter2\n"),
+    ("Tok", "ensClearer::clear.Zq8xK2mVp9\n"),
+    ("Tok", "ensClearer::clear()Zq8xK2mVp9\n"),
+    ("Tok", "ensClearer: clearAll\n"),
+    ("sec", "retsmanager:hunter\n"),
+    ("sec", "retsmanager:GetSecretValue", "/Zq8xK2mVp9\n"),
+    ("sec", "retsmanager=GetSecretValue\n"),
+    ("my sec", "retsmanager: GetSecretValue\n"),
+    ("Unsecured Cred", "entials: Private\n"),
+    ("unsecured cred", "entials: Private Keys\n"),
+    ("Unsecured Cred", "entials: Private KeysZq8x\n"),
+    ("cred", "entials: attackers altered settings on old routers\n"),
+    ("stolen cred", "entials=attackers altered settings on old routers\n"),
+    ("stolen cred", "entials: correct horse battery staple on the table\n"),
+    ("stolen cred", "entials: attackers altered old routers\n"),
+    ("stolen cred", "entials: attackers altered settings, old routers, more\n"),
+    ("stolen cred", "entials: attackers altered settings on old hunter2\n"),
+    ("stolen cred", "entials: attackers altered settings on old routers with Zq8xK2mVp9\n"),
+    ("stolen cred", "entials: attackers say the admin is bob here\n"),
+    ("stolen cred", "entials:\n  attackers altered settings on old routers\n"),
+    ("stolen cred", "entials: 'attackers altered settings on old routers'\n"),
+)
+
 
 def _code_vectors() -> list[dict]:
     out = []
@@ -149,6 +196,11 @@ def _code_vectors() -> list[dict]:
     out += [
         _v("secret", f"code: looks like it {n}", True, list(parts))
         for n, parts in enumerate(_REFUSED, 1)
+    ]
+    out += [_v("secret", f"colon: {name}", False, list(p)) for name, p in _NAMES_PASSED.items()]
+    out += [
+        _v("secret", f"colon: looks like it {n}", True, list(parts))
+        for n, parts in enumerate(_NAMES_REFUSED, 1)
     ]
     return out
 
