@@ -75,6 +75,10 @@ def test_valid_extra_source_passes(doc):
         ({"kind": "poll-file", "target": {"path": "/x"}}, "poll-file needs target.file"),
         ({"kind": "push-event", "target": {"path": "/x"}}, "push-event sources are not polled"),
         ({"mapping": {"builtin": "records-lanes", "state": "x"}}, "takes no selectors"),
+        (
+            {"mapping": {"builtin": "job-last-run", "details": {"host": "x"}}},
+            "takes no selectors",
+        ),
         ({"mapping": {"items": "$.x[*]"}}, "needs a state selector"),
         ({"id": "invariants"}, "id already used by service metrics"),
     ],
@@ -85,6 +89,17 @@ def test_semantic_rules_are_fatal(doc, src, needle):
         d["services"]["metrics"]["status_sources"][-1].pop("mapping")
     problems = _problems(d)
     assert any(needle in p for p in problems), problems
+
+
+def test_the_open_alerts_may_say_which_value_is_the_machine_and_which_the_rule(doc):
+    """The builtin takes ``details`` and no other selector (docs/status.md, Close one alert)."""
+    src = {"kind": "poll-file", "target": {"file": "case-alerts/case-alerts.json"}}
+    details = {"host": "context.seen_on", "rule": "context.rule_id", "last": ["context.at", "time"]}
+    mapping = {"builtin": "case-alerts", "module": "cases", "details": details}
+    specs = sources_from_registry(build_registry(_with_source(doc, **src, mapping=mapping)))
+    assert next(s for s in specs if s.id == "extra").mapping["details"] == details
+    d = _with_source(doc, **src, mapping={**mapping, "state": "severity"})
+    assert any("takes no selectors" in p for p in _problems(d))
 
 
 @pytest.mark.parametrize(
