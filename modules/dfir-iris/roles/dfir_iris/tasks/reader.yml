@@ -40,15 +40,16 @@
   ansible.builtin.assert:
     that:
       - dfir_iris_probe_code == '200'
-      - (dfir_iris_probe_body | from_json).data.user_id | int > 0
+      - (dfir_iris_probe_body | from_json).data.id | default(0) | int > 0
     fail_msg: >-
       case-management: the product refused to create the reader {{ dfir_iris_reader.name }} (status
       {{ dfir_iris_probe_code }}, curl exit {{ dfir_iris_probe_curl_rc }})
   when: not dfir_iris_reader_found | bool and not ansible_check_mode
 
 - name: Keep the new reader's id
+  # the answer to /manage/users/add calls the number `id`; the lookup above calls it `user_id` (2.4.29)
   ansible.builtin.set_fact:
-    dfir_iris_reader_uid: "{{ (dfir_iris_probe_body | from_json).data.user_id | int }}"
+    dfir_iris_reader_uid: "{{ (dfir_iris_probe_body | from_json).data.id | int }}"
   no_log: true
   when: not dfir_iris_reader_found | bool and not ansible_check_mode
 

@@ -183,7 +183,8 @@ class Front:
                 "active": True,
                 "groups": [],
             }
-            return self._ok({"user_id": uid})
+            # not user_id, which only the lookup says (UserSchema, 2.4.29)
+            return self._ok({"id": uid})
         if path.startswith("/manage/users/") and path.endswith("/groups/update"):
             uid = int(path.split("/")[3])
             for u in self.users.values():
