@@ -169,10 +169,14 @@ As in ADR-0065, a person can always overrule: every limit below is site data.
     `alerts_read` and `alerts_write`, no other permission, and no access to cases. Unlike the
     account of `case.open` it must see the security alerts, so a customer of its own cannot fence
     it in. With a leaked key somebody could read every alert of those customers, edit, close and
-    reopen them, and merge or escalate them. They could not delete an alert, open or read a case,
-    or reach anything else. What limits it: the key is in the handler's root-only file alone; the
-    product writes each change into the alert's history under that account; a daily check compares
-    that history with the broker's audit and turns red on a change no `alert.close` explains.
+    reopen them, and merge or escalate them. They could not delete an alert. *Corrected 2027-01-01:*
+    this record said they could not read a case either. They can, in part. Merging an alert into a
+    case of the same customer writes into that case and answers with the case's own fields, its
+    description among them; the list of similar alerts names related cases; escalating makes a new
+    case. The product checks only the customer for these (2.4.29, `alerts_merge_route`). What limits
+    it: the key is in the handler's root-only file alone; the product writes each change into the
+    alert's history under that account; a daily check compares that history with the broker's audit
+    and turns red on a change no `alert.close` explains.
 14. **Off, and off again.**
 
     | Part | On | Switched off | What stays |
@@ -238,7 +242,9 @@ no case. Each part is off until you say yes, and one setting switches it off aga
 *The worst case.* Somebody with your signed-in phone picks a harmful option of an open question:
 it rings at once, waits 10 minutes and carries your name. Or they close alerts: each rings, at most
 30 an hour, and each can be reopened. If the closing account's key leaked, alerts could be read and
-edited, not deleted.
+edited, not deleted. *Corrected 2027-01-01:* with that key somebody could also add an alert to a case
+of the same customer and read that case's description. The button cannot do this, and the daily check
+turns red on it.
 
 | Question | Recommended |
 |---|---|

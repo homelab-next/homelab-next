@@ -1492,9 +1492,10 @@ since the person saw it, and a reason whose resolution the case manager does not
 - The secret `CLOSE_CASES_KEY`, delivered to this handler by name: the key of an account of its own
   with the rights `alerts_read` and `alerts_write`, no other, and no access to any case. With a
   leaked key somebody could read, edit, close, reopen, merge and escalate the alerts of those
-  customers, and neither delete one nor reach a case. The daily check
-  (`hnx status close-check`) turns red on a change no `alert.close` explains, and when not one
-  `alert.close` that ended well has its change.
+  customers, but not delete one. Merging writes into a case of the same customer and answers with
+  that case's fields, and escalating makes a new case: the product checks only the customer there.
+  The daily check (`hnx status close-check`) turns red on a change no `alert.close` explains, and
+  when not one `alert.close` that ended well has its change.
   The case-management module can make the account (`dfir_iris_closers`,
   [its README](../modules/dfir-iris/README.md#accounts-that-close-alerts-optional)).
 
