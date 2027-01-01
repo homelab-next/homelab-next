@@ -118,6 +118,8 @@ class _Rule:
     rescan: bool = False
     # an unquoted "key = value": with ``code_values`` a value that is plainly code is no secret
     code: bool = False
+    # an unquoted "--key value": with ``code_values`` the word behind a list of options is none
+    option: bool = False
 
 
 @dataclass(frozen=True)
@@ -316,10 +318,28 @@ _TECHNIQUES = (
         re.compile(r"(?:Web Cookies|SAML Tokens)" + _FORM_END, re.A),
     ),
 )
+# ... and the same names in small letters, only in brackets behind the technique's own number:
+# "T1552.004 (unsecured credentials: private keys)"
+_NUMBERED = (
+    (
+        re.compile(r"(?:^|[^\w-])T1552(?:\.[0-9]{3})?[ ]\(unsecured[ ]\Z", re.A),
+        re.compile(
+            r"(?:credentials in (?:files|registry)|(?:bash|shell) history|private keys"
+            r"|cloud instance metadata api|group policy preferences|container api|chat messages)\)"
+            + _FORM_END,
+            re.A,
+        ),
+    ),
+    (
+        re.compile(r"(?:^|[^\w-])T1606(?:\.[0-9]{3})?[ ]\(forge[ ]web[ ]\Z", re.A),
+        re.compile(r"(?:web cookies|saml tokens)\)" + _FORM_END, re.A),
+    ),
+)
 # d) a sentence after "stolen credentials: " -- the key is a plural at the end of other words, the
 # value starts with one of these, and six plain words follow each other, one of them a small word
 # and none of them about a sign-in.  A word of letters and digits run together in the rest of the
-# line ("hunter2") refuses it again.  "password: " is never such a key.
+# line ("hunter2") refuses it again, but for a short name ("APT28", "M365", "2FA", "19th").
+# "password: " is never such a key.
 _PLURALS = frozenset(("credentials", "passwords", "secrets"))
 _SENTENCE_START_RE = re.compile(
     r"(?:attackers|hackers|criminals|adversaries|intruders|researchers|victims"
@@ -338,6 +358,16 @@ _SIGN_IN_RE = re.compile(
     r"(?i)pass|pwd|secret|token|credential|cookie|log-?[io]n|sign-?[io]n|user|admin|root|\bpin\b"
 )
 _MIXED_RE = re.compile(r"[A-Za-z][0-9]|[0-9][A-Za-z]", re.A)
+_SHORT_NAME_RE = re.compile(
+    r"[(\[\"']*(?:[A-Z]{1,4}[0-9]{1,4}|[0-9]{1,4}(?:[A-Z]{1,2}|st|nd|rd|th))(?:'s)?[.,;:!?)\]\"']*",
+    re.A,
+)
+# e) "running with -N, -R, -pw flags": an option at the end of a list of options, and the word for
+# them.  "-pw flags" alone is refused
+_OPTIONS_BEFORE_RE = re.compile(
+    r"(?:^|[^\w-])(?:--?[A-Za-z][\w-]*,[ ]){2}(?:(?:and|or)[ ])?\Z", re.A
+)
+_OPTIONS_WORD_RE = re.compile(r"(?:flags|options|switches|parameters|arguments)" + _FORM_END, re.A)
 #: how much before the key and of the rest of the line is read (characters)
 _LINE_BEFORE = 64
 _LINE_REST = 512
@@ -357,6 +387,10 @@ def _is_no_key(text: str, start: int, key: str, key_start: int) -> bool:
         for name, sub in _TECHNIQUES:
             if name.search(before) and sub.match(text, start):
                 return True
+    if key == "credentials":
+        for name, sub in _NUMBERED:
+            if name.search(before) and sub.match(text, start):
+                return True
     if key.lower() not in _PLURALS or not _BEFORE_RE.search(before):
         return False
     m = _SENTENCE_RE.match(text, start)
@@ -366,8 +400,17 @@ def _is_no_key(text: str, start: int, key: str, key_start: int) -> bool:
     return (
         bool(_SENTENCE_START_RE.fullmatch(words[0]))
         and any(map(_SMALL_WORD_RE.fullmatch, words))
-        and not _MIXED_RE.search(text[start : start + _LINE_REST].split("\n", 1)[0])
+        and not any(
+            _MIXED_RE.search(w) and not _SHORT_NAME_RE.fullmatch(w)
+            for w in text[start : start + _LINE_REST].split("\n", 1)[0].split(" ")
+        )
     )
+
+
+def _names_options(text: str, start: int, run_start: int) -> bool:
+    """The option at ``run_start`` ends a list of options and ``start`` is the word for them."""
+    before = text[max(0, run_start - _LINE_BEFORE) : run_start].rsplit("\n", 1)[-1]
+    return bool(_OPTIONS_WORD_RE.match(text, start) and _OPTIONS_BEFORE_RE.search(before))
 
 
 def _private(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
@@ -471,8 +514,9 @@ def _r(
     flags: int = 0,
     rescan: bool = False,
     code: bool = False,
+    option: bool = False,
 ) -> _Rule:
-    return _Rule(type_, re.compile(_ascii_bounds(rx), flags), group, accept, rescan, code)
+    return _Rule(type_, re.compile(_ascii_bounds(rx), flags), group, accept, rescan, code, option)
 
 
 def _matches(rule: _Rule, text: str) -> Iterable[re.Match[str]]:
@@ -577,6 +621,7 @@ _RULES: tuple[_Rule, ...] = (
         "v",
         _is_keyed_secret,
         rescan=True,
+        option=True,
     ),
     # "the password is X" / "pin was X"
     _r(
@@ -717,6 +762,8 @@ class Screener:
                     where = (text, s, m.group("k"), m.start("k"))
                     if _is_code(*where) or _is_no_key(*where):
                         continue
+                if rule.option and self.code_values and _names_options(text, s, m.start()):
+                    continue
                 add(rule.type, s, e, _normalise(rule.type, m.group(rule.group)))
         for rx in self._deny:
             for m in rx.finditer(text):

@@ -1498,11 +1498,51 @@
       "classes": []
     },
     {
+      "name": "colon: a sentence that names a group",
+      "class": "secret",
+      "parts": [
+        "to steal corporate cred",
+        "entials: attackers altered settings on old routers, says a note on APT28 (FIN7's 2FA).\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
       "name": "colon: a sentence with a date",
       "class": "secret",
       "parts": [
         "short-lived cred",
         "entials: IAM role sessions for services, and more in 2026.\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "colon: a technique behind its number",
+      "class": "secret",
+      "parts": [
+        "T1552.004 (unsecured cred",
+        "entials: private keys), T1566\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "colon: a second one behind its number",
+      "class": "secret",
+      "parts": [
+        "seen: T1606 (forge web cred",
+        "entials: web cookies).\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "colon: a list of options",
+      "class": "secret",
+      "parts": [
+        "running with -N, -R, -P, -l, -p",
+        "w flags'}, more\n"
       ],
       "verdict": "allowed",
       "classes": []
@@ -1726,6 +1766,126 @@
       "name": "colon: looks like it 18",
       "class": "secret",
       "parts": [
+        "T1552.004 (unsecured cred",
+        "entials: private)\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 19",
+      "class": "secret",
+      "parts": [
+        "T1552.004 (unsecured cred",
+        "entials: private keys Zq8x)\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 20",
+      "class": "secret",
+      "parts": [
+        "T1552.004 (unsecured cred",
+        "entials: private keys)Zq8x\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 21",
+      "class": "secret",
+      "parts": [
+        "T1566.001 (unsecured cred",
+        "entials: private keys)\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 22",
+      "class": "secret",
+      "parts": [
+        "run tool -p",
+        "w flags\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 23",
+      "class": "secret",
+      "parts": [
+        "run tool -N, -p",
+        "w flags\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 24",
+      "class": "secret",
+      "parts": [
+        "run tool -N -R -p",
+        "w flags\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 25",
+      "class": "secret",
+      "parts": [
+        "running with -N, -R, -p",
+        "w hunter\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 26",
+      "class": "secret",
+      "parts": [
+        "running with -N, -R, -p",
+        "w flags7\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 27",
+      "class": "secret",
+      "parts": [
+        "running with -N, -R, -p",
+        "w=flags-Zq8x\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 28",
+      "class": "secret",
+      "parts": [
         "cred",
         "entials: attackers altered settings on old routers\n"
       ],
@@ -1735,7 +1895,7 @@
       ]
     },
     {
-      "name": "colon: looks like it 19",
+      "name": "colon: looks like it 29",
       "class": "secret",
       "parts": [
         "stolen cred",
@@ -1747,7 +1907,7 @@
       ]
     },
     {
-      "name": "colon: looks like it 20",
+      "name": "colon: looks like it 30",
       "class": "secret",
       "parts": [
         "stolen cred",
@@ -1759,7 +1919,7 @@
       ]
     },
     {
-      "name": "colon: looks like it 21",
+      "name": "colon: looks like it 31",
       "class": "secret",
       "parts": [
         "stolen cred",
@@ -1771,7 +1931,7 @@
       ]
     },
     {
-      "name": "colon: looks like it 22",
+      "name": "colon: looks like it 32",
       "class": "secret",
       "parts": [
         "stolen cred",
@@ -1783,7 +1943,7 @@
       ]
     },
     {
-      "name": "colon: looks like it 23",
+      "name": "colon: looks like it 33",
       "class": "secret",
       "parts": [
         "stolen cred",
@@ -1795,7 +1955,7 @@
       ]
     },
     {
-      "name": "colon: looks like it 24",
+      "name": "colon: looks like it 34",
       "class": "secret",
       "parts": [
         "stolen cred",
@@ -1807,7 +1967,55 @@
       ]
     },
     {
-      "name": "colon: looks like it 25",
+      "name": "colon: looks like it 35",
+      "class": "secret",
+      "parts": [
+        "stolen cred",
+        "entials: attackers altered settings on old routers with Abc12\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 36",
+      "class": "secret",
+      "parts": [
+        "stolen cred",
+        "entials: attackers altered settings on old routers with APT28-Zq8x\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 37",
+      "class": "secret",
+      "parts": [
+        "stolen cred",
+        "entials: attackers altered settings on old routers with AB12CD\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 38",
+      "class": "secret",
+      "parts": [
+        "stolen cred",
+        "entials: attackers altered settings on old routers with ABCDE1\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "colon: looks like it 39",
       "class": "secret",
       "parts": [
         "stolen cred",
@@ -1819,7 +2027,7 @@
       ]
     },
     {
-      "name": "colon: looks like it 26",
+      "name": "colon: looks like it 40",
       "class": "secret",
       "parts": [
         "stolen cred",
@@ -1831,7 +2039,7 @@
       ]
     },
     {
-      "name": "colon: looks like it 27",
+      "name": "colon: looks like it 41",
       "class": "secret",
       "parts": [
         "stolen cred",
