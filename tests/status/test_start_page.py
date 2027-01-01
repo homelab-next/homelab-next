@@ -685,6 +685,19 @@ def test_a_check_is_counted_once_only_where_what_it_counts_has_a_card(pointed):
     assert "1 unit failed" not in said
 
 
+def test_a_red_check_of_one_alarm_rule_goes_behind_its_yellow_card_and_no_other(pointed):
+    pointed.rec("catalog", d("units-failed", "fail", "1 unit failed"))
+    pointed.rec("jobs", d("all-points", "fail", "1 point not answering"))
+    pointed.rec("up", d(AT, "warn", "slow to answer"))
+    pointed.rec("named-alerts", d(f"OtherRule:{NET}40:9100", "warn", "something else"))
+    said = words(" ".join(c for _level, c in cards(pointed.root())))
+    assert "1 unit failed" in said
+    pointed.rec("named-alerts", d(f"UnitFailed:{NET}40:9100", "warn", "a unit has failed"))
+    said = words(" ".join(c for _level, c in cards(pointed.root())))
+    assert "a unit has failed" in said and "1 unit failed" not in said
+    assert "1 point not answering" in said  # it counts a whole source: red stays beside yellow
+
+
 # ---------------------------------------------------------------- alarms that cannot be read
 def test_alarms_that_cannot_be_read_are_a_yellow_card(world):
     world.views["sources"]["named-alerts"] = {"category": "alarms", "security": False}

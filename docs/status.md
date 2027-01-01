@@ -1446,9 +1446,9 @@ start page cannot be built, `/` shows the old page and says so.
 - **A security alert has no Dismiss** (ADR-0065 decision 5). Its card links to the product that
   holds it, where the site named one, else to the reading.
 - **One problem, one card.** A check named in the layout's `counting_checks` with what it counts
-  (a source, or `<source>/<item>` for one alarm rule) gets no card while that has one as bad as
-  its own, unless an agent was sent to the check or it waits for a person. It stays red on the map
-  and in the lists. Where `counts` is a whole source, a check that is red for another reason of
+  (a source, or `<source>/<item>` for one alarm rule) gets no card while that has one: for one
+  alarm rule any card, else one as bad as its own. It keeps its card when an agent was sent to the
+  check or it waits for a person. It stays red on the map and in the lists. Where `counts` is a whole source, a check that is red for another reason of
   that source is hidden too. Cards of the `same_endpoint` sources about one `HOST:PORT` are one
   while a down target or probe is among them (two URLs with different paths are two services, and a
   bare `HOST:PORT` joins the worst): the worst reading's sentence leads, an alarm's before a
