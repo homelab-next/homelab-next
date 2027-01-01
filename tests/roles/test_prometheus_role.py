@@ -590,6 +590,17 @@ def test_a_site_rule_file_setting_that_is_not_a_list_of_distinct_yml_paths_is_re
     assert "prometheus_extra_rule_files" in r.stdout, r.stdout
 
 
+CRASH_LOOPING = (
+    "increase(hw_container_restarts_total[30m]) >= 3 and on (instance, container) "
+    "(hw_container_uptime_seconds < 300 or hw_container_healthy == 0 or hw_container_running == 0 "
+    "or count_over_time((increase(hw_container_restarts_total[10m]) > 0)[30m:1m]) > 15)"
+)
+RESTARTING_REPEATEDLY = (
+    "increase(hw_container_restarts_total[3h]) >= 3 and on (instance, container) "
+    "count_over_time((increase(hw_container_restarts_total[10m]) > 0)[3h:1m]) > 15"
+)
+
+
 # ----------------------------------------------------------------------------- the product's own checks
 
 
@@ -616,6 +627,79 @@ def test_the_rendered_configuration_passes_promtool(tmp_path):
     )  # fmt: skip
     assert r.returncode == 0, r.stdout + r.stderr
     assert "SUCCESS" in r.stdout
+
+
+def _restart_series() -> str:
+    """One container a host, a sample a minute for 75 minutes: restarts, uptime, health, running."""
+    minutes = range(75)
+    cases = {
+        # a guest restarts: the service is up before its database, 8 restarts in 30 seconds, then healthy
+        "night": (lambda m: 8 if m >= 3 else 0, lambda m: 33000 + 60 * m if m < 3 else max(0, 60 * (m - 4)),
+                  lambda m: "_" if m in (3, 4) else 1),  # no health series while it starts
+        "nocheck": (lambda m: 8 if m >= 3 else 0, lambda m: 33000 + 60 * m if m < 3 else max(0, 60 * (m - 4)), None),
+        # the runtime's longest pause, a minute between tries; no healthcheck
+        "fast": (lambda m: m + 1 if m >= 2 else 0, lambda m: 30, None),
+        "every5": (lambda m: m // 5, lambda m: 60 * (m % 5), lambda m: 1),
+        "slow20": (lambda m: m // 20, lambda m: 60 * (m % 20), lambda m: 1),
+        # a burst that ended with the container up and failing its healthcheck
+        "stuck": (lambda m: 8 if m >= 3 else 0, lambda m: 1000 + 60 * m, lambda m: 0),
+    }  # fmt: skip
+    lines = []
+    for host, (restarts, uptime, healthy) in cases.items():
+        families = {"restarts_total": restarts, "uptime_seconds": uptime, "healthy": healthy,
+                    "running": lambda m: 1}  # fmt: skip
+        for family, value in families.items():
+            if value is not None:
+                series = f'hw_container_{family}{{instance="{host}", container="app"}}'
+                values = " ".join(str(value(m)) for m in minutes)
+                lines.append(f"      - {{series: '{series}', values: '{values}'}}")
+    return "\n".join(lines)
+
+
+def _restart_expectations() -> str:
+    """At each instant, exactly these hosts have the alert firing."""
+    loop, slow = "ContainerCrashLooping", "ContainerRestartingRepeatedly"
+    expected = [
+        (loop, 9, []),
+        (loop, 12, ["fast", "stuck"]),
+        (loop, 30, ["every5", "fast", "stuck"]),
+        (loop, 70, ["every5", "fast"]),
+        (slow, 12, []),
+        (slow, 30, ["every5", "fast"]),
+        (slow, 59, ["every5", "fast"]),
+        (slow, 61, ["every5", "fast", "slow20"]),
+    ]
+    lines = []
+    for name, minute, hosts in expected:
+        expr = f'count by (instance) (ALERTS{{alertname="{name}", alertstate="firing"}})'
+        samples = ", ".join(f"{{labels: '{{instance=\"{h}\"}}', value: 1}}" for h in hosts)
+        lines += [
+            f"      - expr: '{expr}'",
+            f"        eval_time: {minute}m",
+            f"        exp_samples: [{samples}]",
+        ]
+    return "\n".join(lines)
+
+
+def test_a_burst_of_restarts_that_ended_rings_nothing_and_a_loop_still_rings(tmp_path):
+    require_tool("docker")
+    assert render(tmp_path).returncode == 0
+    work = tmp_path / "rules"
+    work.mkdir()
+    shutil.copy(tmp_path / "data/config/rules.yml", work / "rules.yml")
+    (work / "tests.yml").write_text(
+        "rule_files: [/etc/prometheus/rules.yml]\nevaluation_interval: 1m\ntests:\n"
+        f"  - interval: 1m\n    input_series:\n{_restart_series()}\n"
+        f"    promql_expr_test:\n{_restart_expectations()}\n"
+    )
+    for p in (work, work / "rules.yml", work / "tests.yml"):
+        p.chmod(0o755 if p.is_dir() else 0o644)
+    r = _promtool(
+        tmp_path,
+        "test", "rules", "/work/tests.yml",
+        mounts={work / "rules.yml": "/etc/prometheus/rules.yml", work / "tests.yml": "/work/tests.yml"},
+    )  # fmt: skip
+    assert r.returncode == 0, r.stdout + r.stderr
 
 
 RULE_TESTS = """\
@@ -2387,11 +2471,11 @@ def test_the_container_rules_page_on_a_crash_loop_a_slow_one_a_stopped_and_an_un
         if "alert" in x
     }
     loop, slow = by["ContainerCrashLooping"], by["ContainerRestartingRepeatedly"]
-    assert loop["expr"] == "increase(hw_container_restarts_total[30m]) >= 3"
+    assert loop["expr"] == CRASH_LOOPING and loop["for"] == "8m"
     assert (
         loop["labels"]["severity"] == "critical" and "OOMKilled" in loop["annotations"]["summary"]
     )
-    assert slow["expr"] == "increase(hw_container_restarts_total[3h]) >= 3"
+    assert slow["expr"] == RESTARTING_REPEATEDLY and "for" not in slow
     assert slow["labels"]["severity"] == "warning"
     down, sick = by["ContainerNotRunning"], by["ContainerUnhealthy"]
     assert down["expr"].startswith(

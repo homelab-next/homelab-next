@@ -48,7 +48,8 @@ A row the lake would refuse (a field outside the pinned schema, a bad type, no l
 ``<prefix><table>/_rejected/`` beside its reason, counted, and never blocks the rest of its batch; a run in
 which every row was refused exits 1, so a pipeline shipping unlabelled events is loud and not a
 green unit with an empty table (LL-008's shape). A lake that is down is retried a bounded number of
-times (the write is replay-safe, so a retry cannot duplicate), then the table's run stops and exits
+times (the write is replay-safe, so a retry cannot duplicate), and one that does not answer at all is
+asked again for about two and a half minutes first (a guest that restarts); then the table's run stops and exits
 1 with the objects still staged. A LIST of the object store that times out, loses the connection or
 is answered 5xx is retried too (:class:`ListRetry`: a read, three minutes at most for a whole run);
 any other refusal (a permission, a missing bucket) is raised at once.
@@ -259,6 +260,20 @@ LIST_RETRY_BUDGET_S = 180
 _LIST_TRANSIENT = re.compile(r"\Atransport error |: HTTP 5\d\d ")
 
 
+#: the pauses before a run asks a lake that does not answer again (155 s: a guest that restarts
+#: brings its catalog back within that), once per run and over all of its lake calls
+LAKE_AWAY_DELAYS_S = (5, 10, 20, 30, 30, 30, 30)
+#: the clients' words for "the lake did not answer": no connection, or 502, 503 or 504 from what
+#: stands in front of it. A refused sign-in, bad data and a commit conflict are none of these.
+_LAKE_AWAY = re.compile(
+    r"\A(cannot reach [\w ]+: "
+    r"|catalog sign-in: no token from the token endpoint \((?!\w*(Decode|Value)Error)"
+    r"|catalog sign-in: the token endpoint answered HTTP 50[234]\b"
+    r"|catalog \S+ \S+: HTTP 50[234]\b"
+    r"|\w+ HTTP 50[234]:)"
+)
+
+
 class ListRetry:
     """Bounded retry of the object store's LIST, a read; nothing that writes goes through here. One
     instance per run, so the budget covers all of the run's LISTs: a retry starts only when the
@@ -440,6 +455,7 @@ class Writer:
         self.snapshot_keep, self.snapshot_max_age_hours = snapshot_keep, snapshot_max_age_hours
         self._sleep, self._clock = sleep, clock
         self.list_retry = ListRetry(sleep=sleep)
+        self._away_delays = list(LAKE_AWAY_DELAYS_S)
         # per-run safety: stop starting objects after ``max_run_s`` seconds (0: no budget), record the
         # run's progress every ``record_every`` committed objects (0: only at the end), and stop at the
         # next object boundary once :meth:`stop` was called (SIGTERM)
@@ -521,12 +537,32 @@ class Writer:
         return f"{self.prefix}{self.table}/{REJECTED}/{rest.replace('/', '__')}"
 
     # -- one object
+    def _reach(self, fn):
+        """``fn()``, asked again while the lake does not answer, until the run's pauses are used up
+        (or it was told to stop). Both callers are replay-safe."""
+        while True:
+            try:
+                return fn()
+            except LakeError as exc:
+                if self._stop or not self._away_delays or not _LAKE_AWAY.search(str(exc)):
+                    raise
+                delay = self._away_delays.pop(0)
+                print(
+                    f"lake-writer: the lake does not answer ({_cut(str(exc), 200)}); "
+                    f"asking again in {delay} s",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                self._sleep(delay)
+
     def _commit(self, rows, key, position=None):
         """Commit ``rows`` under ``key``, retrying only what a retry cannot duplicate."""
         last = None
         for attempt in range(1, self.max_attempts + 1):
             try:
-                return self.ingestor.ingest(rows, batch_id=key, position=position or key)
+                return self._reach(
+                    lambda: self.ingestor.ingest(rows, batch_id=key, position=position or key)
+                )
             except (
                 RowRejected,
                 SchemaMismatch,
@@ -643,9 +679,11 @@ class Writer:
         res["totals"] = dict(before)  # carried, so a partial record keeps them too
         n_before = None
         self.list_retry = ListRetry(sleep=self._sleep)
+        self._away_delays = list(LAKE_AWAY_DELAYS_S)
         started, mark = self._monotonic(), [0]
         try:
-            self.ingestor.start()  # a crash window: the lake is ahead of the checkpoint
+            # the run's first lake call; a crash window: the lake is ahead of the checkpoint
+            self._reach(self.ingestor.start)
             keys = self._pending_or_note()
             n_before = len(keys)
             if self.max_batches:

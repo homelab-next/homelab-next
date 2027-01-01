@@ -760,8 +760,16 @@ groups:
       # Containers (README "Container alerts"): Docker restarts a crashed container silently, so neither a failed
       # systemd unit nor the kernel's OOM kill (HostOomKill) shows it. The hardware-metrics control's `containers`
       # collector exports the runtime's own restart count, state and health; a host without Docker exports none.
+      # A burst that ended is no crash loop (a guest that restarts starts a service before its database: eight
+      # restarts in 30 seconds, then healthy). So the restarts must also be either unsettled for the whole `for`
+      # (started under 5 minutes ago, unhealthy or not running), or spread over more than 15 minutes of the window
+      # (a minute counts when a restart lies in the 10 minutes before it: one burst of up to 5 minutes is at most 15).
       - alert: ContainerCrashLooping
-        expr: increase(hw_container_restarts_total[30m]) >= 3
+        expr: >-
+          increase(hw_container_restarts_total[30m]) >= 3 and on (instance, container)
+          (hw_container_uptime_seconds < 300 or hw_container_healthy == 0 or hw_container_running == 0
+          or count_over_time((increase(hw_container_restarts_total[10m]) > 0)[30m:1m]) > 15)
+        for: 8m
         labels:
           severity: critical
         annotations:
@@ -769,9 +777,12 @@ groups:
           summary: "{{ $labels.instance }} container {{ $labels.container }} restarted {{ $value | printf \"%.0f\" }} times in 30 minutes: it is crash-looping; look at OOMKilled and ExitCode in docker inspect {{ $labels.container }} and read its log (docker logs --tail 200)"
 {% endraw %}
       # A slow loop (the Trino Metaspace loop of 2026-12-02 restarted every 45 to 80 minutes) never reaches three
-      # restarts in 30 minutes: this rule catches that shape at the third restart within three hours.
+      # restarts in 30 minutes: this rule catches that shape at the third restart within three hours. One burst
+      # is left out in the same way as above.
       - alert: ContainerRestartingRepeatedly
-        expr: increase(hw_container_restarts_total[3h]) >= 3
+        expr: >-
+          increase(hw_container_restarts_total[3h]) >= 3 and on (instance, container)
+          count_over_time((increase(hw_container_restarts_total[10m]) > 0)[3h:1m]) > 15
         labels:
           severity: warning
         annotations:

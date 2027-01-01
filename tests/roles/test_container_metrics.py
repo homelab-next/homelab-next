@@ -313,14 +313,42 @@ def first_firing(samples, window_s, threshold):
     return None
 
 
+def spread_minutes(samples, now, window_s):
+    """The rules' `count_over_time((increase(..[10m]) > 0)[window:1m])`."""
+    return sum(increase(samples, t, 600) > 0 for t, _ in samples if now - window_s < t <= now)
+
+
+def repeatedly(samples, window_s=3 * 3600):
+    """The instants at which ContainerRestartingRepeatedly's expression holds."""
+    return [
+        t
+        for t, _ in samples
+        if increase(samples, t, window_s) >= 3 and spread_minutes(samples, t, window_s) > 15
+    ]
+
+
+def crash_looping(samples, uptime, healthy=lambda t: None):
+    """The instants at which ContainerCrashLooping fires: its expression held for the whole 8 minutes."""
+    held, out = 0, []
+    for t, _ in samples:
+        unsettled = uptime(t) < 300 or healthy(t) == 0
+        true = increase(samples, t, 1800) >= 3 and (
+            unsettled or spread_minutes(samples, t, 1800) > 15
+        )
+        held = held + 1 if true else 0
+        if held > 8:
+            out.append(t)
+    return out
+
+
 def _hhmm(t):
     return __import__("time").strftime("%d %H:%M", __import__("time").gmtime(t))
 
 
 def _rule_expr(name):
-    m = re.search(rf"- alert: {name}\n\s+expr: (.+)", RULES.read_text())
+    m = re.search(rf"- alert: {name}\n\s+expr: (>-\n(?: {{10}}.+\n)+|.+)", RULES.read_text())
     assert m, name
-    return m.group(1).strip()
+    return " ".join(m.group(1).removeprefix(">-").split())
 
 
 def test_replay_a_three_in_thirty_minutes_rule_would_not_have_caught_the_metaspace_loop_but_three_in_three_hours_does():
@@ -339,10 +367,14 @@ def test_replay_a_three_in_thirty_minutes_rule_would_not_have_caught_the_metaspa
     s = _series(INCIDENT)
     assert s[-1][1] == 10  # the fixture's RestartCount
     # the shipped rules' own windows and thresholds are what is replayed
-    assert _rule_expr("ContainerCrashLooping") == "increase(hw_container_restarts_total[30m]) >= 3"
-    assert (
-        _rule_expr("ContainerRestartingRepeatedly")
-        == "increase(hw_container_restarts_total[3h]) >= 3"
+    assert _rule_expr("ContainerCrashLooping") == (
+        "increase(hw_container_restarts_total[30m]) >= 3 and on (instance, container) "
+        "(hw_container_uptime_seconds < 300 or hw_container_healthy == 0 or hw_container_running == 0 "
+        "or count_over_time((increase(hw_container_restarts_total[10m]) > 0)[30m:1m]) > 15)"
+    )
+    assert _rule_expr("ContainerRestartingRepeatedly") == (
+        "increase(hw_container_restarts_total[3h]) >= 3 and on (instance, container) "
+        "count_over_time((increase(hw_container_restarts_total[10m]) > 0)[3h:1m]) > 15"
     )
     assert first_firing(s, 30 * 60, 3) is None, (
         "a 3-in-30-minutes rule does NOT fire on this incident"
@@ -351,11 +383,10 @@ def test_replay_a_three_in_thirty_minutes_rule_would_not_have_caught_the_metaspa
     assert _hhmm(first_firing(s, 2 * 3600, 3)) == "03 00:15", (
         "3 in 2 hours fires only at the sixth restart"
     )
-    t = first_firing(s, 3 * 3600, 3)
-    assert _hhmm(t) == "02 21:32"
-    last = max(i for i, (_, n) in enumerate(s) if increase(s, s[i][0], 3 * 3600) >= 3)
+    fired = repeatedly(s)  # restarts far apart: the spread condition takes nothing away
+    assert _hhmm(fired[0]) == "02 21:32"
     assert (
-        _hhmm(s[last][0]) == "03 01:36"
+        _hhmm(fired[-1]) == "03 01:36"
     )  # firing until the 22:38 restart leaves the window (to the minute: the sample edge)
     assert first_firing(s, 3600, 2) is not None and _hhmm(first_firing(s, 3600, 2)) == "02 20:10"
 
@@ -363,12 +394,34 @@ def test_replay_a_three_in_thirty_minutes_rule_would_not_have_caught_the_metaspa
 def test_replay_a_tight_crash_loop_fires_the_thirty_minute_rule_and_a_single_restart_fires_nothing():
     tight = _series([(2, 19, 0), (2, 19, 8), (2, 19, 16), (2, 19, 24)])  # every 8 minutes
     assert _hhmm(first_firing(tight, 30 * 60, 3)) == "02 19:16"
+    # more than 5 minutes between tries: critical once the spread has held for the `for`
+    assert _hhmm(crash_looping(tight, uptime=lambda t: 400)[0]) == "02 19:24"
     one = _series([(2, 19, 0)])
     assert first_firing(one, 30 * 60, 3) is None and first_firing(one, 3 * 3600, 3) is None
     # a recreated container (counter back to 0) is a reset, not three restarts
     recreated = [(t, n) for t, n in _series([(2, 19, 0)], start_count=40)] + []
     recreated = [(t, 0 if t > recreated[300][0] else n) for t, n in recreated]
     assert first_firing(recreated, 3 * 3600, 3) is None
+
+
+def test_replay_a_burst_of_restarts_that_ended_fires_neither_rule():
+    """A guest restarted by itself: the service was up before its database, the runtime restarted it
+    8 times within 30 seconds, and it was healthy a minute later."""
+    night = _series([(2, 19, 0)] * 8, start_count=0)
+    started = night[60][0]  # 19:00, the sample at which the counter reads 8
+    assert night[59][1] == 0 and night[60][1] == 8
+
+    def uptime(t):
+        return max(0, t - started - 60) if t >= started else 33000
+
+    assert first_firing(night, 30 * 60, 3) == started  # what the count alone did
+    assert crash_looping(night, uptime) == [] and repeatedly(night) == []
+    # it came up and stays unhealthy: that still rings
+    assert crash_looping(night, uptime, healthy=lambda t: 0)[0] == started + 480
+    # a minute between tries and never up: critical 8 minutes after the third restart
+    fast = _series([(2, 19, m) for m in range(30)], start_count=0)
+    third = fast[62][0]
+    assert crash_looping(fast, uptime=lambda t: 30)[0] == third + 480
 
 
 @pytest.mark.static
