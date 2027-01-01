@@ -229,6 +229,10 @@ argument_specs:
         type: path
         description: "The folder file-results.json is delivered into (hnx status serve --file-results), readable by the hub's user; empty: no page of files handed in."
         default: ""
+      status_hub_attack_tests_dir:
+        type: path
+        description: "The folder attack-tests.json is delivered into (hnx status serve --attack-tests), readable by the hub's user; empty: no page of attack tests."
+        default: ""
       status_hub_agent_answers_dir:
         type: path
         description: "The folder agent-answers.json is delivered into (hnx status serve --agent-answers), readable by the hub's user: what a sent agent found, on the page of the item; the sender then tells the agent so (hnx status sender --answers-shown). Needs status_hub_sender; empty: nothing is said of an answer."

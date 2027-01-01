@@ -22,7 +22,7 @@
                      [--registers DIR] [--briefs DIR] [--applies DIR] [--lab-map FILE]
                      [--agent-runs FILE]
                      [--approved DIR]
-                     [--fleet-record DIR] [--file-results DIR]
+                     [--fleet-record DIR] [--file-results DIR] [--attack-tests DIR]
                      [--guests DIR --guests-site SITE [--guests-registry FILE]]
                      [--maps ROOT] [--invariants-results FILE] [--roster FILE]
                      [--mcp-catalog DIR]
@@ -173,7 +173,11 @@ def _document(args, reg, specs, views, clock, site=None, *, approvals=False, map
 
 def _delivered_panels(args) -> frozenset[str]:
     """The pages over a delivered file whose folder is given."""
-    given = {"work": "fleet_record", "file-results": "file_results"}
+    given = {
+        "work": "fleet_record",
+        "file-results": "file_results",
+        "attack-tests": "attack_tests",
+    }
     return frozenset(panel for panel, flag in given.items() if getattr(args, flag, None))
 
 
@@ -609,6 +613,11 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         help="the folder file-results.json is delivered into: serve the page of files handed to "
         "the malware sandbox (docs/status.md, section 'Files handed in page')",
     )
+    p.add_argument(
+        "--attack-tests",
+        help="the folder attack-tests.json is delivered into: serve the page of the results of the "
+        "site's own harmless attack tests (docs/status.md, section 'Attack tests page')",
+    )
     map_opts(p)
     agents_opt(p)
     p.add_argument(
@@ -1021,6 +1030,7 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
             approved=_approved_site(args, clock),
             work=_work_site(args, registers, clock),
             file_results=_file_results_site(args, clock),
+            attack_tests=_attack_tests_site(args, clock),
             baselines=_baseline_site(args),
             approvals=approvals,
             settings=settings,
@@ -1272,6 +1282,15 @@ def _file_results_site(args, clock: Callable[[], float]):
     from .file_results_page import FileResultsSite
 
     return FileResultsSite(args.file_results, clock=clock)
+
+
+def _attack_tests_site(args, clock: Callable[[], float]):
+    """The page of the attack tests for ``--attack-tests DIR``, or None."""
+    if not getattr(args, "attack_tests", None):
+        return None
+    from .attack_tests_page import AttackTestsSite
+
+    return AttackTestsSite(args.attack_tests, clock=clock, local=args.time_zone)
 
 
 def _registers_site(args, clock: Callable[[], float]):

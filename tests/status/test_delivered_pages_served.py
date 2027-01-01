@@ -16,14 +16,21 @@ from homelabnext.registry.model import load
 from homelabnext.status import build_status, load_views
 from homelabnext.status.agents import ActivityStore
 from homelabnext.status.agents.pages import AgentSite
-from homelabnext.status.cli import _delivered_panels, _file_results_site, _work_site
+from homelabnext.status.attack_tests_page import AttackTestsSite
+from homelabnext.status.cli import (
+    _attack_tests_site,
+    _delivered_panels,
+    _file_results_site,
+    _work_site,
+)
+from homelabnext.status.clocktime import LocalClock
 from homelabnext.status.file_results_page import FileResultsSite
 from homelabnext.status.model import iso
 from homelabnext.status.serve import LOOPBACK, make_server
 from homelabnext.status.views import DELIVERED_PANELS, WITHHELD_PANELS, public_status
 from homelabnext.status.work_page import WorkSite
 
-ROUTES = ("/work", "/file-results")
+ROUTES = ("/work", "/file-results", "/attack-tests", "/attack-tests/never")
 
 
 def doc(**kw):
@@ -53,6 +60,7 @@ def served(tmp_path):
             agents=agents,
             work=WorkSite(tmp_path, clock=clock) if on else None,
             file_results=FileResultsSite(tmp_path, clock=clock) if on else None,
+            attack_tests=AttackTestsSite(tmp_path, clock=clock) if on else None,
             allow_remote=True,
             host=LOOPBACK,
             allowed_hosts=["status.lab.example"],
@@ -79,7 +87,14 @@ def test_served_only_through_the_front_door(served):
     for path in ("/", "/status.json"):
         code, _, body = request(base, path)
         assert code == 200
-        for trace in (b"file-results", b'"/work"', b"Who works on what", b"Files handed in"):
+        for trace in (
+            b"file-results",
+            b'"/work"',
+            b"Who works on what",
+            b"Files handed in",
+            b"attack-tests",
+            b"Attack tests",
+        ):
             assert trace not in body
 
 
@@ -91,10 +106,15 @@ def test_without_the_flags_the_routes_are_403_then_404(served):
 
 
 def test_the_cli_builds_each_site_only_with_its_flag(tmp_path):
-    off = SimpleNamespace(fleet_record=None, file_results=None)
+    off = SimpleNamespace(fleet_record=None, file_results=None, attack_tests=None)
+    assert _attack_tests_site(off, Clock()) is None
     assert _work_site(off, None, Clock()) is None and _file_results_site(off, Clock()) is None
     assert _delivered_panels(off) == frozenset()
-    on = SimpleNamespace(fleet_record=str(tmp_path), file_results=str(tmp_path))
+    folder = str(tmp_path)
+    on = SimpleNamespace(
+        fleet_record=folder, file_results=folder, attack_tests=folder, time_zone=LocalClock()
+    )
+    assert isinstance(_attack_tests_site(on, Clock()), AttackTestsSite)
     assert isinstance(_work_site(on, None, Clock()), WorkSite)
     assert isinstance(_file_results_site(on, Clock()), FileResultsSite)
     assert _delivered_panels(on) == DELIVERED_PANELS
@@ -121,6 +141,7 @@ def test_the_role_passes_each_folder_only_when_set():
     for var, flag in (
         ("status_hub_fleet_record_dir", "--fleet-record"),
         ("status_hub_file_results_dir", "--file-results"),
+        ("status_hub_attack_tests_dir", "--attack-tests"),
     ):
         assert f"{{% if {var} | length > 0 %}} {flag} {{{{ {var} }}}}{{% endif %}}" in unit
         assert defaults[var] == ""

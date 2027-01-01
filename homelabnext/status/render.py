@@ -296,6 +296,40 @@ border-bottom:1px solid var(--line)}.board{grid-auto-flow:row;grid-auto-columns:
 .hudp nav{display:flex}}
 """
 _CSS += webapp.BACK_CSS
+# the page "Attack tests" (.attack_tests_page): every selector is its own, below .at
+_CSS += """
+.at{max-width:70rem}.at h3{margin:1.5rem 0 .5rem;font-size:1.02rem}.at p{margin:0}
+.at h4{margin:0 0 .6rem;font-size:1.02rem}.at small{color:var(--mute);font-size:.82rem;font-weight:400}
+.at .at-lead{font-size:1.2rem;line-height:1.35;font-weight:600}.at .at-sub{color:var(--mute);margin-top:.35rem}
+.at .hcard{margin:.8rem 0 0}
+.at-misses{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.7rem}
+.at-miss{background:rgba(248,113,113,.08);border:1px solid var(--line);border-left:.3rem solid var(--fail);
+border-radius:.4rem;padding:.75rem .9rem;min-width:0;overflow-wrap:anywhere}
+.at .at-tag{color:var(--fail);font-weight:600;font-size:.86rem;margin-bottom:.2rem}
+.at dl{display:block}.at dt{color:var(--mute);font-size:.82rem;margin-top:.55rem}
+.at-list{list-style:none;margin:0;padding:.2rem .8rem;background:var(--panel);border:1px solid var(--line);
+border-radius:.4rem}
+.at-item{display:grid;grid-template-columns:minmax(0,1fr) 8.5rem 9.5rem 20rem;gap:.8rem;align-items:center;
+padding:.6rem 0;border-top:1px solid var(--line);overflow-wrap:anywhere}.at-item:first-child{border-top:0}
+.at-what{display:flex;gap:.55rem;min-width:0}.at-what small,.at-when small{display:block}.at-yes{color:var(--ok)}
+.at-secs,.at-when{font-variant-numeric:tabular-nums}.at-secs{text-align:right;white-space:nowrap}
+.at .at-old{color:var(--ink);font-weight:600;white-space:nowrap}
+.at-hist{display:flex;flex-wrap:wrap;gap:.25rem;list-style:none;margin:0;padding:0}
+.at-hist li{width:3.1rem;text-align:center;border:1px solid var(--line);border-radius:.3rem;padding:.1rem 0;
+line-height:1.2}.at-hist b{display:block}.at-hist span{display:block;font-size:.68rem;color:var(--mute);
+white-space:nowrap}.at-hist .at-ok b{color:var(--ok)}.at-hist .at-no{border:2px solid var(--fail)}
+.at-hist .at-no b{color:var(--fail)}.at-miss .at-hist{margin-top:.2rem}
+.at .at-key{color:var(--mute);font-size:.86rem;margin-bottom:.5rem}
+.at .at-quiet{color:var(--mute);margin-top:1.3rem;padding-top:.8rem;border-top:1px solid var(--line)}
+.at .at-quiet+.at-quiet{margin-top:.5rem;padding-top:0;border-top:0}.at-quiet a{text-decoration:underline}
+.at-rules{list-style:none;margin:.8rem 0;padding:.2rem .8rem;background:var(--panel);border:1px solid var(--line);
+border-radius:.4rem}.at-rules li{padding:.45rem 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.at-rules li:first-child{border-top:0}
+@media (max-width:72rem){.at-misses{grid-template-columns:minmax(0,1fr)}
+.at-item{grid-template-columns:minmax(0,1fr) auto;gap:.4rem .6rem;padding:.7rem 0}.at-what{grid-column:1/3}
+.at-secs{text-align:left;padding-left:1.4rem}.at-when{text-align:right}.at-when small{display:inline;margin-left:.4rem}
+.at-when small.at-old{display:block;margin:0}.at-item .at-hist{grid-column:1/3;padding-left:1.4rem}}
+"""
 
 
 #: logical ids that always have a page (a capability has one only when it is a conformance

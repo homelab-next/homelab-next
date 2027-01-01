@@ -111,6 +111,8 @@ PAGE_PANELS = {
     # malware sandbox's submissions (.file_results_page), with ``--file-results DIR``
     "work": "/work",
     "file-results": "/file-results",
+    # the site's own harmless attack tests (.attack_tests_page), with ``--attack-tests DIR``
+    "attack-tests": "/attack-tests",
     # every machine around a circle with one light (homelabnext.status.lab_map), ``--lab-map FILE``
     "lab-map": "/lab-map",
     # the agent runs and one run step by step (homelabnext.status.agent_runs), ``--agent-runs FILE``
@@ -127,7 +129,7 @@ REGISTER_PANELS = frozenset({"kanban", "lessons", "runbooks", "invariants"})
 BRIEF_PANELS = frozenset({"brief"})
 CHANGES_PANELS = frozenset({"changes"})
 APPROVED_PANELS = frozenset({"approved"})
-DELIVERED_PANELS = frozenset({"work", "file-results"})
+DELIVERED_PANELS = frozenset({"work", "file-results", "attack-tests"})
 BOARD_PANELS = frozenset({"board"})
 LAB_MAP_PANELS = frozenset({"lab-map"})
 AGENT_RUNS_PANELS = frozenset({"agent-runs"})
