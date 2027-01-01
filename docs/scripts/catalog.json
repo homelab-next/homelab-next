@@ -1299,7 +1299,7 @@
       "inputs": "the instance's job spec (root's), the dispatcher's run file (read and consumed as the lane's user) and the lane's credentials (systemd credentials)",
       "kind": "job",
       "language": "python",
-      "outputs": "the steps' output on stdout (the unit's log file); <lane root>/hnx-runs/<job>.json, the last run's record",
+      "outputs": "the steps' output on stdout (the unit's log file); <lane root>/hnx-runs/<job>.json, the last run's record; and, when the spec's stage_keep names a kind, a lane's own <lane root>/publishable/<kind>/<id>/ items past that age are removed",
       "owner": "platform",
       "path": "modules/cti-pipeline/roles/cti_pipeline/files/hnx-cti-run",
       "purpose": "Run one cti-pipeline job unit's steps in its lane, with the lane's credentials exported only into the job's processes, and record the run for the freshness check.",

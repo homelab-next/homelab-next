@@ -413,6 +413,9 @@ publishing: publishing_gate_lane_sources [{lane, dir}] -> gated, STAGED ONLY und
   of them stay, nothing younger than an hour goes, half-built leftovers go after a day); what the lane still
   stages is never pruned (it would only be copied again). Only directories the wrapper made, directly
   under the lane's kind directory, never a link, are removed.
+* **Expiring staged items.** `cti_pipeline_stage_keep_days` (`{site: 14}`) removes the lane's staged items of
+  that kind older than the UTC stamp in their name, before the pruning above; empty (default): nothing goes. The
+  newest 20 stay, and so does anything not handed off, in conflict or refused; a failed removal is only counted.
 * **Nothing goes live from here.** The shadow lane's items are read by publishing as a stage-only source
   (publishing never deploys or uploads from it, in any mode). The real lane's directory stays unread
   until the cutover repoints publishing at it.

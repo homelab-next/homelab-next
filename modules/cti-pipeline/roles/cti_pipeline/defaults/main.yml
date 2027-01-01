@@ -100,6 +100,9 @@ cti_pipeline_handoff_group:
 # handed-off items the lane no longer stages: the newest this many are kept per kind (older than an hour
 # go); what the lane still stages is never pruned
 cti_pipeline_handoff_keep: 20
+# the lane's own staged items (<lane root>/publishable/<kind>/) older than this many whole days go,
+# by the UTC stamp in the item's name; {site: 14}; empty (default): nothing is removed
+cti_pipeline_stage_keep_days: {}
 
 # --- host tools the app calls (README, "Host preconditions") ----------------------------------------
 # the claude CLI the app's in-job fallback runs (the old pipeline's D1: local model first, this only

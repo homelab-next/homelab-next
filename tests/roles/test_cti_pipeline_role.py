@@ -58,6 +58,13 @@ def test_validate_passes_for_the_handoff_defaults(tmp_path):
         {"cti_pipeline_handoff_group": {"real": "Bad Name", "shadow": "other"}},
         {"cti_pipeline_handoff_group": {"real": "only-one"}},
         {"cti_pipeline_handoff_keep": 0},
+        {"cti_pipeline_stage_keep_days": {"site": 0}},
+        {"cti_pipeline_stage_keep_days": {"site": 3651}},
+        {"cti_pipeline_stage_keep_days": {"news": 14}},
+        {"cti_pipeline_stage_keep_days": {"site": "14"}},
+        {"cti_pipeline_stage_keep_days": {"site": True}},
+        {"cti_pipeline_stage_keep_days": "site: 14"},
+        {"cti_pipeline_stage_keep_days": [{"site": 14}]},
         {"cti_pipeline_claude_cli": "relative/claude"},
         {"cti_pipeline_claude_cli": "/home/ansible/.local/bin/claude"},  # the units hide /home
         {"cti_pipeline_claude_cli": "/root/bin/claude"},
@@ -74,6 +81,7 @@ def test_validate_accepts_a_site_chosen_handoff_and_claude_path(tmp_path):
         "cti_pipeline_handoff_dir": "/srv/handoff/intel",
         "cti_pipeline_handoff_group": {"real": "intel-r", "shadow": "intel-s"},
         "cti_pipeline_handoff_keep": 5,
+        "cti_pipeline_stage_keep_days": {"site": 1, "podcast": 3650},
         "cti_pipeline_claude_cli": "/usr/local/bin/claude",
     }
     r = run_role(tmp_path, ROLE, "validate", v)

@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import time as _t
 from pathlib import Path
 
 import pytest
@@ -42,6 +44,12 @@ def site():
     return ctx, {i["instance"]: i for i in ctx["cti_pipeline_instances"]}
 
 
+def _stamp(days_old: int) -> str:
+    """The UTC stamp a name must begin with for an item that many days old at NOW
+    (2026-11-19T11:00Z), so the age is the wrapper's to read from the name, never from the mtime."""
+    return _t.strftime("%Y%m%dT%H%M%SZ", _t.gmtime(NOW - days_old * 86400))
+
+
 def _item(lane_root: Path, kind: str, name: str, files: dict | None = None, sidecar=True) -> Path:
     d = lane_root / "publishable" / kind / name
     d.mkdir(parents=True)
@@ -55,7 +63,7 @@ def _item(lane_root: Path, kind: str, name: str, files: dict | None = None, side
     return d
 
 
-def _with_handoff(tmp_path, lane="shadow", keep=2):
+def _with_handoff(tmp_path, lane="shadow", keep=2, stage_keep=None):
     spec_path, body = _spec(tmp_path, lane)
     dest = tmp_path / "var" / "lib" / "handoff" / "intel" / lane
     dest.mkdir(parents=True)
@@ -65,6 +73,8 @@ def _with_handoff(tmp_path, lane="shadow", keep=2):
         "dest": str(dest),
         "keep": keep,
     }
+    if stage_keep is not None:
+        body["handoff"]["stage_keep"] = stage_keep
     body["steps"] = [["{python}", "-c", "pass"]]
     spec_path.write_text(json.dumps(body))
     root = Path(body["lane_root"])
@@ -166,6 +176,8 @@ def test_new_items_are_copied_whole_with_group_readable_modes_whatever_the_umask
         "conflicts": 0,
         "refused": 0,
         "skipped": 0,
+        "stage_removed": 0,
+        "stage_remove_failed": 0,
         "pruned": 0,
     }
     got = dest / "site" / "b1"
@@ -396,6 +408,147 @@ def test_a_well_formed_handoff_block_is_accepted(tmp_path):
     run.handoff_guard(body)
 
 
+# ------------------------------------------------------------- the staged items that expire
+
+
+def test_nothing_is_removed_without_the_setting(tmp_path):
+    _p, body, root, dest = _with_handoff(tmp_path)
+    for n in range(run.STAGE_KEEP_MAX + 5):
+        _item(root, "site", f"{_stamp(300 + n)}-old{n}")
+    counts = _hand(body)
+    assert counts["stage_removed"] == counts["stage_remove_failed"] == 0
+    assert len(list((root / "publishable" / "site").iterdir())) == run.STAGE_KEEP_MAX + 5
+    assert (dest / "site" / (_stamp(300) + "-old0") / "sidecar.json").exists()
+
+
+def test_a_setting_removes_an_old_item_and_keeps_a_young_one(tmp_path):
+    _p, body, root, dest = _with_handoff(tmp_path, stage_keep={"site": 14})
+    for n in range(run.STAGE_KEEP_MAX):
+        _item(root, "site", f"{_stamp(1)}-fresh{n:02d}")
+    old = _stamp(20) + "-old"
+    young = _stamp(2) + "-young"
+    _item(root, "site", old)
+    _item(root, "site", young)
+    counts = _hand(body)
+    assert counts["stage_removed"] == 1 and counts["stage_remove_failed"] == 0
+    stage = {p.name for p in (root / "publishable" / "site").iterdir()}
+    assert old not in stage and young in stage
+    assert (dest / "site" / old / "sidecar.json").exists()  # carried before it went
+
+
+def test_the_newest_twenty_stay_however_old(tmp_path):
+    _p, body, root, _dest = _with_handoff(tmp_path, stage_keep={"site": 1})
+    for n in range(25):
+        _item(root, "site", f"{_stamp(900 + n)}-b{n}")
+    counts = _hand(body)
+    assert counts["stage_removed"] == 5  # the five oldest: the 21st to the 25th
+    assert len(list((root / "publishable" / "site").iterdir())) == 20
+    # ... and the second handoff takes nothing more: 20 is the floor, however old they are
+    assert _hand(body)["stage_removed"] == 0
+
+
+def test_a_refused_item_a_conflict_and_a_link_stay_however_old_their_stamp_is(tmp_path):
+    """An item somebody must look at, and anything that is not a plain directory, stay however old
+    their stamp is: a refusal (no sidecar, never carried), a conflict (the handed-off copy no longer
+    matches), a link (never followed) and a name with no time stamp (no age to judge)."""
+    _p, body, root, _dest = _with_handoff(tmp_path, stage_keep={"site": 14})
+    _item(root, "site", _stamp(400) + "-nosidecar", sidecar=False)
+    conflict = _item(root, "site", _stamp(400) + "-conflict")
+    _hand(body)
+    (conflict / "index.html").write_text("<p>changed</p>")
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    (victim / "precious").write_text("x")
+    (root / "publishable" / "site").joinpath(_stamp(400) + "-linked").symlink_to(victim)
+    _item(root, "site", "no-stamp-here")
+    for n in range(run.STAGE_KEEP_MAX):
+        _item(root, "site", f"{_stamp(1)}-fresh{n:02d}")
+    counts = _hand(body)
+    assert counts["stage_removed"] == counts["stage_remove_failed"] == 0
+    assert counts["refused"] == 1 and counts["conflicts"] == 1
+    kept = {p.name for p in (root / "publishable" / "site").iterdir()}
+    assert {
+        _stamp(400) + "-conflict",
+        _stamp(400) + "-linked",
+        _stamp(400) + "-nosidecar",
+        "no-stamp-here",
+    } <= kept
+    assert len(kept) == run.STAGE_KEEP_MAX + 4
+    assert (victim / "precious").exists()  # a link is never followed, and nothing in it goes
+
+
+def test_an_item_of_another_kind_stays(tmp_path):
+    """Only the kinds the setting names expire: another kind's items are the app's alone."""
+    _p, body, root, _dest = _with_handoff(tmp_path, stage_keep={"site": 14})
+    for n in range(run.STAGE_KEEP_MAX + 5):
+        _item(root, "podcast", f"{_stamp(400 + n)}-other-kind-{n}")
+    _item(root, "site", _stamp(2) + "-young")
+    assert _hand(body)["stage_removed"] == 0
+    assert len(list((root / "publishable" / "podcast").iterdir())) == run.STAGE_KEEP_MAX + 5
+
+
+def test_a_failed_removal_is_counted_and_the_jobs_exit_code_is_unchanged(
+    tmp_path, monkeypatch, capsys
+):
+    """A removal that fails never fails the job (its work is done): the two counters go in the run
+    record and the log line beside the handoff ones, and only counters, never an item's name."""
+    spec_path, body, root, dest = _with_handoff(tmp_path, lane="real", stage_keep={"site": 14})
+    for n in range(run.STAGE_KEEP_MAX):
+        _item(root, "site", f"{_stamp(n)}-fresh{n:02d}")
+    old = _stamp(1000) + "-old"
+    gone = _stamp(900) + "-gone"
+    _item(root, "site", old)
+    _item(root, "site", gone)
+    _run_file(body, dispatch="1" * 32)
+
+    real_rmtree = shutil.rmtree
+
+    def refuse(path, *a, **kw):
+        if os.path.basename(str(path)) == old:
+            raise PermissionError(13, "read-only file system")
+        return real_rmtree(path, *a, **kw)
+
+    monkeypatch.setattr(run.shutil, "rmtree", refuse)
+    assert _main(spec_path, "fresh-real", _creds(tmp_path), monkeypatch) == 0
+    rec = json.loads(Path(body["runs_dir"], "fresh.json").read_text())
+    assert rec["exit"] == 0 and rec["ok"] is True
+    assert rec["handoff"]["stage_removed"] == 1 and rec["handoff"]["stage_remove_failed"] == 1
+    # the same counters sit in the run record beside the handoff ones; never an item's name
+    assert rec["stage_removed"] == 1 and rec["stage_remove_failed"] == 1
+    out = capsys.readouterr().out
+    assert "stage_removed=1" in out and "stage_remove_failed=1" in out
+    assert "-old" not in out and "-gone" not in out
+    # the removal that failed leaves the item where it was; the other one went
+    assert (root / "publishable" / "site" / old / "sidecar.json").exists()
+    assert not (root / "publishable" / "site" / gone).exists()
+    # ... and the handoff carried every one of them: the item is gone from the stage, not from there
+    assert (dest / "site" / gone / "sidecar.json").exists()
+    assert (dest / "site" / old / "sidecar.json").exists()
+
+
+def test_a_stage_keep_setting_out_of_range_is_refused_before_any_step(tmp_path):
+    _p, body, _root, _dest = _with_handoff(tmp_path)
+    for bad in (
+        {"site": 0},
+        {"site": 3651},
+        {"site": -1},
+        {"site": "14"},
+        {"site": True},
+        {"news": 14},
+        [],
+        "site",
+    ):
+        body["handoff"]["stage_keep"] = bad
+        with pytest.raises(run.Refused):
+            run.handoff_guard(body)
+
+
+def test_a_stage_keep_setting_the_role_renders_is_accepted(tmp_path):
+    _p, body, _root, _dest = _with_handoff(tmp_path)
+    body["handoff"]["stage_keep"] = {"site": 14, "podcast": 3650}
+    run.handoff_guard(body)
+
+
 # ------------------------------------------------------------------------------------ the role
 
 
@@ -429,6 +582,20 @@ def test_the_dropin_lets_a_unit_write_only_its_own_lanes_handoff_directory(site)
     ]
     real = render("job-lane.conf.j2", ctx, inst["fresh-real"])
     assert "handoff/intel/shadow" not in real
+
+
+def test_the_stage_keep_setting_reaches_each_lanes_spec_and_no_other_key(site):
+    ctx, inst = site
+    assert (
+        "stage_keep"
+        not in json.loads(render("job-spec.json.j2", ctx, inst["fresh-shadow"]))["handoff"]
+    )  # the default: nothing is removed
+    on = {**ctx, "cti_pipeline_stage_keep_days": {"site": 14}}
+    for name in ("fresh-real", "fresh-shadow"):
+        spec = json.loads(render("job-spec.json.j2", on, inst[name]))
+        assert spec["handoff"]["stage_keep"] == {"site": 14}
+        assert sorted(spec["handoff"]) == ["dest", "keep", "source", "stage_keep"]
+        run.handoff_guard(spec)  # what the role renders, the wrapper accepts
 
 
 def test_a_site_may_turn_the_handoff_off(site):
