@@ -52,6 +52,10 @@ argument_specs:
         description: 'The registry hosts of this deployment (hnx registry generate --edge-host): one or more; the role never renders without them.'
         elements: str
         default: []
+      caddy_upstream_addresses: &upstream_addresses
+        type: dict
+        description: 'Full upstream name to the IPv4 address the container dials for it, where no DNS serves the name; empty: DNS alone.'
+        default: {}
       caddy_hnx_cli: &hnx_cli
         type: list
         description: The controller's hnx command as an argv list (the overlay's pinned hnx).
@@ -201,6 +205,7 @@ argument_specs:
       caddy_validate_with_docker: *validate_with_docker
       caddy_registry: *registry
       caddy_edge_hosts: *edge_hosts
+      caddy_upstream_addresses: *upstream_addresses
       caddy_hnx_cli: *hnx_cli
       caddy_acme_domains: *acme_domains
       caddy_front_door_refs: *front_door_refs
@@ -244,6 +249,7 @@ argument_specs:
       caddy_validate_with_docker: *validate_with_docker
       caddy_registry: *registry
       caddy_edge_hosts: *edge_hosts
+      caddy_upstream_addresses: *upstream_addresses
       caddy_hnx_cli: *hnx_cli
       caddy_acme_domains: *acme_domains
       caddy_front_door_refs: *front_door_refs
@@ -286,6 +292,7 @@ argument_specs:
       caddy_validate_with_docker: *validate_with_docker
       caddy_registry: *registry
       caddy_edge_hosts: *edge_hosts
+      caddy_upstream_addresses: *upstream_addresses
       caddy_hnx_cli: *hnx_cli
       caddy_acme_domains: *acme_domains
       caddy_front_door_refs: *front_door_refs
@@ -328,6 +335,7 @@ argument_specs:
       caddy_validate_with_docker: *validate_with_docker
       caddy_registry: *registry
       caddy_edge_hosts: *edge_hosts
+      caddy_upstream_addresses: *upstream_addresses
       caddy_hnx_cli: *hnx_cli
       caddy_acme_domains: *acme_domains
       caddy_front_door_refs: *front_door_refs
@@ -374,6 +382,7 @@ argument_specs:
       caddy_validate_with_docker: *validate_with_docker
       caddy_registry: *registry
       caddy_edge_hosts: *edge_hosts
+      caddy_upstream_addresses: *upstream_addresses
       caddy_hnx_cli: *hnx_cli
       caddy_acme_domains: *acme_domains
       caddy_front_door_refs: *front_door_refs
@@ -420,6 +429,7 @@ argument_specs:
       caddy_validate_with_docker: *validate_with_docker
       caddy_registry: *registry
       caddy_edge_hosts: *edge_hosts
+      caddy_upstream_addresses: *upstream_addresses
       caddy_hnx_cli: *hnx_cli
       caddy_acme_domains: *acme_domains
       caddy_front_door_refs: *front_door_refs

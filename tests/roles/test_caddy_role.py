@@ -55,6 +55,7 @@ DEFAULT_KEY_AREA = yaml.safe_load((Path(CADDY) / "defaults" / "main.yml").read_t
 # the role's steps up to the configuration on disk: everything main does before the certificate
 # (lego and systemd, which CI cannot run) and the container
 RENDER = ["validate", "app", "generate", "credentials", "dirs", "render"]
+UPSTREAM = "idp.svc.example.internal"  # the registry's name for an upstream
 
 
 def caddy_vars(tmp_path: Path, **kw) -> dict:
@@ -325,6 +326,11 @@ def test_a_wide_or_malformed_trusted_proxy_is_refused(tmp_path, over):
         ({}, {"HNX_SECRET_STATUS_FRONT_DOOR_SECRET": "short"}, "not in its form"),
         # a client key from outside the module's own secret area is refused (the default area)
         ({"caddy_edge_tls_key_area": DEFAULT_KEY_AREA}, {}, "a client key in the store area " + DEFAULT_KEY_AREA),
+        # an upstream's address: a full name, one IPv4 address, never every interface
+        ({"caddy_upstream_addresses": {"idp": GUEST}}, {}, "caddy_upstream_addresses"),
+        ({"caddy_upstream_addresses": {UPSTREAM: "sso.example.internal"}}, {}, "caddy_upstream_addresses"),
+        ({"caddy_upstream_addresses": {UPSTREAM: "0.0.0.0"}}, {}, "caddy_upstream_addresses"),
+        ({"caddy_upstream_addresses": [UPSTREAM]}, {}, "caddy_upstream_addresses"),
         # the controller command is the overlay's hnx, nothing else
         ({"caddy_hnx_cli": ["/bin/sh", "-c", "true"]}, {}, "hnx entry point"),
     ],
@@ -334,6 +340,38 @@ def test_what_the_overlay_did_not_declare_is_refused(tmp_path, over, env, says):
     assert r.returncode != 0
     assert says in r.stdout, r.stdout
     assert not (tmp_path / "data" / "config" / "sites.caddy").exists()
+
+
+@pytest.mark.parametrize("addresses", [{}, {UPSTREAM: GUEST}])
+def test_an_upstream_no_dns_serves_is_dialled_at_the_given_address(tmp_path, addresses):
+    """The container's own host entries; without the setting the project has none."""
+    extra = caddy_vars(tmp_path, caddy_upstream_addresses=addresses)
+    cmd, env = _invocation(tmp_path, CADDY, "validate", extra, SECRETS)
+    play = yaml.safe_load((tmp_path / "play.yml").read_text())
+    steps = [
+        {"ansible.builtin.include_role": {"name": CADDY, "tasks_from": s}}
+        for s in ("validate", "app")
+    ]
+    # as the role's main does it, from the spec it built
+    given = (
+        "name",
+        "dir",
+        "data_dir",
+        "export_dir",
+        "owner",
+        "group",
+        "start",
+        "validate_with_docker",
+        "spec",
+    )
+    handed = {f"compose_app_{k}": f"{{{{ caddy_app.compose_app_{k} }}}}" for k in given}
+    steps.append({"ansible.builtin.include_role": {"name": "compose_app"}, "vars": handed})
+    play[0]["tasks"] = steps
+    (tmp_path / "play.yml").write_text(yaml.safe_dump(play))
+    r = subprocess.run(cmd, capture_output=True, text=True, env=env, cwd=tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    compose = yaml.safe_load((tmp_path / "app" / "docker-compose.yml").read_text())
+    assert compose["services"]["caddy"].get("extra_hosts", {}) == addresses
 
 
 # ----------------------------------------------------------------------------- caddy_auth_proxy
