@@ -127,6 +127,25 @@ _ADVICE = re.compile(
     r"update|upgrade|ensure|consider|validate|record)(?![\w-])",
     re.IGNORECASE,
 )
+#: a sentence that tells the reader NOT to hunt, alert, block, detect or search on something, or
+#: not to build, write, base or keep a detection, rule, alert, hunt, search or block on it: what
+#: stands in it is ruled out for the whole lead.  Only these verbs count right after the negation:
+#: "do not open attachments", "do not ignore alerts", "do not wait: block ..." and "never seen
+#: before: a rule ..." rule nothing out
+_RULED_OUT = re.compile(
+    r"\b(?:do not|don't|never|avoid|should not|shouldn't|must not|mustn't)"
+    r"(?:\s+(?:ever|solely|simply|directly|blindly|automatically))?\s+"
+    r"(?:"
+    r"(?:hunt|alert|block|detect|search)(?:ing)?"
+    r"|(?:build(?:ing)?|writ(?:e|ing)|bas(?:e|ing)|keep(?:ing)?)"
+    r"\s[\s\w'-]{0,60}?"
+    r"\b(?:detections?|rules?|alerts?|hunt(?:ing)?|search(?:es)?|block(?:s|ing)?)"
+    r")(?![\w-])",
+    re.IGNORECASE,
+)
+#: what stands after one of these words in a ruled-out sentence is not ruled out
+_AFTER_BUT = re.compile(r"\b(?:instead|but|rather)(?![\w-])", re.IGNORECASE)
+_RULED_OUT_WHY = "the report itself rules it out"
 #: where a sentence ends: a new line, or a stop followed by what can open the next one
 _SENTENCE = re.compile(r"\s*\n\s*|(?<=[.!?;])\s+(?=[A-Z0-9`*\u2022-])")
 _TICKED_SPAN = re.compile(r"`[^`\n]*`")
@@ -327,6 +346,48 @@ def _sentences(text: str) -> list[str]:
     return [*out, text[start:]]
 
 
+def _ruled_out_span(text: str) -> str:
+    """The part of ``text`` that a ruling-out sentence rules out, or "" if ``text`` is none."""
+    cut = _RULED_OUT.search(text)
+    if not cut:
+        return ""
+    after = _AFTER_BUT.search(text, cut.end())
+    if not after:
+        return text
+    # clause-final "instead" ("Do not hunt on X, hunt on Y instead.") spares its own clause
+    if after.group(0).lower() == "instead" and not re.search(r"\w", text[after.end() :]):
+        sep = max(text.rfind(c, cut.end(), after.start()) for c in ",:;")
+        if sep >= 0:
+            return text[:sep]
+    return text[: after.start()]
+
+
+def _ruled_out_values(span: str) -> set[tuple[str, str]]:
+    """The normalised ``(kind, value)`` pairs ruled out by ``span`` (never a CVE id)."""
+    out: set[tuple[str, str]] = set()
+    for m in _HEX.finditer(span):
+        h = m.group(1).lower()
+        out.add(({32: "md5", 40: "sha1", 64: "sha256"}[len(h)], h))
+    for m in _IPV4.finditer(span):
+        out.add(("ip", m.group(1).replace("[.]", ".")))
+    for m in _SWITCH.finditer(span):
+        out.add(("cmdline", m.group(1)))
+    for m in _TICKED.finditer(span):
+        tok = m.group(1).strip()
+        if _URL_PATH.match(tok) and tok.count("/") >= 2:
+            out.add(("url_path", tok.lower()))
+        elif (
+            _FILE_NAME.match(tok)
+            and "." in tok
+            and not tok.startswith("--")
+            and tok.rsplit(".", 1)[-1].lower() in _FILE_ENDINGS
+        ):
+            out.add(("file_name", tok.lower()))
+    for m in _DOMAIN.finditer(span):
+        out.add(("domain", m.group(1).replace("[.]", ".").lower().removeprefix("www.")))
+    return out
+
+
 def observables(
     lead: Mapping[str, Any],
     *,
@@ -350,7 +411,10 @@ def observables(
     also left out: names every network talks to (``GENERIC_DOMAINS``), addresses of a CDN or a
     public resolver, file names every project has and dotted code references such as
     ``os.environ``: a hit on one of those is noise (one lead's ``config.yaml`` and ``os.environ``
-    gave 2148 meaningless hits).  The lead's CVE ids are always kept."""
+    gave 2148 meaningless hits).  Left out too: what a sentence rules out itself by telling the
+    reader not to hunt, alert, block, detect or search on it, or not to build, write, base or keep
+    a detection, rule, alert, hunt, search or block on it -- ruled out for the whole lead, wherever
+    else it stands.  The lead's CVE ids are always kept."""
     ignore = {d.lower().removeprefix("www.") for d in ignore_domains if d} | set(_COMMON_NAMES)
     generic = set(GENERIC_DOMAINS) if ignore_generic else set()
     cited = {h for h in (_host_of(u) for u in lead.get("source_urls") or []) if h}
@@ -363,105 +427,123 @@ def observables(
     found: dict[tuple[str, str], Observable] = {}
     skipped: list[str] = []
     advised: list[tuple[str, str]] = []
-
-    def add(kind: str, value: str, origin: str) -> None:
-        found.setdefault((kind, value), Observable(kind, value, origin))
+    #: values a sentence that rules them out takes for the whole lead: collected first across all
+    #: fields so they win over every other mention, also an earlier one
+    sentences = [
+        (origin, text)
+        for origin, raw in _texts(lead)
+        for text in _sentences(_CONTROL.sub(" ", raw)[:4000])
+    ]
+    ruled_out: set[tuple[str, str]] = set()
+    for _, text in sentences:
+        span = _ruled_out_span(text)
+        if span:
+            ruled_out |= _ruled_out_values(span)
 
     def skip(what: str, why: str) -> None:
         line = f"{clean(what, 80)}: {why}"
         if line not in skipped:
             skipped.append(line)
 
-    for origin, raw in _texts(lead):
-        for text in _sentences(_CONTROL.sub(" ", raw)[:4000]):
-            # a technique's observable describes the attack, however its sentence opens
-            advice = origin in _ADVICE_FIELDS or (
-                origin != "attack_techniques.observable" and _ADVICE.match(text) is not None
-            )
-            for m in _HEX.finditer(text):
-                h = m.group(1).lower()
-                if _GIT_ID.search(text, 0, m.start()):
-                    skip(h, "a commit id, not a file hash")
+    def add(kind: str, value: str, origin: str) -> None:
+        if (kind, value.lower()) in ruled_out:
+            skip(value, _RULED_OUT_WHY)
+            return
+        found.setdefault((kind, value), Observable(kind, value, origin))
+
+    for origin, text in sentences:
+        # a technique's observable describes the attack, however its sentence opens
+        advice = origin in _ADVICE_FIELDS or (
+            origin != "attack_techniques.observable" and _ADVICE.match(text) is not None
+        )
+        for m in _HEX.finditer(text):
+            h = m.group(1).lower()
+            if _GIT_ID.search(text, 0, m.start()):
+                skip(h, "a commit id, not a file hash")
+            else:
+                add({32: "md5", 40: "sha1", 64: "sha256"}[len(h)], h, origin)
+        for m in _IPV4.finditer(text):
+            addr = m.group(1).replace("[.]", ".")
+            try:
+                ip = ipaddress.ip_address(addr)
+            except ValueError:
+                continue
+            if ("ip", addr) in ruled_out:
+                skip(addr, _RULED_OUT_WHY)
+            elif _private(addr):
+                skip(addr, "not a public address")
+            elif any(ip in n for n in nets):
+                skip(addr, "the lab's own infrastructure")
+            elif ignore_generic and any(ip in n for n in _GENERIC_NETWORKS):
+                skip(addr, "a CDN or public resolver address, shared by many sites")
+            else:
+                add("ip", addr, origin)
+        for m in _SWITCH.finditer(text):
+            if ("cmdline", m.group(1)) in ruled_out:
+                skip(m.group(1), _RULED_OUT_WHY)
+            elif advice:
+                advised.append(("cmdline", m.group(1)))
+            else:
+                add("cmdline", m.group(1), origin)
+        for m in _TICKED.finditer(text):
+            tok = m.group(1).strip()
+            if _URL_PATH.match(tok) and tok.count("/") >= 2:
+                if ("url_path", tok.lower()) in ruled_out:
+                    skip(tok, _RULED_OUT_WHY)
+                elif advice:
+                    advised.append(("url_path", tok))
                 else:
-                    add({32: "md5", 40: "sha1", 64: "sha256"}[len(h)], h, origin)
-            for m in _IPV4.finditer(text):
-                addr = m.group(1).replace("[.]", ".")
-                try:
-                    ip = ipaddress.ip_address(addr)
-                except ValueError:
-                    continue
-                if _private(addr):
-                    skip(addr, "not a public address")
-                elif any(ip in n for n in nets):
-                    skip(addr, "the lab's own infrastructure")
-                elif ignore_generic and any(ip in n for n in _GENERIC_NETWORKS):
-                    skip(addr, "a CDN or public resolver address, shared by many sites")
+                    add("url_path", tok, origin)
+            elif _FILE_NAME.match(tok) and ("_" in tok or "." in tok) and not tok.startswith("--"):
+                ending = tok.rsplit(".", 1)[-1].lower() if "." in tok else ""
+                if "." in tok and ending not in _FILE_ENDINGS:
+                    continue  # a dotted name that is no file: the domain pass judges it
+                if not ending:
+                    skip(tok, "a code identifier, not a file name")
+                elif ("file_name", tok.lower()) in ruled_out:
+                    skip(tok, _RULED_OUT_WHY)
+                elif ending in ("exe", "dll") or tok.lower() in ("cmd.exe", "powershell.exe"):
+                    skip(tok, "a program name is not an indicator")
+                elif ignore_generic and tok.lower() in _GENERIC_FILE_NAMES:
+                    skip(tok, "a file name every project has")
+                elif advice:
+                    advised.append(("file_name", tok))
                 else:
-                    add("ip", addr, origin)
-            for m in _SWITCH.finditer(text):
-                if advice:
-                    advised.append(("cmdline", m.group(1)))
-                else:
-                    add("cmdline", m.group(1), origin)
-            for m in _TICKED.finditer(text):
-                tok = m.group(1).strip()
-                if _URL_PATH.match(tok) and tok.count("/") >= 2:
-                    if advice:
-                        advised.append(("url_path", tok))
-                    else:
-                        add("url_path", tok, origin)
-                elif (
-                    _FILE_NAME.match(tok)
-                    and ("_" in tok or "." in tok)
-                    and not tok.startswith("--")
-                ):
-                    ending = tok.rsplit(".", 1)[-1].lower() if "." in tok else ""
-                    if "." in tok and ending not in _FILE_ENDINGS:
-                        continue  # a dotted name that is no file: the domain pass judges it
-                    if not ending:
-                        skip(tok, "a code identifier, not a file name")
-                    elif ending in ("exe", "dll") or tok.lower() in ("cmd.exe", "powershell.exe"):
-                        skip(tok, "a program name is not an indicator")
-                    elif ignore_generic and tok.lower() in _GENERIC_FILE_NAMES:
-                        skip(tok, "a file name every project has")
-                    elif advice:
-                        advised.append(("file_name", tok))
-                    else:
-                        add("file_name", tok, origin)
-            for m in _DOMAIN.finditer(text):
-                written = m.group(1)
-                defanged = "[.]" in written
-                # written as a host on purpose, whatever the name looks like
-                as_host = defanged or _SCHEME.search(text, 0, m.start()) is not None
-                name = written.replace("[.]", ".").lower().removeprefix("www.")
-                last = name.rsplit(".", 1)[-1]
-                last_written = written.rsplit(".", 1)[-1]
-                if not as_host and last in _FILE_ENDINGS:
-                    continue
-                if _ignored_host(name, sorted(ignore)):
-                    skip(name, "the lab's own infrastructure or a common name")
-                elif ignore_generic and _ignored_host(name, sorted(generic)):
-                    skip(name, "a name every network talks to")
-                elif ignore_generic and name.split(".", 1)[0] in _CODE_NAMESPACES:
-                    skip(name, "a code reference, not a host")
-                elif _ignored_host(name, sorted(cited)) or any(
-                    h.endswith("." + name) for h in cited
-                ):
-                    skip(name, "a site the lead cites, not an indicator")
-                elif last not in TLDS and last not in RESERVED:
-                    skip(name, "no such top-level domain: a code or file name")
-                elif not as_host and last in _NOT_A_DOMAIN_ENDINGS:
-                    skip(name, "a file name, not a host")
-                elif not as_host and name.count(".") == 1 and last in _METHOD_WORDS:
-                    skip(name, "a method or attribute name, not a host")
-                elif not as_host and (
-                    name.startswith("non-") or last_written not in (last, last.upper())
-                ):
-                    skip(name, "a product or a word of the text, not a host")
-                elif advice and not defanged:
-                    advised.append(("domain", name))
-                else:
-                    add("domain", name, origin)
+                    add("file_name", tok, origin)
+        for m in _DOMAIN.finditer(text):
+            written = m.group(1)
+            defanged = "[.]" in written
+            # written as a host on purpose, whatever the name looks like
+            as_host = defanged or _SCHEME.search(text, 0, m.start()) is not None
+            name = written.replace("[.]", ".").lower().removeprefix("www.")
+            last = name.rsplit(".", 1)[-1]
+            last_written = written.rsplit(".", 1)[-1]
+            if not as_host and last in _FILE_ENDINGS:
+                continue
+            if _ignored_host(name, sorted(ignore)):
+                skip(name, "the lab's own infrastructure or a common name")
+            elif ignore_generic and _ignored_host(name, sorted(generic)):
+                skip(name, "a name every network talks to")
+            elif ignore_generic and name.split(".", 1)[0] in _CODE_NAMESPACES:
+                skip(name, "a code reference, not a host")
+            elif _ignored_host(name, sorted(cited)) or any(h.endswith("." + name) for h in cited):
+                skip(name, "a site the lead cites, not an indicator")
+            elif last not in TLDS and last not in RESERVED:
+                skip(name, "no such top-level domain: a code or file name")
+            elif not as_host and last in _NOT_A_DOMAIN_ENDINGS:
+                skip(name, "a file name, not a host")
+            elif not as_host and name.count(".") == 1 and last in _METHOD_WORDS:
+                skip(name, "a method or attribute name, not a host")
+            elif not as_host and (
+                name.startswith("non-") or last_written not in (last, last.upper())
+            ):
+                skip(name, "a product or a word of the text, not a host")
+            elif ("domain", name) in ruled_out:
+                skip(name, _RULED_OUT_WHY)
+            elif advice and not defanged:
+                advised.append(("domain", name))
+            else:
+                add("domain", name, origin)
     for kind, value in advised:
         if (kind, value) not in found:
             skip(value, "named only in advice to the defender")
