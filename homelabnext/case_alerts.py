@@ -2,12 +2,14 @@
 """The single open alerts of the case store as one record (ADR-0072 part 2; docs/status.md,
 "Close one alert"), and what of an alert a person saw.
 
-``hnx cases alerts-record --config FILE --out FILE [--account LOGIN]`` reads the case store with
+``hnx cases alerts-record --config FILE --out FILE [--account LOGIN] [--context NAME,...]`` reads the case store with
 the settings of ``hnx cases mcp`` (its read-only account: ``GET`` and nothing else) and writes the
 record (``schemas/status/case_alerts.schema.json``): the open alerts, each with its id, title,
 severity, status, customer, time, number of changes and whether it is in a case, and a
 :func:`digest` of those a person decides on.  With ``--account``, also when that login changed an
-alert, for the daily check (:mod:`homelabnext.status.close_check`).
+alert, for the daily check (:mod:`homelabnext.status.close_check`).  With ``--context``, also the
+named values of the alert's own context: which machine, which rule.  Those are shown, never decided
+on, so the digest leaves them out.
 
 The hub reads the record through its source (mapping ``case-alerts``), so it needs no key of the
 case store.  The handler of ``alert.close`` reads one alert with the same :func:`facts`, so the two
@@ -19,7 +21,7 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -43,6 +45,10 @@ REASONS = {
 }
 NOTE_MAX = 500
 _TITLE_CAP = 500
+#: how many names ``--context`` takes, and how long a value may be in the record
+CONTEXT_MAX = 20
+_CONTEXT_CAP = 300
+_CONTEXT_NAME = re.compile(r"[A-Za-z0-9_]{1,64}")
 _PAGE = 50
 _PAGES_MAX = 2000
 
@@ -79,6 +85,28 @@ def facts(doc: Mapping[str, Any]) -> dict[str, Any]:
         "time": str(doc.get("alert_source_event_time") or doc.get("alert_creation_time") or ""),
         "changes": len(history or {}),
         "in_case": bool(cases),
+    }
+
+
+def context_names(value: str) -> tuple[str, ...]:
+    """The names of ``--context NAME,NAME``; :class:`ValueError` for anything else."""
+    names = tuple(value.split(","))
+    if len(names) > CONTEXT_MAX or not all(_CONTEXT_NAME.fullmatch(n) for n in names):
+        raise ValueError(f"--context takes at most {CONTEXT_MAX} names of letters, digits and _")
+    return names
+
+
+def context_of(doc: Mapping[str, Any], names: Sequence[str]) -> dict[str, str]:
+    """What the alert's context says under ``names``: text and numbers, each cut to length."""
+    held = doc.get("alert_context")
+    if not isinstance(held, Mapping):
+        return {}
+    return {
+        name: str(held[name])[:_CONTEXT_CAP]
+        for name in names
+        if isinstance(held.get(name), str | int | float)
+        and not isinstance(held[name], bool)
+        and str(held[name]).strip()
     }
 
 
@@ -126,9 +154,9 @@ def _iso(at: float) -> str:
     return datetime.fromtimestamp(at, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def build(get: Get, account: str, now: float) -> dict[str, Any]:
+def build(get: Get, account: str, now: float, context: Sequence[str] = ()) -> dict[str, Any]:
     """The record.  ``get(path, params=None)``: one read of the case store, the data of a
-    successful answer."""
+    successful answer.  ``context``: names of the alert's context to copy."""
     listed, changes = [], []
     for doc in _alerts(get):
         seen = facts(doc)
@@ -141,6 +169,8 @@ def build(get: Get, account: str, now: float) -> dict[str, Any]:
         if seen["status"] in OPEN_STATUSES:
             row = {**seen, "title": seen["title"][:_TITLE_CAP], "digest": digest(seen)}
             del row["customer_id"]
+            if said := context_of(doc, context):
+                row["context"] = said
             listed.append(row)
     if len(changes) > MAX_CHANGES:
         raise ValueError(f"the account made more than {MAX_CHANGES} changes")

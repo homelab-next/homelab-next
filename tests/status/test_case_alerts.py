@@ -122,6 +122,66 @@ def test_a_record_that_is_old_or_another_thing_is_an_error(change):
         drafts(out, NOW + case_alerts.VALID_S)
 
 
+SEEN = {"host": "test-box-1", "rule": 900031, "note": "  ", "raw": {"a": 1}, "odd": True}
+
+
+def told(context, names, **over):
+    docs = [alert(8, alert_context=context, **over)]
+    return case_alerts.build(store(docs), "", NOW, names)
+
+
+def test_the_record_carries_the_named_values_of_the_context_and_no_others():
+    jsonschema = pytest.importorskip("jsonschema")
+    out = told(
+        {**SEEN, "secret": "x", "long": "y" * 999},
+        ("host", "rule", "note", "raw", "odd", "gone", "long"),
+    )
+    assert out["alerts"][0]["context"] == {
+        "host": "test-box-1",
+        "rule": "900031",
+        "long": "y" * 300,
+    }
+    schema = json.loads((ROOT / "schemas/status/case_alerts.schema.json").read_text("utf-8"))
+    jsonschema.Draft202012Validator(schema).validate(out)
+
+
+@pytest.mark.parametrize("context", [None, [], "text", {}, {"other": "x"}])
+def test_an_alert_without_them_has_no_context(context):
+    assert "context" not in told(context, ("host",))["alerts"][0]
+
+
+def test_the_context_is_not_part_of_what_a_person_decides_on():
+    plain = told(SEEN, ())["alerts"][0]
+    assert plain["digest"] == told(SEEN, ("host",))["alerts"][0]["digest"]
+    assert "context" not in plain
+
+
+def test_the_page_names_the_machine_and_the_rule_and_keeps_what_the_closing_goes_by():
+    out = told(
+        {**SEEN, "fake": "ffff", "seen": "2027-01-14T07:00:00Z"}, ("host", "rule", "fake", "seen")
+    )
+    wanted = {
+        "host": "context.host",
+        "rule": "context.rule",
+        "id": "context.fake",
+        "first": ["context.seen"],
+    }
+    (got,) = mapping.BUILTINS["case-alerts"](out, {"module": "alerts", "details": wanted}, NOW)
+    assert (got.details["host"], got.details["rule"]) == ("test-box-1", "900031")
+    assert got.details["first"] == "2027-01-14T07:00:00Z"
+    assert (got.item, got.details["id"]) == ("8", "8")
+    assert got.details["digest"] == out["alerts"][0]["digest"]
+
+
+@pytest.mark.parametrize("names", ["", ",", "a b", "a.b", "--out", "a," * 20 + "a"])
+def test_a_list_of_names_that_is_none_is_refused(names, tmp_path, capsys):
+    if names:
+        assert cases_mcp.record("no-such-file", str(tmp_path / "out.json"), "closer", names) == 2
+        assert "--context takes at most" in capsys.readouterr().err
+    with pytest.raises(ValueError, match="names"):
+        case_alerts.context_names(names)
+
+
 def test_write_replaces_the_file_and_only_the_group_may_read_it(tmp_path):
     out = tmp_path / "alerts.json"
     case_alerts.write(out, {"open": 0})

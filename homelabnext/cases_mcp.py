@@ -690,18 +690,20 @@ def record(
     config: str,
     out: str,
     account: str = "",
+    context: str = "",
     store: CaseStore | None = None,
     clock: Callable[[], float] = time.time,
 ) -> int:
     """``alerts-record``: 0 written, 2 settings, 100 when the case store could not be read (the
     file of before stays, and stops counting at its ``valid_until``)."""
     try:
+        names = case_alerts.context_names(context) if context else ()
         store = store or CaseStore(load_settings(config))
-    except SettingsError as exc:
+    except (SettingsError, ValueError) as exc:
         print(f"hnx cases alerts-record: {exc}", file=sys.stderr)
         return 2
     try:
-        case_alerts.write(out, case_alerts.build(store._get, account, clock()))
+        case_alerts.write(out, case_alerts.build(store._get, account, clock(), names))
     except (ToolError, OSError, ValueError, KeyError, TypeError) as exc:
         said = str(exc) if isinstance(exc, ToolError | OSError) else type(exc).__name__
         print(f"hnx cases alerts-record: {said}", file=sys.stderr)
@@ -715,12 +717,25 @@ def main(argv: list[str]) -> int:
     ``--check`` could not read the alerts.
 
     ``hnx cases alerts-record --config FILE --out FILE [--account LOGIN]``: the open alerts as
-    one record for the status hub (:mod:`homelabnext.case_alerts`)."""
+    one record for the status hub (:mod:`homelabnext.case_alerts`).  After the account also
+    ``--context NAME,NAME``: these values of each alert's context, for the page."""
     match list(argv):
         case ["alerts-record", "--config", config, "--out", out]:
             return record(config, out)
         case ["alerts-record", "--config", config, "--out", out, "--account", account]:
             return record(config, out, account)
+        case [
+            "alerts-record",
+            "--config",
+            config,
+            "--out",
+            out,
+            "--account",
+            account,
+            "--context",
+            n,
+        ]:
+            return record(config, out, account, n)
     parsed = command_line(list(argv), "hnx cases mcp", main.__doc__)
     if isinstance(parsed, int):
         return parsed
