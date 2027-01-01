@@ -35,7 +35,8 @@ is muted or ignored where the requests are made stays out.
 
 What the case store is told is built here: the alert's name, instance and start, and the few labels
 of :data:`LABELS`, each only when it is a plain word.  Never a summary or a description: whoever
-writes a metric chooses that text.
+writes a metric chooses that text.  The same facts also go into the alert's details (:func:`details`),
+where a reader finds the machine without taking the title apart.
 
 The answer is one JSON document (for an alert ``status``, ``reason``, ``alert_ref``, ``id``) and exit
 0, also for a refusal, so that the caller reads why.  Exit 1: it could not work (settings, no key, the
@@ -78,6 +79,8 @@ ALERT_REF = re.compile(rf"alert:({_NAME})(?:@([A-Za-z0-9_.:/-]{{1,100}}))?")
 SEVERITIES = {"info": "low", "warning": "medium", "critical": "critical"}
 #: the labels a person needs to find the thing, in the order they are written
 LABELS = ("host", "service", "name", "unit", "container", "mountpoint")
+#: the labels that name the thing on the machine, the most exact one first
+THINGS = ("container", "unit", "mountpoint", "service", "name")
 _PLAIN = re.compile(r"[A-Za-z0-9_.:/@-]{1,80}")
 #: the longest title the case store's adapter sends
 TITLE_MAX = 250
@@ -205,6 +208,25 @@ def describe(name: str, instance: str, alerts: list[dict[str, Any]]) -> tuple[st
     return head + (f": {detail[:room]}" if detail and room > 0 else "") + since, start
 
 
+def details(name: str, alerts: list[dict[str, Any]], start: str) -> dict[str, str]:
+    """What the case store keeps beside the title, under the keys a security alert has: ``rule`` (the
+    alert's name), ``time`` (the start), and ``host`` and ``process`` (the first of :data:`THINGS`)
+    when every series of the alert says the same plain word."""
+
+    def common(label: str) -> str:
+        words = {str((a.get("labels") or {}).get(label, "")) for a in alerts}
+        word = words.pop() if len(words) == 1 else ""
+        return word if _PLAIN.fullmatch(word) else ""
+
+    found = {
+        "rule": name,
+        "time": f"{start}Z",
+        "host": common("host"),
+        "process": next((w for w in map(common, THINGS) if w), ""),
+    }
+    return {k: v for k, v in found.items() if v}
+
+
 def is_open(found: Alert, made_at: str, start: str) -> bool:
     """Whether this alert of the case store still stands for the firing that began at ``start``.
 
@@ -297,8 +319,14 @@ def open_case(
     if waiting is not None and name in self_ending and waiting.add(ref, severity, now):
         return answer("waiting")
     made = cases.create_alert(SOURCE, title, SEVERITIES[severity], dedup_key=ref)
-    # another request made it between the look and the write: the store counted this one on it
-    return answer("opened" if made.count == 1 else "already-open", None, made.id)
+    if made.count != 1:
+        # another request made it between the look and the write: the store counted this one on it
+        return answer("already-open", None, made.id)
+    try:
+        cases.annotate(made.id, details(name, alerts, start))
+    except CasesError as exc:  # the alert is there and its title says the same: still an answer
+        print(f"case.open: alert {made.id} has no details: {exc}", file=sys.stderr)
+    return answer("opened", None, made.id)
 
 
 #: What reads a machine for the metrics service and says itself whether it could: role
