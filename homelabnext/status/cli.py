@@ -472,6 +472,12 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         help="after this an answer nobody picked up says so (default 4)",
     )
     p.add_argument(
+        "--answers-hard-without-messages",
+        action="store_true",
+        help="let a site with its messages off take an option that is hard to undo: the ten "
+        "minutes then count from the answer, not from a message",
+    )
+    p.add_argument(
         "--notify-ceiling",
         type=ceiling_arg,
         metavar="LABEL",
@@ -1368,9 +1374,10 @@ def _answer_site(args, registers, approvals, clock: Callable[[], float], views=N
             file=sys.stderr,
         )
         return None
-    # an option that is hard to undo is taken only where its message reaches somebody
-    hard_ok = args.messages == "on" and bool(views and views.get("messages"))
-    hard_ok = hard_ok and _ceiling_admits(args.notify_ceiling, reg)
+    # such an option is taken where its message reaches somebody, or on the site's say-so
+    told = args.messages == "on" and bool(views and views.get("messages"))
+    told = told and _ceiling_admits(args.notify_ceiling, reg)
+    hard_ok = told or args.answers_hard_without_messages
     if not hard_ok:
         print(
             "hnx status serve: --answers without messages on and a channel ceiling that admits "
@@ -1386,7 +1393,9 @@ def _answer_site(args, registers, approvals, clock: Callable[[], float], views=N
         late_s=args.answers_late_hours * 3600,
     )
     store = AnswerStore(args.person_store, clock=clock)
-    site = AnswerSite(approvals, registers, store, args.answers, limits=limits, hard_ok=hard_ok)
+    site = AnswerSite(
+        approvals, registers, store, args.answers, limits=limits, hard_ok=hard_ok, tells=told
+    )
     site.start()
     return site
 

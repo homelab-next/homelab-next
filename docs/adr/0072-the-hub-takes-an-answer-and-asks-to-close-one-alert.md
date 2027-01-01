@@ -91,6 +91,9 @@ As in ADR-0065, a person can always overrule: every limit below is site data.
    - A hub whose messages are not on takes no such option, because nobody would be told of it: the
      page shows it, it cannot be picked, the write refuses it, and a `decide` question whose options
      are all hard to undo gets no form.
+   - Amended 2027-01-01, by the owner: a site may take such an option without messages
+     (`--answers-hard-without-messages`, off by default). The second page stays, and the ten minutes
+     count from the answer.
 5. **The table.** `question_answers` is one more table in the person store
    (`homelabnext/status/person_store.py`), the file that holds settings and dismissals.
    - *Append-only.* A row is `{seq, at, by, question, digest, mode, options, hard, text, then}`.

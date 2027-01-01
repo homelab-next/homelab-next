@@ -43,15 +43,15 @@ JSON = "application/json"
 class AnswerRig(Rig):
     """The usual hub, given ``--answers``."""
 
-    def __init__(self, tmp_path, *, limits=None, hard_ok=True, **kw):
+    def __init__(self, tmp_path, *, limits=None, hard_ok=True, tells=True, **kw):
         super().__init__(tmp_path, **kw)
         self.srv.shutdown()
         self.srv.server_close()
         self.file = tmp_path / "answers.json"
         self.store = A.AnswerStore(tmp_path / "person.sqlite", clock=self.lab.clock)
         self.answers = A.AnswerSite(
-            self.approvals, self.registers, self.store, self.file, limits=limits, hard_ok=hard_ok
-        )
+            self.approvals, self.registers, self.store, self.file, limits=limits, hard_ok=hard_ok,
+            tells=tells)  # fmt: skip
         self.answers.start()
         self.srv = make_server(
             self.document,
@@ -622,6 +622,37 @@ def quiet(tmp_path):
     r.close()
 
 
+@pytest.fixture
+def unspoken(tmp_path):
+    r = AnswerRig(tmp_path, hard_ok=True, tells=False)
+    usual_board(r)
+    deliver(r, question(options=BOTH_HARD))
+    yield r
+    r.close()
+
+
+def test_a_hard_option_is_taken_with_messages_off_after_the_second_page(unspoken):
+    """The messages are off, but the site says such an option may be taken (``tells=False``)."""
+    code, head, body = unspoken.post(unspoken.fields(options="2"), accept="text/html")
+    assert code == 200 and b"This is hard to undo. Send it?" in body  # the second page stays
+    assert unspoken.table() == []
+    again = {k: html.unescape(v) for k, v in inputs(body.decode()).items()}
+    code, head, _ = unspoken.post(again, accept="text/html")
+    assert code == 303 and head["Location"] == "/kanban?question=Q-101&said=recorded"
+    assert unspoken.messages() == []  # no row in answer_messages, so nothing goes out later
+    (entry,) = unspoken.filed()["questions"]
+    assert entry["answer"]["hard"] and entry["answer"]["not_before"] == iso(T0 + 600)
+
+
+def test_with_messages_on_the_hard_answer_is_not_due_until_its_message(unspoken):
+    unspoken.answers.tells = True  # messages on again: as before, the wait waits for the message
+    assert unspoken.post(unspoken.fields(options="2"))[0] == 200
+    assert len(unspoken.messages()) == 1
+    (entry,) = unspoken.filed()["questions"]
+    assert entry["answer"]["not_before"] is None
+    assert "until the message about it has gone" in unspoken.shown()["recorded"]["note"]
+
+
 def test_without_messages_a_hand_made_post_of_a_hard_option_is_refused(quiet):
     for headers, accept in ((BOTH, JSON), (BOTH, "text/html")):
         code, _head, body = quiet.post(quiet.fields(options="2"), headers, accept=accept)
@@ -706,15 +737,24 @@ def test_the_collector_tells_a_hard_answer_only_where_messages_are_on(
     assert store.untold() == [] and "A hard-to-undo answer" in [m.title for m in sent]
 
 
-@pytest.mark.parametrize("mode, hard_ok", [("on", True), ("shadow", False), ("off", False)])
-def test_serve_takes_hard_options_only_with_messages_on(rig, mode, hard_ok):
+@pytest.mark.parametrize(
+    "mode, hard_ok, flag, tells",
+    [
+        ("on", True, False, True),
+        ("shadow", False, False, False),
+        ("off", False, False, False),
+        ("off", True, True, False),  # messages off, the site says the option may be taken
+        ("on", True, True, True),
+    ],
+)
+def test_serve_takes_hard_options_only_where_it_may(rig, mode, hard_ok, flag, tells):
     args = Namespace(
         answers=str(rig.file), person_store=rig.store.path, messages=mode,
-        notify_ceiling=ceiling_from_flag("red"),
+        notify_ceiling=ceiling_from_flag("red"), answers_hard_without_messages=flag,
         answers_per_question=20, answers_per_day=200, answers_wait_minutes=10, answers_late_hours=4)  # fmt: skip
     views = {"messages": {"change_category": "c"}}
     site = cli._answer_site(args, rig.registers, rig.approvals, rig.lab.clock, views)
-    assert site.hard_ok is hard_ok
+    assert site.hard_ok is hard_ok and site.tells is tells
 
 
 # ---------------------------------------------------------------- a question changed after its answer
@@ -901,10 +941,14 @@ def test_a_message_the_ceiling_withholds_is_not_told(rig):
     assert A.announce(rig.store, views, red) == 1 and sent[0].title == "A hard-to-undo answer"
 
 
-@pytest.mark.parametrize("ceiling, hard_ok", [("red", True), ("amber", False), (None, False)])
+@pytest.mark.parametrize(
+    "ceiling, hard_ok",
+    [("red", True), ("amber", False), (None, False)],
+)
 def test_serve_takes_hard_options_only_under_a_ceiling_that_admits_them(rig, ceiling, hard_ok):
     args = Namespace(
         answers=str(rig.file), person_store=rig.store.path, messages="on", notify_ceiling=ceiling,
+        answers_hard_without_messages=False,
         answers_per_question=20, answers_per_day=200, answers_wait_minutes=10, answers_late_hours=4)  # fmt: skip
     views = {"messages": {"change_category": "c"}}
     args.notify_ceiling = None if ceiling is None else ceiling_from_flag(ceiling)
