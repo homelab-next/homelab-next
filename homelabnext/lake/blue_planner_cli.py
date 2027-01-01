@@ -27,7 +27,7 @@ nothing but the improvement: the template stands and the note says so.
 ``proposals.form`` is optional: which fields of the site's proposal form a note carries, and with
 which words (:mod:`homelabnext.lake.planner_form`).
 
-With ``again``, the end of ``run`` takes the newest ``max_per_run`` leads that have a note and
+With ``again``, the end of ``run`` takes the newest ``max_per_run`` leads whose note names a gap and
 asks whether the newest defence graph build still has a gap for each (:func:`~.blue_planner.
 ask_again`).  An answer that differs from the lead's last one is one more ``planner_case`` row
 (``trigger_kind`` ``again``, ``gap_closed`` or ``gap_open``, the proof in ``notes``); a closed gap
@@ -121,7 +121,7 @@ class PlannerStore(TableStore):
         """Every case row of a lead that has a note: the lead's own and the later answers."""
         return self._run(
             "SELECT trigger_kind, trigger_ref, opened_at, topic, proposal_name, graph_build_id, "
-            f"verdict FROM {self.table('planner_case')} "
+            f"verdict, outcomes FROM {self.table('planner_case')} "
             "WHERE trigger_kind IN ('lead', 'again') AND proposal_name <> ''"
         )
 
@@ -301,7 +301,7 @@ def _ask_again(
     shadow: bool,
     dry: bool,
 ) -> tuple[str, list[str]]:
-    """Ask the newest ``most`` leads with a note again; record each answer that changed.
+    """Ask the newest ``most`` leads whose note names a gap again; record each answer that changed.
     Returns the summary line and the lines to print."""
     rows = sorted(
         store.noted_cases(),
@@ -310,7 +310,15 @@ def _ask_again(
     # oldest first, so the newest row of a lead is the one that stays
     first = {str(r["trigger_ref"]): r for r in rows if r["trigger_kind"] == "lead"}
     last = {str(r["trigger_ref"]): r for r in rows if r["trigger_kind"] == "again"}
-    taken = list(reversed(first))[:most]
+    # a note that only asks for a look at hunt hits names no gap that could close, and a lead judged
+    # on this very build has its answer already
+    asked = [
+        k
+        for k, r in first.items()
+        if set(r.get("outcomes") or []) & {"detection", "exposure_fix"}
+        and str(r["graph_build_id"]) != build_id
+    ]
+    taken = asked[::-1][:most]
     gaps: dict[tuple[str, str], list[dict]] = {}
     if taken:
         builds = [build_id, *(str(first[x]["graph_build_id"]) for x in taken)]

@@ -257,7 +257,7 @@ What it does not do, and does not hide:
   the same lead already in the outbox is never written twice (the lead id is in the file name). A
   run files at most `proposals.max_per_run` notes; the leads past it wait for the next run.
 * **A lead is asked again.** With `again: {max_per_run: N}` the end of a run takes the newest N
-  leads that have a note and reads their `lead_gap` rows on the newest build: none open is
+  leads whose note names a gap (not those judged on this very build) and reads their `lead_gap` rows on the newest build: none open is
   `gap_closed` (the covering rules are the proof), else `gap_open`; no row is not measured, never
   closed. A changed answer is one more case row (`trigger_kind` `again`); a closed gap that opens
   again is `came_back`. The graph keeps only its newest build, so the proof usually lists every

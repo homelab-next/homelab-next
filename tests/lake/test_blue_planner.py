@@ -1422,9 +1422,11 @@ def row(state="covered", *, asset="host-1", technique="T1190", rules=(), lead_id
             "technique": technique, "state": state, "rules": list(rules)}  # fmt: skip
 
 
-def noted(kind="lead", verdict="gap_proposed", *, lead_id=LEAD, at=NOW - timedelta(days=1)):
+def noted(kind="lead", verdict="gap_proposed", *, lead_id=LEAD, at=NOW - timedelta(days=1),
+          outcomes=("detection",), build=OLD_BUILD):  # fmt: skip
     return {"trigger_kind": kind, "trigger_ref": lead_id, "opened_at": at, "topic": "a flaw",
-            "proposal_name": "n.md", "graph_build_id": OLD_BUILD, "verdict": verdict}  # fmt: skip
+            "proposal_name": "n.md", "graph_build_id": build, "verdict": verdict,
+            "outcomes": list(outcomes)}  # fmt: skip
 
 
 def again_engine(cases, rows, **extra):
@@ -1518,6 +1520,21 @@ def test_asking_again_takes_the_newest_leads_in_one_read(tmp_path, capsys):
     assert cli(tmp_path, none, cfg=again_cfg(tmp_path)) == 0
     assert none.wrote("planner_case") == []
     assert "not measured 2" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "case, asked",
+    [
+        (noted(outcomes=["hunt_followup"]), 0),  # its note names no gap that could close
+        (noted(outcomes=["hunt_followup", "exposure_fix"]), 1),
+        (noted(build=BUILD), 0),  # judged on this very build: it has its answer
+    ],
+)
+def test_only_a_lead_whose_note_names_a_gap_is_asked(tmp_path, capsys, case, asked):
+    eng = again_engine([case], [row()])
+    assert cli(tmp_path, eng, cfg=again_cfg(tmp_path)) == 0
+    assert len(eng.wrote("planner_case")) == asked
+    assert f"asked again {asked}:" in capsys.readouterr().out
 
 
 def test_a_dry_run_prints_the_answers_and_writes_nothing(tmp_path, capsys):
