@@ -26,6 +26,12 @@ services:
 {% if svc.hostname is defined %}
     hostname: {{ q(svc.hostname) }}
 {% endif %}
+{% if svc.extra_hosts | default({}) | length > 0 %}
+    extra_hosts:
+{% for name, address in svc.extra_hosts | dictsort %}
+      {{ q(name) }}: {{ q(address) }}
+{% endfor %}
+{% endif %}
 {% if svc.network_mode is defined %}
     network_mode: {{ q(svc.network_mode) }}
 {% endif %}

@@ -386,6 +386,9 @@ def test_the_auth_proxy_signs_in_with_pkce_and_keeps_its_secrets_in_the_env_file
     assert svc["ports"] == [GUEST + ":4180:4180"]
     env = svc["environment"]
     assert env["OAUTH2_PROXY_OIDC_ISSUER_URL"] == ISSUER
+    # without the two issuer settings: the image's public roots and DNS
+    assert "OAUTH2_PROXY_PROVIDER_CA_FILES" not in env
+    assert "volumes" not in svc and "extra_hosts" not in svc
     assert env["OAUTH2_PROXY_CLIENT_ID"] == "auth-proxy"
     assert env["OAUTH2_PROXY_CODE_CHALLENGE_METHOD"] == "S256"
     assert env["OAUTH2_PROXY_SET_XAUTHREQUEST"] == "true"
@@ -407,6 +410,33 @@ def test_the_auth_proxy_signs_in_with_pkce_and_keeps_its_secrets_in_the_env_file
     assert CLIENT not in r.stdout and COOKIE not in r.stdout
     again = run_role(tmp_path, AUTH, "main", v, env=AUTH_SECRETS)
     assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
+
+
+def _first_an_issuer_behind_a_private_ca(tmp_path):
+    return {
+        "role": AUTH,
+        "tasks_from": "main",
+        "extra_vars": auth_vars(
+            tmp_path,
+            caddy_auth_proxy_issuer_ca="/srv/edge/issuer-ca.pem",
+            caddy_auth_proxy_issuer_address=GUEST,
+        ),
+        "env": AUTH_SECRETS,
+    }
+
+
+@first_run(_first_an_issuer_behind_a_private_ca)
+def test_an_issuer_behind_a_private_ca_is_trusted_by_that_ca_only_and_dialled_at_its_address(first):
+    r, tmp_path = first
+    assert r.returncode == 0, r.stdout + r.stderr
+    svc = yaml.safe_load((tmp_path / "app" / "docker-compose.yml").read_text())["services"][
+        "auth-proxy"
+    ]
+    mount = "/etc/oauth2-proxy/issuer-ca.pem"
+    assert svc["volumes"] == [f"/srv/edge/issuer-ca.pem:{mount}:ro"]
+    assert svc["environment"]["OAUTH2_PROXY_PROVIDER_CA_FILES"] == mount
+    assert "OAUTH2_PROXY_USE_SYSTEM_TRUST_STORE" not in svc["environment"]
+    assert svc["extra_hosts"] == {"sso.example.internal": GUEST}
 
 
 def _first_the_auth_proxy_refuses_bad_inputs(tmp_path, over, env):
@@ -436,6 +466,10 @@ def _first_the_auth_proxy_refuses_bad_inputs(tmp_path, over, env):
         ({"caddy_auth_proxy_trusted_proxy_ips": [GUEST]}, {}),  # no prefix
         ({"caddy_auth_proxy_trusted_proxy_ips": []}, {}),
         ({"caddy_auth_proxy_trusted_proxy_ips": "any"}, {}),
+        ({"caddy_auth_proxy_issuer_ca": "ca.pem"}, {}),  # a path on the guest, absolute
+        ({"caddy_auth_proxy_issuer_ca": "/srv/../etc/ca.pem"}, {}),
+        ({"caddy_auth_proxy_issuer_address": "sso.example.internal"}, {}),  # an address, no name
+        ({"caddy_auth_proxy_issuer_address": "0.0.0.0"}, {}),
         ({"caddy_auth_proxy_cookie_expire": "13h"}, {}),  # at most 12h: no refresh
         ({"caddy_auth_proxy_cookie_expire": "721m"}, {}),
     ],

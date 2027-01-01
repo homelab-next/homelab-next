@@ -72,6 +72,14 @@ argument_specs:
         type: str
         description: Session lifetime (like 4h, at most 12h); with no refresh, a user removed at the IdP keeps a session this long.
         default: 4h
+      caddy_auth_proxy_issuer_ca: &issuer_ca
+        type: str
+        description: A PEM file on the guest with the private CA that signed the issuer's certificate; the proxy then trusts only that CA for the issuer. Empty uses the image's public roots.
+        default: ''
+      caddy_auth_proxy_issuer_address: &issuer_address
+        type: str
+        description: The IPv4 address the container dials for the issuer's host name. Empty leaves it to DNS.
+        default: ''
       caddy_auth_proxy_mem_limit: &mem_limit
         type: str
         description: Container memory limit.
@@ -119,6 +127,8 @@ argument_specs:
       caddy_auth_proxy_trusted_proxy_ips: *trusted_proxy_ips
       caddy_auth_proxy_docker_cli: *docker_cli
       caddy_auth_proxy_cookie_expire: *cookie_expire
+      caddy_auth_proxy_issuer_ca: *issuer_ca
+      caddy_auth_proxy_issuer_address: *issuer_address
       caddy_auth_proxy_mem_limit: *mem_limit
       caddy_auth_proxy_start: *start
       caddy_auth_proxy_validate_with_docker: *validate_with_docker
@@ -160,6 +170,8 @@ argument_specs:
       caddy_auth_proxy_trusted_proxy_ips: *trusted_proxy_ips
       caddy_auth_proxy_docker_cli: *docker_cli
       caddy_auth_proxy_cookie_expire: *cookie_expire
+      caddy_auth_proxy_issuer_ca: *issuer_ca
+      caddy_auth_proxy_issuer_address: *issuer_address
       caddy_auth_proxy_mem_limit: *mem_limit
       caddy_auth_proxy_start: *start
       caddy_auth_proxy_validate_with_docker: *validate_with_docker

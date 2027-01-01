@@ -19,6 +19,7 @@
         compose_app_dir: "{{ caddy_auth_proxy_app.compose_app_dir }}"
         compose_app_owner: "{{ caddy_auth_proxy_app.compose_app_owner }}"
         compose_app_group: "{{ caddy_auth_proxy_app.compose_app_group }}"
+        compose_app_bind_extra: "{{ caddy_auth_proxy_app.compose_app_bind_extra }}"
         compose_app_spec: "{{ caddy_auth_proxy_app.compose_app_spec }}"
         compose_app_upgrade_service: auth-proxy
         compose_app_upgrade_tag: "{{ caddy_auth_proxy_target_image.split('@')[0].rsplit(':', 1)[1] }}"

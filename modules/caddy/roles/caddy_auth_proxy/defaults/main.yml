@@ -26,6 +26,13 @@ caddy_auth_proxy_sites: "{{ caddy_acme_domains | default([]) }}"
 # the session lifetime: no refresh (scope openid only), so a user removed or disabled at the IdP
 # keeps a session this long; at most 12h (validate.yml)
 caddy_auth_proxy_cookie_expire: 4h
+# an IdP behind a private CA: a PEM file on the guest, readable for everyone, with the CA that signed the
+# issuer's certificate. With it the proxy trusts ONLY that CA for the issuer. Empty (the default): the
+# public roots of the image. The proxy reads the file when it starts.
+caddy_auth_proxy_issuer_ca: ""
+# the IPv4 address the container dials for the issuer's host name, where its DNS answer does not lead
+# there (a lab whose resolver does not serve the name yet). Empty (the default): DNS decides.
+caddy_auth_proxy_issuer_address: ""
 caddy_auth_proxy_mem_limit: 128m
 caddy_auth_proxy_start: true
 caddy_auth_proxy_validate_with_docker: true

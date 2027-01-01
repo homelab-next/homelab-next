@@ -159,6 +159,12 @@ generator's client for the auth-proxy row: client id = the row's name, secret
 `secret:idp/clients/auth-proxy` for a row named `auth-proxy`. The container runs as 61011, read-only, every capability dropped,
 published on the guest's address at 4180 (the row's port), where the edge dials it.
 
+**An IdP behind a private CA.** `caddy_auth_proxy_issuer_ca` names a PEM file on the guest (readable for
+everyone); the container gets it read-only and trusts only that CA for the issuer, not the public roots.
+The proxy reads it when it starts, so recreate the container after you replace the file.
+`caddy_auth_proxy_issuer_address` fixes the IPv4 address the container dials for the issuer's name, for a
+resolver that does not serve the name. Both are empty by default: public roots and DNS.
+
 ### Who the proxy trusts
 
 oauth2-proxy runs with `--reverse-proxy`, so it believes `X-Forwarded-*` only from the peers in

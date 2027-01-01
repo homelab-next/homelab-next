@@ -27,6 +27,11 @@ caddy_auth_proxy_fixed_env:
   OAUTH2_PROXY_COOKIE_HTTPONLY: "true"
   OAUTH2_PROXY_COOKIE_SAMESITE: lax
 caddy_auth_proxy_container_port: 4180
+# where the issuer's private CA is mounted (caddy_auth_proxy_issuer_ca); without the setting oauth2-proxy
+# uses the image's public roots, with it this file only (--use-system-trust-store stays off)
+caddy_auth_proxy_issuer_ca_mount: /etc/oauth2-proxy/issuer-ca.pem
+# the host name of the issuer's URL
+caddy_auth_proxy_issuer_host: "{{ caddy_auth_proxy_issuer_url | regex_replace('^https://([^/]+)/.*', '\\1') }}"
 # the image reference's parts (compose_app takes them apart)
 caddy_auth_proxy_image_parts:
   repository: "{{ caddy_auth_proxy_image.split('@')[0].rsplit(':', 1)[0] }}"

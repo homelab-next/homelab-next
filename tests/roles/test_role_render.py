@@ -1722,6 +1722,40 @@ def test_compose_app_refuses_a_pinned_address_that_is_not_a_host_of_the_pinned_n
     assert not (tmp_path / "app" / "docker-compose.yml").exists()
 
 
+def test_compose_app_writes_fixed_host_entries_for_one_service_only(tmp_path):
+    ev = app_vars(
+        tmp_path,
+        spec(extra_hosts={"sso.example.internal": _addr(20)}),
+        compose_app_validate_with_docker=False,
+    )
+    r = run_role(tmp_path, "compose_app", "main", ev)
+    assert r.returncode == 0, r.stdout + r.stderr
+    doc = yaml.safe_load((tmp_path / "app" / "docker-compose.yml").read_text())
+    assert doc["services"]["web"]["extra_hosts"] == {"sso.example.internal": _addr(20)}
+    assert "extra_hosts" not in doc["services"]["db"]
+
+
+@pytest.mark.parametrize(
+    "case, entries",
+    [
+        ("a list, docker's other spelling", ["sso.example.internal:" + _addr(20)]),
+        ("one label would hide a service of the project", {"db": _addr(20)}),
+        ("no name", {"SSO.example.internal": _addr(20)}),
+        ("docker's word for the host", {"sso.example.internal": "host-gateway"}),
+        ("every address", {"sso.example.internal": "0.0.0.0"}),
+        ("a range", {"sso.example.internal": _addr(0) + "/24"}),
+    ],
+)
+def test_compose_app_refuses_host_entries_that_are_not_a_full_name_and_one_address(
+    tmp_path, case, entries
+):
+    ev = app_vars(tmp_path, spec(extra_hosts=entries), compose_app_validate_with_docker=False)
+    r = run_role(tmp_path, "compose_app", "main", ev)
+    assert r.returncode != 0, case
+    assert "extra_hosts" in r.stdout + r.stderr, r.stdout + r.stderr
+    assert not (tmp_path / "app" / "docker-compose.yml").exists()
+
+
 def test_compose_app_refuses_one_address_on_two_services(tmp_path):
     s = spec(ipv4_address=_addr(20))
     s["services"]["db"]["ipv4_address"] = _addr(20)
