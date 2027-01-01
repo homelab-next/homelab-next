@@ -31,6 +31,10 @@ caddy_registry: ""
 caddy_edge_hosts: []
 # the controller's hnx command (argv), the overlay's pinned one
 caddy_hnx_cli: [hnx]
+# A site dials its upstream by the registry's name for it (<capability>.<svc_label>.<domain>, also the
+# forward-auth proxy's), which the deployment's DNS serves. Where no DNS serves it (a test bed), the
+# full name -> the IPv4 address Caddy dials for it. Empty: DNS alone.
+caddy_upstream_addresses: {}
 # the public names this edge serves: exactly the generated sites' names, and the names on the
 # certificate (the overlay declares them; nothing else gets a route)
 caddy_acme_domains: []

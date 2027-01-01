@@ -26,6 +26,7 @@
             command: [caddy, run, --config, "{{ caddy_container_config_dir }}/Caddyfile", --adapter, caddyfile]
             user: "{{ caddy_uid | int }}:{{ caddy_gid | int }}"
             cap_add: [NET_BIND_SERVICE]
+            extra_hosts: "{{ caddy_upstream_addresses }}"
             read_only: true
             environment: "{{ caddy_container_env }}"
             ports: ["{{ caddy_bind }}:{{ caddy_port | int }}:{{ caddy_container_https_port }}"]

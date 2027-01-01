@@ -282,6 +282,11 @@ Fictional names below (`example.internal`, documentation addresses).
    caddy_auth_proxy_issuer_url: https://sso.example.internal/realms/<lab name>
    ```
 
+   Caddy dials every upstream, the auth proxy too, by the registry's name for it
+   (`<capability>.<svc_label>.<domain>`). Where no DNS serves those names (a test bed),
+   `caddy_upstream_addresses` maps each to the IPv4 address to dial; without an entry Caddy answers 502
+   at once. Empty by default: DNS alone.
+
    The rendered inventory's `ansible_host` is the guest's IPv4 address, which both binds default
    to. The hub trusts the edge by its client certificate's name and its address: set the hub's
    `status_hub_client_names` to the certificate's SAN and `status_hub_trusted_proxies` to the

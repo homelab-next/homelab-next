@@ -77,13 +77,18 @@
       - caddy_acme_domains | unique | length == caddy_acme_domains | length
       - caddy_front_door_refs is sequence and caddy_front_door_refs is not string
       - caddy_front_door_refs | reject('match', caddy_ref_pattern) | list | length == 0
+      - caddy_upstream_addresses is mapping
+      - caddy_upstream_addresses.keys() | reject('match', caddy_name_pattern) | list | length == 0
+      - caddy_upstream_addresses.values() | reject('match', caddy_ipv4_pattern) | list | length == 0
+      - "'0.0.0.0' not in caddy_upstream_addresses.values()"
     fail_msg: >-
       caddy: caddy_registry is the lab registry's absolute path on the controller,
       caddy_edge_hosts the registry hosts of this deployment (one or more: the edge never renders
       without them), caddy_hnx_cli the controller's hnx command as a list (an hnx entry point, or python -m
       homelabnext.cli), caddy_edge_tls_key_area a secret-store area like caddy, caddy_acme_domains the
-      public names it serves (one or more, lower-case DNS names) and caddy_front_door_refs a list
-      of secret: references
+      public names it serves (one or more, lower-case DNS names), caddy_front_door_refs a list
+      of secret: references and caddy_upstream_addresses full upstream names, each with the one
+      IPv4 address to dial for it (not 0.0.0.0)
   tags: [health, backup, restore, export, upgrade]
 
 - name: Validate the certificate's settings
