@@ -281,6 +281,9 @@ first on a `compose_app` module's host.
   (a systemd unit's `IPAddressAllow=`) can then be allowed that one address.
 * A service may have a fixed host name (`hostname`, one lower-case label) instead of its container id, for
   a program that names its records after its host; not beside `network_mode`.
+* A service may have fixed host entries (`extra_hosts`, full lower-case host names mapped to IPv4
+  addresses), for a name whose DNS answer the container cannot use; no single label (it would hide a service
+  of the project), no `host-gateway`, not beside `network_mode`.
 * A service may share another service's network namespace (`network_mode: service:<name>`, the only
   accepted form, naming a service of the same spec that has no `network_mode` of its own): the sharer must
   list that service in `depends_on` (it starts only once the owner is healthy) and publishes no `ports`

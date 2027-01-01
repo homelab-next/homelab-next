@@ -14,6 +14,7 @@
     compose_app_group: "{{ caddy_auth_proxy_app.compose_app_group }}"
     compose_app_start: "{{ caddy_auth_proxy_render_start }}"
     compose_app_validate_with_docker: "{{ caddy_auth_proxy_app.compose_app_validate_with_docker }}"
+    compose_app_bind_extra: "{{ caddy_auth_proxy_app.compose_app_bind_extra }}"
     compose_app_spec: "{{ caddy_auth_proxy_app.compose_app_spec }}"
     compose_app_secret_env: "{{ caddy_auth_proxy_secret_env }}"
   no_log: true

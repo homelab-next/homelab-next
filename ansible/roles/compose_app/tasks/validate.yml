@@ -163,6 +163,25 @@
   loop_control:
     label: "{{ item.key }}"
 
+# extra_hosts fixes what a full host name resolves to inside one container (a name whose DNS answer the
+# container cannot use). Only plain full names and plain IPv4 addresses: no `host-gateway`, no single label
+# (it would shadow a service of the project), and not beside network_mode (the namespace's owner has the file).
+- name: Validate each service (fixed host entries)
+  ansible.builtin.assert:
+    that:
+      - item.value.extra_hosts is mapping
+      - item.value.extra_hosts.keys() | reject('match', compose_app_fqdn_pattern) | list | length == 0
+      - item.value.extra_hosts.values() | reject('string') | list | length == 0
+      - item.value.extra_hosts.values() | reject('match', compose_app_ipv4_pattern) | list | length == 0
+      - item.value.extra_hosts.values() | select('equalto', '0.0.0.0') | list | length == 0
+      - item.value.network_mode is not defined
+    fail_msg: >-
+      service '{{ item.key }}' extra_hosts must map full lower-case host names to IPv4 addresses (not
+      0.0.0.0), on a service with no network_mode
+  loop: "{{ compose_app_spec.services | dict2items | selectattr('value.extra_hosts', 'defined') | list }}"
+  loop_control:
+    label: "{{ item.key }}"
+
 # ipv4_address pins a service's address on the project's pinned network, so a rule keyed on the
 # container's own address (a run unit's IPAddressAllow= for a published port that docker rewrites
 # to it) stays valid across recreates. One shared judgement: service_address.yml.

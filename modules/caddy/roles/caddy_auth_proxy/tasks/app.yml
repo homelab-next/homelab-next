@@ -52,6 +52,9 @@
       compose_app_group: "{{ caddy_auth_proxy_owner }}"
       compose_app_start: "{{ caddy_auth_proxy_start }}"
       compose_app_validate_with_docker: "{{ caddy_auth_proxy_validate_with_docker }}"
+      compose_app_bind_extra: >-
+        {{ [{'path': caddy_auth_proxy_issuer_ca, 'reason': 'the private CA of the OIDC issuer, read only'}]
+           if caddy_auth_proxy_issuer_ca != '' else [] }}
       compose_app_spec:
         services:
           auth-proxy:
@@ -66,7 +69,10 @@
                    'OAUTH2_PROXY_CLIENT_ID': caddy_auth_proxy_client_id,
                    'OAUTH2_PROXY_TRUSTED_PROXY_IPS': caddy_auth_proxy_trusted_resolved | join(','),
                    'OAUTH2_PROXY_WHITELIST_DOMAINS': caddy_auth_proxy_sites | join(','),
-                   'OAUTH2_PROXY_COOKIE_EXPIRE': caddy_auth_proxy_cookie_expire}) }}
+                   'OAUTH2_PROXY_COOKIE_EXPIRE': caddy_auth_proxy_cookie_expire})
+                 | combine({'OAUTH2_PROXY_PROVIDER_CA_FILES': caddy_auth_proxy_issuer_ca_mount} if caddy_auth_proxy_issuer_ca != '' else {}) }}
+            volumes: "{{ [caddy_auth_proxy_issuer_ca ~ ':' ~ caddy_auth_proxy_issuer_ca_mount ~ ':ro'] if caddy_auth_proxy_issuer_ca != '' else [] }}"
+            extra_hosts: "{{ {caddy_auth_proxy_issuer_host: caddy_auth_proxy_issuer_address} if caddy_auth_proxy_issuer_address != '' else {} }}"
             ports: ["{{ caddy_auth_proxy_bind }}:{{ caddy_auth_proxy_port | int }}:{{ caddy_auth_proxy_container_port }}"]
             mem_limit: "{{ caddy_auth_proxy_mem_limit }}"
             healthcheck:
