@@ -390,9 +390,10 @@ two proposals can be compared field by field. Without it nothing changes. The fi
 
 A field is always needed unless it has `needed_when` (ANY named field has a named value) or
 `needed_unless` (values compared without case). `label` and `help` (at most 200) describe it. With
-`options` (which must hold `unknown`) only those words count, and `unknown` asks for `gap_<name>`: what
-the list lacks. Free text is one line, at most `max_chars` (200), with optional `max_words` and
-`pattern` (full match). Mode `require`: a call with problems writes nothing and names them all. Mode
+`options` (which must hold `unknown`) only those words count, and `unknown` asks for `gap_<name>`:
+what the list lacks. Free text is one line, at most `max_chars` (200), with optional `max_words` and
+`pattern` (full match). Mode `require`: a call with problems writes nothing and names them all, a
+missing field with its words or its `help` (else `label`), so say there what belongs in it. Mode
 `report`: the note is written, the answer lists them in `form`, and refused text is kept (cut at its
 limit). Given fields go into the front matter; `report` adds `form_problems: <number>`. A broken file
 stops the start and `--check`. A release without the setting does not start with it.

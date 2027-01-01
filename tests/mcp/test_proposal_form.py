@@ -214,6 +214,22 @@ def test_a_condition_on_free_text_ignores_case():
     assert form.problems({"serves": "example-service"}) == []
 
 
+def test_a_missing_field_is_named_with_what_belongs_in_it():
+    """Callers told only "ref is missing" left it out three times in a row."""
+    doc = copy.deepcopy(FORM)
+    by = {f["name"]: f for f in doc["fields"]}
+    by["ref"].update(label="Its number", help="what started it, by its number or name")
+    by["version"]["label"] = "the version"
+    form = proposal_form.parse(doc)
+    assert form.problems({**GOOD, "known": "old", "part": "gear"}) == [
+        "ref is missing (needed unless known is new); write what started it, by its number or name",
+        "version is missing (needed when part is gear); write the version",
+    ]
+    assert form.problems({k: v for k, v in GOOD.items() if k != "part"}) == [
+        "part is missing; write one of: widget, gear, unknown"
+    ]
+
+
 def test_a_problem_never_repeats_a_long_value():
     for over in ({"part": "x" * 5000}, {"problem": "x" * 5000}):
         (problem,) = form_of().problems({**GOOD, **over})
