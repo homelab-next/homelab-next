@@ -225,7 +225,7 @@ services:
   # cgroup): below mem_limit, so the server frees caches before the kernel kills it.
   events:
     <<: [*restart, *hardened]
-    image: nats:2.15.3-alpine@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a
+    image: nats:2.15.4-alpine@sha256:fa092d225d8f01cf6a2e8dd0cb51f2dc9457a4cabc47996c18eb1c0bd79aa523
     command: ["-c", "/etc/nats/nats.conf"]
     environment:
       LAB_EVENTS_BROKER_PASSWORD: ${LAB_EVENTS_BROKER_PASSWORD:?see .env.example}
@@ -267,7 +267,7 @@ services:
   # ==========================================================================================
   secrets:
     <<: [*restart, *hardened]
-    image: openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
+    image: openbao/openbao:2.7.4@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908
     # the image's own default since 2.2: the root token is not written to ~/.vault-token
     command: ["server", "-dev", "-dev-no-store-token"]
     environment:
