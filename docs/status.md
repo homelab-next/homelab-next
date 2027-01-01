@@ -2908,7 +2908,11 @@ approval:** it answers its own question, calls no broker and starts nothing.
   counts as messages not on (below).
 - **Without messages on** (`off`, `shadow`, or `--notify-ceiling` below `red`) nobody would be told, so such an option cannot be
   picked: the pages show it and say to give it to the lab in the chat, the write refuses it, and a
-  `decide` question whose options are all hard to undo has no form.
+  `decide` question whose options are all hard to undo has no form. A site whose owner has no
+  messages may say that such an option is taken all the same
+  (`--answers-hard-without-messages`, off by default; role `status_hub_answers_hard_without_messages`):
+  the second page stays, no message is made for the answer and the ten minutes then count from the
+  answer itself.
 - **The record.** The table `question_answers` in the person store's file: rows are only added, and
   triggers refuse a change or a removal. A change before pick-up is a second row, and the latest is
   the answer. After pick-up only a message in words is taken. 20 rows per question and 200 per person

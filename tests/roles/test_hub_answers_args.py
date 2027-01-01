@@ -57,6 +57,16 @@ def test_the_setting_is_refused_without_what_it_needs(tmp_path):
     ])  # fmt: skip
 
 
+def test_a_hard_choice_without_messages_is_off_until_the_site_says_so(tmp_path):
+    assert "--answers-hard-without-messages" not in serve(tmp_path, ON)["ExecStart"][0]
+    (tmp_path / "on").mkdir()
+    args = serve(tmp_path / "on", {**ON, "status_hub_answers_hard_without_messages": True})["ExecStart"][0]  # fmt: skip
+    args = args.split()
+    at = args.index("--answers-late-hours")
+    assert args[at : at + 3] == [
+        "--answers-late-hours", "4", "--answers-hard-without-messages"]  # fmt: skip
+
+
 def test_messages_need_not_be_on_and_the_collector_makes_the_file_anew(tmp_path):
     for mode in ("shadow", "off"):
         (tmp_path / f"v-{mode}").mkdir()

@@ -208,6 +208,9 @@ status_hub_answers_wait_minutes: 10
 status_hub_answers_per_question: 20
 status_hub_answers_per_day: 200
 status_hub_answers_late_hours: 4
+# an option that is hard to undo may be picked although the messages are off (hnx status serve
+# --answers-hard-without-messages): no message is made and the ten minutes count from the answer
+status_hub_answers_hard_without_messages: false
 # days a dismissal that has returned is kept in that file; open ones and the log of who did what stay
 status_hub_dismissal_retention_days: 30
 # a directory of register files (kanban.yml, lessons.yml, runbooks.yml, invariants.yml) served as pages

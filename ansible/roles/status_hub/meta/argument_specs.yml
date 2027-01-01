@@ -181,6 +181,10 @@ argument_specs:
         type: int
         description: "Hours after which an answer nobody picked up says so; 1 to 720."
         default: 4
+      status_hub_answers_hard_without_messages:
+        type: bool
+        description: "An option that is hard to undo may be picked although the messages are off (hnx status serve --answers-hard-without-messages): no message is made for it and the ten minutes count from the answer."
+        default: false
       status_hub_dismissal_retention_days:
         type: int
         description: "Days a dismissal that has returned is kept in the item store (hnx status collect --dismissal-retention-days); 1 to 36500."

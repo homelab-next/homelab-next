@@ -7,8 +7,9 @@ table ``question_answers`` of the person store and makes ``answers.json`` anew f
 lab reads that file.  **An answer is not an approval**: nothing here calls the broker, starts
 anything or runs anything, and what a person typed stays a string.
 
-An option that is hard to undo is taken only by a hub whose messages are on (``hard_ok``): otherwise
-nobody would be told of it.  The collector makes the file anew too (:func:`refresh`), so that it says
+An option that is hard to undo is taken by a hub that says it may be (``hard_ok``): normally its
+message reaches somebody, and with ``--answers-hard-without-messages`` the site says so itself and no
+message is made (``tells``).  The collector makes the file anew too (:func:`refresh`), so that it says
 when a question changed after its answer."""
 
 from __future__ import annotations
@@ -154,7 +155,8 @@ class AnswerStore(PersonStore):
             for values in db.execute(f"{_SELECT} ORDER BY seq"):
                 row = _row(values)
                 if row["hard"]:
-                    row["told_at"] = told.get(row["seq"])
+                    # "" where no message row was made for it: its wait runs from the answer
+                    row["told_at"] = told.get(row["seq"], "")
                 out.setdefault(row["question"], []).append(row)
             return out
 
@@ -346,9 +348,15 @@ def _due(row: Mapping[str, Any], wait_s: int) -> str | None:
     """When a row may be picked up; None while the message about a hard one has not gone."""
     if not row["hard"]:
         return row["at"]
-    if not row["told_at"]:
+    if row["told_at"] is None:  # a message was made for it and has not gone: wait for that
         return None
-    due = datetime.fromtimestamp(parse_iso(row["told_at"]) + wait_s, UTC)
+    # told_at, or "" where no message was made: then the wait runs from the answer
+    return _after(row["told_at"] or row["at"], wait_s)
+
+
+def _after(iso: str, wait_s: int) -> str:
+    """``iso`` plus ``wait_s``, in the file's words."""
+    due = datetime.fromtimestamp(parse_iso(iso) + wait_s, UTC)
     return due.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
@@ -493,16 +501,19 @@ class AnswerSite:
         *,
         limits: Limits | None = None,
         hard_ok: bool = False,
+        tells: bool = True,
     ) -> None:
         """``approvals``: its front door, approver group, access log, refusal limit and token key
-        are this write's too.  ``path``: ``answers.json``.  ``hard_ok``: the hub's messages are
-        on, so an option that is hard to undo may be picked."""
+        are this write's too.  ``path``: ``answers.json``.  ``hard_ok``: an option that is hard to
+        undo may be picked.  ``tells``: the hub's messages reach somebody, so one is made for such
+        an answer; without it no message is made and the ten minutes count from the answer."""
         self.approvals = approvals
         self.registers = registers
         self.store = store
         self.path = os.fspath(path)
         self.limits = limits or Limits()
         self.hard_ok = hard_ok
+        self.tells = tells
         self.finished_s = FINISHED_S
         self.clock = store.clock
         self._file = threading.Lock()
@@ -555,9 +566,9 @@ class AnswerSite:
             state, said = "recorded", "Recorded"
             if not stands:
                 note = "The question changed after this answer."
-            elif row["hard"] and (due := _due(row, self.limits.wait_s)) is None:
+            elif row["hard"] and row["told_at"] is None:
                 note = "Not picked up until the message about it has gone out: you can still change it."
-            elif row["hard"] and now < parse_iso(due):
+            elif row["hard"] and (due := _due(row, self.limits.wait_s)) and now < parse_iso(due):
                 note = f"Not picked up before {_clock_words(due)}: you can still change it."
             elif now - parse_iso(row["at"]) >= self.limits.late_s:
                 note = "Nobody picked it up yet."
@@ -876,7 +887,7 @@ class AnswerSite:
                 self.approvals.access_log.append(user, VIEW, outcome="confirm", question=qid)
                 return self._confirm(document(), q, hidden, labels)
             message = None
-            if hard:
+            if hard and self.tells:
                 picked = [known[p - 1] for p in positions]
                 message = message_body(
                     q["ask"],
