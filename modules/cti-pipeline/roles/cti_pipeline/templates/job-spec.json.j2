@@ -15,6 +15,7 @@
 {% set handoff = {'source': lane_root ~ '/publishable',
                   'dest': cti_pipeline_handoff_dir ~ '/' ~ item.lane,
                   'keep': cti_pipeline_handoff_keep | int} %}
+{% if cti_pipeline_stage_keep_days %}{% set _ = handoff.update({'stage_keep': cti_pipeline_stage_keep_days}) %}{% endif %}
 {{ {'version': 1,
     'managed_by': cti_pipeline_marker ~ ', service ' ~ cti_pipeline_logical_id ~ ')',
     'set': cti_pipeline_logical_id,
