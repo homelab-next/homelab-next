@@ -127,6 +127,66 @@ dfir_iris_reader_customers_sql: |
     WHERE NOT EXISTS (SELECT 1 FROM user_client uc WHERE uc.user_id = reader.id AND uc.client_id = c.client_id)
     RETURNING 1)
   SELECT (SELECT count(*) FROM corrected) + (SELECT count(*) FROM added);
+# The closers' group (ADR-0072 decision 13): alerts_read (0x4) and alerts_write (0x8) and no other bit.
+# The values are the product's Permissions enum, 2.4.29:
+# https://github.com/dfir-iris/iris-web/blob/v2.4.29/source/app/models/authorization.py#L31-L37
+# No access to any case: the group holds no case row and follows no new case. A closer's customers are
+# set at CaseAccessLevel.deny_all (0x1): the product takes the level of an account's customer as its
+# access to that customer's cases, and the alerts are shown for the assignment itself. So never through
+# the product's own call (/manage/users/<id>/customers/update), which always stores full access.
+dfir_iris_closer_group: hnx-closers
+dfir_iris_closer_group_description: Reads and writes alerts, no case (managed by the dfir-iris role)
+dfir_iris_closer_permissions: 12
+dfir_iris_closer_access_level: 1
+dfir_iris_closer_customer_list: "{{ dfir_iris_closer.customers | map('int') | unique | join(', ') }}"
+# What differs from the above, one word a line (nothing = as it should be): the account's group or its
+# rights, the group's case access, the account's own case access, its customers. The first line of each
+# statement is a comment that names it.
+dfir_iris_closer_check_sql: |
+  -- closer: what differs
+  SELECT 'rights' FROM "user" u WHERE u."user" = '{{ dfir_iris_closer.name }}' AND (
+    (SELECT count(*) FROM user_group m WHERE m.user_id = u.id) <> 1
+    OR NOT EXISTS (SELECT 1 FROM user_group m JOIN groups g ON g.group_id = m.group_id
+      WHERE m.user_id = u.id AND g.group_name = '{{ dfir_iris_closer_group }}'
+      AND g.group_permissions = {{ dfir_iris_closer_permissions }}))
+  UNION ALL
+  SELECT 'group-cases' FROM groups g WHERE g.group_name = '{{ dfir_iris_closer_group }}' AND (
+    g.group_auto_follow OR EXISTS (SELECT 1 FROM group_case_access a WHERE a.group_id = g.group_id))
+  UNION ALL
+  SELECT 'own-cases' FROM "user" u WHERE u."user" = '{{ dfir_iris_closer.name }}' AND (
+    EXISTS (SELECT 1 FROM user_case_access a WHERE a.user_id = u.id)
+    OR EXISTS (SELECT 1 FROM user_case_effective_access e WHERE e.user_id = u.id
+               AND e.access_level <> {{ dfir_iris_closer_access_level }}))
+  UNION ALL
+  SELECT 'customers' FROM "user" u WHERE u."user" = '{{ dfir_iris_closer.name }}' AND (
+    EXISTS (SELECT 1 FROM client c WHERE c.client_id IN ({{ dfir_iris_closer_customer_list }})
+            AND NOT EXISTS (SELECT 1 FROM user_client uc WHERE uc.user_id = u.id AND uc.client_id = c.client_id))
+    OR EXISTS (SELECT 1 FROM user_client uc WHERE uc.user_id = u.id AND (
+            uc.client_id NOT IN ({{ dfir_iris_closer_customer_list }})
+            OR uc.access_level <> {{ dfir_iris_closer_access_level }} OR NOT uc.allow_alerts)));
+# The one transaction that puts the case access and the customers back (the group and its rights are
+# set through the API). The effective rows are the product's cache of who may open which case.
+dfir_iris_closer_fix_sql: |
+  -- closer: put back
+  BEGIN;
+  DELETE FROM user_client WHERE user_id IN (SELECT id FROM "user" WHERE "user" = '{{ dfir_iris_closer.name }}')
+    AND client_id NOT IN ({{ dfir_iris_closer_customer_list }});
+  UPDATE user_client SET access_level = {{ dfir_iris_closer_access_level }}, allow_alerts = true
+    WHERE user_id IN (SELECT id FROM "user" WHERE "user" = '{{ dfir_iris_closer.name }}');
+  INSERT INTO user_client (user_id, client_id, access_level, allow_alerts)
+    SELECT u.id, c.client_id, {{ dfir_iris_closer_access_level }}, true FROM "user" u CROSS JOIN client c
+    WHERE u."user" = '{{ dfir_iris_closer.name }}' AND c.client_id IN ({{ dfir_iris_closer_customer_list }})
+    AND NOT EXISTS (SELECT 1 FROM user_client uc WHERE uc.user_id = u.id AND uc.client_id = c.client_id);
+  DELETE FROM group_case_access WHERE group_id IN (SELECT group_id FROM groups WHERE group_name = '{{ dfir_iris_closer_group }}');
+  UPDATE groups SET group_auto_follow = false WHERE group_name = '{{ dfir_iris_closer_group }}';
+  DELETE FROM user_case_access WHERE user_id IN (SELECT id FROM "user" WHERE "user" = '{{ dfir_iris_closer.name }}');
+  UPDATE user_case_effective_access SET access_level = {{ dfir_iris_closer_access_level }}
+    WHERE user_id IN (SELECT id FROM "user" WHERE "user" = '{{ dfir_iris_closer.name }}');
+  COMMIT;
+dfir_iris_closer_differences:
+  group-cases: the group's access to cases (to none)
+  own-cases: the account's own access to cases (to none)
+  customers: "its customers (to {{ dfir_iris_closer_customer_list }})"
 dfir_iris_bs: "\\"
 # the product's bundled enrichment module: how it is registered, and where the platform's CA is mounted
 dfir_iris_intel_module_name: iris_misp_module

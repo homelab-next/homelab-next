@@ -12,12 +12,14 @@ replaces the first: the final delta); upgrade records only a pinned target that 
 
 from __future__ import annotations
 
+import contextlib
 import grp
 import hashlib
 import json
 import os
 import pwd
 import shutil
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -306,7 +308,16 @@ elif "psql" in a:
     sql = sys.stdin.read()
     open({str(tmp_path / "psql.stdin.log")!r}, "a").write(sql)
     marker = {str(tmp_path / "key.set")!r}
-    if "user_client" in sql:
+    if sql.startswith("-- closer"):
+        # the closers' statements run for real, against the stand-in's tables
+        import sqlite3
+
+        db = sqlite3.connect({str(tmp_path / "product.db")!r}, isolation_level=None)
+        if "BEGIN;" in sql:
+            db.executescript(sql)
+        else:
+            sys.stdout.write("".join(str(row[0]) + "\\n" for row in db.execute(sql)))
+    elif "user_client" in sql:
         marker = {str(tmp_path / "customers.set")!r}
         sys.stdout.write("0\\n" if os.path.exists(marker) else "3\\n")
         if "INSERT INTO" in sql:
@@ -1306,3 +1317,319 @@ def test_main_refuses_a_reader_with_no_key_naming_the_reference(tmp_path):
     r = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
     assert r.returncode != 0 and READER_REF in r.stdout + r.stderr
     assert not (tmp_path / "app").exists()
+
+
+# ----------------------------------------------------------------------------- the closing accounts
+
+CLOSER = "hub-closer"
+CLOSER_KEY = "c" * 20 + "7" * 20  # a closer's key (built here)
+CLOSER_REF = ref("closer-hub")
+CLOSER_ENV = {env_for(CLOSER_REF): CLOSER_KEY}
+CLOSERS = FIXED[P + "closer_group"]
+TABLES = """
+CREATE TABLE "user" (id INTEGER, "user" TEXT, api_key TEXT);
+CREATE TABLE client (client_id INTEGER);
+CREATE TABLE groups (group_id INTEGER, group_name TEXT, group_permissions INTEGER, group_auto_follow INTEGER);
+CREATE TABLE user_group (user_id INTEGER, group_id INTEGER);
+CREATE TABLE user_client (user_id INTEGER, client_id INTEGER, access_level INTEGER, allow_alerts INTEGER);
+CREATE TABLE group_case_access (group_id INTEGER, case_id INTEGER, access_level INTEGER);
+CREATE TABLE user_case_access (user_id INTEGER, case_id INTEGER, access_level INTEGER);
+CREATE TABLE user_case_effective_access (user_id INTEGER, case_id INTEGER, access_level INTEGER);
+INSERT INTO client VALUES (1), (2), (3);
+"""
+
+
+class CloserFront(Front):
+    """The stand-in, with its accounts and groups mirrored into the tables the closers' SQL reads."""
+
+    def __init__(self, tmp_path, pki, **kw):
+        self.db = tmp_path / "product.db"
+        self.run_sql(TABLES, script=True)
+        kw.setdefault("groups", {1: ADMINS})
+        super().__init__(
+            pki["chain"], pki["key"], tmp_path, api_key=ACCESS, version=VERSION,
+            closer_keys={CLOSER_KEY: CLOSER}, **kw,
+        )  # fmt: skip
+        self.mirror()
+
+    def run_sql(self, sql, script=False):
+        with contextlib.closing(sqlite3.connect(self.db, isolation_level=None)) as db:
+            return db.executescript(sql) if script else db.execute(sql).fetchall()
+
+    def mirror(self):
+        for table in ('"user"', "user_group"):
+            self.run_sql(f"DELETE FROM {table}")
+        for login, u in self.users.items():
+            self.run_sql(f"""INSERT INTO "user" VALUES ({u["id"]}, '{login}', NULL)""")
+            for gid in u["groups"]:
+                self.run_sql(f"INSERT INTO user_group VALUES ({u['id']}, {gid})")
+        for gid, g in self.groups.items():
+            name, perms = g["group_name"], g["group_permissions"]
+            if self.run_sql(f"SELECT 1 FROM groups WHERE group_id = {gid}"):
+                self.run_sql(
+                    f"UPDATE groups SET group_permissions = {perms} WHERE group_id = {gid}"
+                )
+            else:
+                self.run_sql(f"INSERT INTO groups VALUES ({gid}, '{name}', {perms}, 0)")
+
+    def admin_post(self, path, body):
+        answer = super().admin_post(path, body)
+        self.mirror()
+        return answer
+
+    def customers(self):
+        return self.run_sql(
+            "SELECT client_id, access_level, allow_alerts FROM user_client ORDER BY client_id"
+        )
+
+
+def closer_vars(tmp_path, front, customers=(2,), **kw):
+    closers = [{"name": CLOSER, "key_ref": CLOSER_REF, "customers": list(customers)}]
+    return _live(tmp_path, front, closers=closers, **kw)
+
+
+def _closer_env(tmp_path, pki):
+    return _env(pki, **CLOSER_ENV, **READER_ENV, **_docker(tmp_path))
+
+
+def _product_writes(front):
+    """The posts that change groups or accounts (not main's own password step for the administrator)."""
+    return [p for p, _ in front.posts if p.startswith(("/manage/groups/", "/manage/users/add"))
+            or p.endswith("/groups/update")]  # fmt: skip
+
+
+def test_main_makes_a_closer_with_two_rights_its_customers_and_no_case(tmp_path, pki):
+    env = _closer_env(tmp_path, pki)
+    with CloserFront(tmp_path, pki) as front:
+        v = closer_vars(tmp_path, front, customers=(2, 3))
+        r = run_role(tmp_path, ROLE, "main", v, env=env)
+        assert r.returncode == 0, r.stdout + r.stderr
+        gid = next(i for i, g in front.groups.items() if g["group_name"] == CLOSERS)
+        # alerts_read (0x4) and alerts_write (0x8), nothing else
+        assert front.groups[gid]["group_permissions"] == 12 == FIXED[P + "closer_permissions"]
+        u = front.users[CLOSER]
+        assert u["svc"] is True and u["active"] is True and u["groups"] == [gid]
+        added = [json.loads(b) for p, b in front.posts if p == "/manage/users/add"]
+        assert len(added) == 1 and added[0]["user_password"] == ""
+        # exactly its customers, each at deny_all (0x1) so that no case of theirs opens
+        assert front.customers() == [(2, 1, 1), (3, 1, 1)]
+        # no case access is ever given, and not through the product's full-access customer call
+        assert front.case_access == []
+        assert not [p for p, _ in front.posts if "customers" in p]
+        assert front.run_sql(
+            "SELECT group_auto_follow FROM groups WHERE group_name LIKE 'hnx-%'"
+        ) == [(0,)]
+        assert "set, for the closer hub-closer: its customers (to 2, 3)" in r.stdout
+        sql = (tmp_path / "psql.stdin.log").read_text()
+        assert f"SET api_key = '{CLOSER_KEY}'" in sql and f"WHERE \"user\" = '{CLOSER}'" in sql
+        # it was tried with its own key: an empty alert and a delete of alert 0
+        assert [p for p, _ in front.posts if p.startswith("/alerts/")] == [
+            "/alerts/add",
+            "/alerts/delete/0",
+        ]
+        outputs = (
+            r.stdout,
+            r.stderr,
+            " ".join(_calls(tmp_path)),
+            (tmp_path / "curl.log").read_text(),
+        )
+        assert not [o for o in outputs if CLOSER_KEY in o]
+        before = _product_writes(front)
+        again = run_role(tmp_path, ROLE, "main", v, env=env)
+        assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
+        assert _product_writes(front) == before
+        assert (tmp_path / "psql.stdin.log").read_text().count("-- closer: put back") == 1
+
+
+def _gid(front):
+    return next(i for i, g in front.groups.items() if g["group_name"] == CLOSERS)
+
+
+def _widened_group(front):
+    front.groups[_gid(front)]["group_permissions"] = 12 | 16
+    front.mirror()
+
+
+def _another_group(front):
+    front.users[CLOSER]["groups"].append(1)
+    front.mirror()
+
+
+def _sql(statement):
+    def drift(front):
+        uid, gid = front.users[CLOSER]["id"], _gid(front)
+        front.run_sql(statement.format(uid=uid, gid=gid))
+
+    return drift
+
+
+DRIFT = {
+    "rights": (_widened_group, "set the permissions of hnx-closers to 12"),
+    "membership": (_another_group, "make hnx-closers the only group of hub-closer"),
+    "group-follows-cases": (
+        _sql("UPDATE groups SET group_auto_follow = 1 WHERE group_id = {gid}"),
+        "the group's access to cases (to none)",
+    ),
+    "group-case": (
+        _sql("INSERT INTO group_case_access VALUES ({gid}, 5, 4)"),
+        "the group's access to cases (to none)",
+    ),
+    "own-case": (
+        _sql("INSERT INTO user_case_access VALUES ({uid}, 5, 4)"),
+        "the account's own access to cases (to none)",
+    ),
+    "effective-case": (
+        _sql("INSERT INTO user_case_effective_access VALUES ({uid}, 5, 4)"),
+        "the account's own access to cases (to none)",
+    ),
+    "extra-customer": (
+        _sql("INSERT INTO user_client VALUES ({uid}, 3, 1, 1)"),
+        "its customers (to 2)",
+    ),
+    "full-access-customer": (
+        _sql("UPDATE user_client SET access_level = 4 WHERE user_id = {uid}"),
+        "its customers (to 2)",
+    ),
+    "lost-customer": (
+        _sql("DELETE FROM user_client WHERE user_id = {uid}"),
+        "its customers (to 2)",
+    ),
+}
+
+
+def _state(front):
+    tables = ("user_group", "user_client", "group_case_access", "user_case_access",
+              "user_case_effective_access", "groups")  # fmt: skip
+    return {t: sorted(front.run_sql(f"SELECT * FROM {t}")) for t in tables}
+
+
+@pytest.mark.parametrize("kind", DRIFT)
+def test_a_closers_drift_fails_health_is_said_in_check_mode_and_is_put_back(tmp_path, pki, kind):
+    drift, said = DRIFT[kind]
+    env = _closer_env(tmp_path, pki)
+    with CloserFront(tmp_path, pki) as front:
+        v = closer_vars(tmp_path, front)
+        assert run_role(tmp_path, ROLE, "main", v, env=env).returncode == 0
+        good = _state(front)
+        drift(front)
+        drifted, posts = _state(front), len(front.posts)
+        assert drifted != good
+        sick = run_role(tmp_path, ROLE, "health", v, env=env)
+        assert sick.returncode != 0 and "differs in" in sick.stdout + sick.stderr
+        dry = run_role(tmp_path, ROLE, "closers", v, env=env, check=True)
+        assert dry.returncode == 0 and said in dry.stdout and "changed=0" not in dry.stdout, (
+            dry.stdout
+        )
+        assert _state(front) == drifted and len(front.posts) == posts
+        r = run_role(tmp_path, ROLE, "main", v, env=env)
+        assert r.returncode == 0 and said in r.stdout, r.stdout + r.stderr
+        # the case rows the product cached are left at deny_all, the rest is as it was
+        after = _state(front)
+        assert {row[2] for row in after.pop("user_case_effective_access")} <= {1}
+        good.pop("user_case_effective_access")
+        assert after == good
+
+
+def test_closers_in_check_mode_report_a_new_account_and_write_nothing(tmp_path, pki):
+    env = _closer_env(tmp_path, pki)
+    _installed_ca(tmp_path, pki["ca"])
+    with CloserFront(tmp_path, pki) as front:
+        v = closer_vars(tmp_path, front)
+        r = run_role(tmp_path, ROLE, "closers", v, env=env, check=True)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert front.posts == [] and front.users == {} and front.customers() == []
+        assert (
+            f"create the group {CLOSERS}" in r.stdout and f"create the closer {CLOSER}" in r.stdout
+        )
+        assert "its customers (to 2)" in r.stdout
+        sql = (tmp_path / "psql.stdin.log").read_text()
+        assert "UPDATE" not in sql and "INSERT" not in sql and "DELETE" not in sql
+        assert CLOSER_KEY not in r.stdout + r.stderr
+
+
+@pytest.mark.parametrize(
+    "login, why",
+    [
+        ({"svc": False, "active": True, "groups": []}, "a person"),
+        ({"svc": True, "active": False, "groups": []}, "switched off"),
+        ({"svc": True, "active": True, "groups": [1]}, "in other groups only"),
+    ],
+)
+def test_main_refuses_a_closers_login_that_is_somebodys_before_any_write(tmp_path, pki, login, why):
+    env = _closer_env(tmp_path, pki)
+    with CloserFront(tmp_path, pki, users={CLOSER: {"id": 3, **login}}) as front:
+        # with a reader listed too: its account is not made either
+        v = closer_vars(tmp_path, front, readers=[{"name": READER, "key_ref": READER_REF}])
+        r = run_role(tmp_path, ROLE, "main", v, env=env)
+        assert r.returncode != 0 and "is not a closer's" in " ".join(r.stdout.split()), why
+        assert _product_writes(front) == [] and front.customers() == []
+        assert front.users[CLOSER]["groups"] == login["groups"]
+        assert CLOSER_KEY not in r.stdout + r.stderr
+
+
+def test_main_refuses_an_unknown_customer_before_any_write(tmp_path, pki):
+    env = _closer_env(tmp_path, pki)
+    with CloserFront(tmp_path, pki) as front:
+        v = closer_vars(tmp_path, front, customers=(2, 9))
+        r = run_role(tmp_path, ROLE, "main", v, env=env)
+        assert r.returncode != 0
+        assert "lists customer number 9, which the product does not have" in " ".join(
+            r.stdout.split()
+        )
+        assert _product_writes(front) == [] and front.users == {} and front.customers() == []
+
+
+def test_health_passes_a_closer_and_fails_what_its_key_may_do(tmp_path, pki):
+    env = _closer_env(tmp_path, pki)
+    with CloserFront(tmp_path, pki) as front:
+        v = closer_vars(tmp_path, front)
+        assert run_role(tmp_path, ROLE, "main", v, env=env).returncode == 0
+        ok = run_role(tmp_path, ROLE, "health", v, env=env)
+        assert ok.returncode == 0, ok.stdout + ok.stderr
+        assert CLOSER_KEY not in ok.stdout + ok.stderr + (tmp_path / "curl.log").read_text()
+        for attr, value, said in (
+            ("closer_add", 403, "not 400"),
+            ("closer_delete", 200, "it may delete"),
+            ("closer_keys", {}, "answered status 401"),
+        ):
+            was = getattr(front, attr)
+            setattr(front, attr, value)
+            bad = run_role(tmp_path, ROLE, "health", v, env=env)
+            assert bad.returncode != 0 and said in " ".join((bad.stdout + bad.stderr).split()), attr
+            setattr(front, attr, was)
+
+
+def _closer(**over):
+    return {"name": CLOSER, "key_ref": CLOSER_REF, "customers": [2], **over}
+
+
+@pytest.mark.parametrize(
+    "closers, readers, env",
+    [
+        ([_closer(name="Agent")], [], {}),
+        ([_closer(name="administrator")], [], {}),
+        ([_closer(name=READER)], [{"name": READER, "key_ref": READER_REF}], {}),
+        ([_closer(key_ref=READER_REF)], [{"name": READER, "key_ref": READER_REF}], {}),
+        ([_closer(key_ref=ref("api-key"))], [], {}),
+        ([_closer(), _closer(key_ref=ref("reader-b"))], [], {}),
+        ([{"name": CLOSER, "key_ref": CLOSER_REF}], [], {}),
+        ([_closer(customers=[])], [], {}),
+        ([_closer(customers="2")], [], {}),
+        ([_closer(customers=["2"])], [], {}),
+        ([_closer(customers=["Example"])], [], {}),
+        ([_closer(customers=[0])], [], {}),
+        ([_closer(customers=[-2])], [], {}),
+        ([_closer(customers=[True])], [], {}),
+        ([_closer(customers=[None])], [], {}),
+        ([_closer()], [], {env_for(CLOSER_REF): "short"}),
+        ([_closer()], [], {env_for(CLOSER_REF): ACCESS}),
+        ([_closer()], [{"name": READER, "key_ref": READER_REF}], {env_for(CLOSER_REF): READER_KEY}),
+    ],
+)  # fmt: skip
+def test_main_refuses_bad_closers(tmp_path, closers, readers, env):
+    v = pv(tmp_path, closers=closers, readers=readers)
+    secrets = {**SECRETS, **READER_ENV, **CLOSER_ENV, env_for(ref("reader-b")): "z" * 40, **env}
+    r = run_role(tmp_path, ROLE, "main", v, env=secrets)
+    assert r.returncode != 0
+    assert not (tmp_path / "app" / "docker-compose.yml").exists()
+    assert CLOSER_KEY not in r.stdout + r.stderr

@@ -97,3 +97,42 @@
       is none of this module's own
   when: dfir_iris_readers | length > 0
   tags: [health, backup, restore, export, upgrade]
+
+# The accounts that close alerts (off by default): a list of {name, key_ref, customers}; names and
+# references as the readers', in neither list twice, and customers a non-empty list of whole numbers
+# above 0. Whether the product has those customers is asked in closers.yml.
+- name: Validate the accounts that close alerts
+  ansible.builtin.assert:
+    that:
+      - dfir_iris_closers is sequence and dfir_iris_closers is not string and dfir_iris_closers is not mapping
+      - dfir_iris_closers | map(attribute='name') | reject('match', dfir_iris_username_pattern) | list | length == 0
+      - dfir_iris_closers | map(attribute='name') | unique | list | length == dfir_iris_closers | length
+      - dfir_iris_admin_user not in (dfir_iris_closers | map(attribute='name') | list)
+      - dfir_iris_closers | map(attribute='name') | intersect(dfir_iris_readers | map(attribute='name') | list) | length == 0
+      - dfir_iris_closers | map(attribute='key_ref') | reject('match', dfir_iris_ref_pattern) | list | length == 0
+      - >-
+        (dfir_iris_closers + dfir_iris_readers) | map(attribute='key_ref') | unique | list | length
+        == dfir_iris_closers | length + dfir_iris_readers | length
+      - >-
+        [dfir_iris_admin_login_ref, dfir_iris_access_ref, dfir_iris_db_login_ref,
+         dfir_iris_db_admin_login_ref, dfir_iris_session_key_ref, dfir_iris_salt_ref,
+         dfir_iris_tls_cert_ref, dfir_iris_tls_key_ref, dfir_iris_ca_ref, dfir_iris_intel_key_ref]
+        | intersect(dfir_iris_closers | map(attribute='key_ref') | list) | length == 0
+      - dfir_iris_closers | selectattr('customers', 'undefined') | list | length == 0
+      - dfir_iris_closers | map(attribute='customers') | reject('sequence') | list | length == 0
+      - dfir_iris_closers | map(attribute='customers') | select('string') | list | length == 0
+      - dfir_iris_closers | map(attribute='customers') | select('mapping') | list | length == 0
+      - dfir_iris_closers | map(attribute='customers') | map('length') | select('eq', 0) | list | length == 0
+      - >-
+        dfir_iris_closers | map(attribute='customers') | flatten(levels=1, skip_nulls=false)
+        | reject('integer') | list | length == 0
+      - >-
+        dfir_iris_closers | map(attribute='customers') | flatten(levels=1, skip_nulls=false)
+        | select('lt', 1) | list | length == 0
+    fail_msg: >-
+      case-management: dfir_iris_closers is a list of {name, key_ref, customers}: each name a login (as
+      a reader's) that is not the administrator's, not repeated and not a reader's, each key_ref a
+      secret: reference that is no other account's and none of this module's own, and customers a
+      non-empty list of customer numbers (whole numbers above 0, not names)
+  when: dfir_iris_closers | length > 0
+  tags: [health, backup, restore, export, upgrade]

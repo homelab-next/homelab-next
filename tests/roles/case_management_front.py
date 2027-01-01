@@ -17,7 +17,7 @@ from forge_front import LOOPBACK
 
 class Front:
     def __init__(self, chain: str, key: str, workdir: Path, *, api_key: str, version: str,
-                 open_api=False, refuse_key=False, ping_status=200, module_listed=True, settings=(), human_name="", reader_keys=None, reader_writes=False, users=None, groups=None):  # fmt: skip
+                 open_api=False, refuse_key=False, ping_status=200, module_listed=True, settings=(), human_name="", reader_keys=None, reader_writes=False, closer_keys=None, users=None, groups=None):  # fmt: skip
         outer = self
         self.api_key, self.version = api_key, version
         self.open_api, self.refuse_key, self.ping_status = open_api, refuse_key, ping_status
@@ -38,6 +38,10 @@ class Front:
         self.users: dict[str, dict] = dict(users or {})
         self.reader_keys = dict(reader_keys or {})
         self.reader_writes = reader_writes
+        # a closer's key (key -> login), and how its empty alert and its delete are answered: the
+        # product's 400 (may write, the empty alert is rejected) and 403 (may not delete)
+        self.closer_keys = dict(closer_keys or {})
+        self.closer_add, self.closer_delete = 400, 403
         self.case_access: list[tuple[int, dict]] = []
         # how many alerts the alert list reports to the administrator, and to a reader (None = as many)
         self.alerts, self.reader_alerts = 4, None
@@ -69,6 +73,12 @@ class Front:
                         seen = outer.alerts if outer.reader_alerts is None else outer.reader_alerts
                         return self._send(*outer._ok({"total": seen, "alerts": []}))
                     return self._send(403, {"status": "error", "message": "Permission denied"})
+                if (auth or "").removeprefix("Bearer ") in outer.closer_keys:
+                    if self.path == "/api/versions":
+                        return self._send(
+                            200, {"status": "success", "data": {"iris_current": outer.version}}
+                        )
+                    return self._send(403, {"status": "error", "message": "Permission denied"})
                 if not (keyed or outer.open_api):
                     return self._send(401, {"status": "error"})
                 admin = outer.admin_get(self.path)
@@ -95,6 +105,10 @@ class Front:
                 if outer.reader_writes and handler.path == "/alerts/add":
                     return handler._send(400, {"status": "error", "message": "Data error"})
                 return handler._send(403, {"status": "error", "message": "Permission denied"})
+            if (auth or "").removeprefix("Bearer ") in outer.closer_keys:
+                outer.posts.append((handler.path, body))
+                code = {"/alerts/add": outer.closer_add, "/alerts/delete/0": outer.closer_delete}
+                return handler._send(code.get(handler.path, 403), {"status": "error"})
             if auth != f"Bearer {outer.api_key}":
                 return handler._send(401, {"status": "error"})
             outer.posts.append((handler.path, body))

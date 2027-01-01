@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: Apache-2.0
+# The accounts that close alerts (dfir_iris_closers, ADR-0072 decision 13): key-only accounts in one
+# group (dfir_iris_closer_group) with alerts-read and alerts-write and no access to any case, each
+# assigned to the customers its entry names and to no other (vars/main.yml says why at which level).
+# Everything that can refuse an entry is read before the first write.
+- name: Ask for the product's groups before anything is written
+  ansible.builtin.include_tasks: probe.yml
+  vars:
+    dfir_iris_probe_path: /manage/groups/list
+    dfir_iris_probe_keyed: true
+    dfir_iris_probe_quiet: true
+
+- name: Refuse a group list the product did not give (the logins below are judged by it)
+  ansible.builtin.assert:
+    that: dfir_iris_probe_code == '200'
+    fail_msg: >-
+      case-management: the group list answered status {{ dfir_iris_probe_code }} (curl exit
+      {{ dfir_iris_probe_curl_rc }}); the key must be an administrator's
+
+- name: Keep the closers' group's id, if it exists
+  ansible.builtin.set_fact:
+    dfir_iris_closer_gid: >-
+      {{ ((dfir_iris_probe_body | from_json).data | selectattr('group_name', 'equalto', dfir_iris_closer_group)
+          | map(attribute='group_id') | list | first) | default(0) | int }}
+  no_log: true
+
+- name: Read the product's customer numbers
+  ansible.builtin.command:
+    argv: [docker, compose, -f, "{{ dfir_iris_dir }}/docker-compose.yml", exec, -T, db,
+           psql, -U, "{{ dfir_iris_db_user }}", -d, "{{ dfir_iris_db_name }}", --no-psqlrc,
+           --tuples-only, --no-align, -v, ON_ERROR_STOP=1, --file, '-']
+    stdin: |
+      -- closer: the customers
+      SELECT client_id FROM client ORDER BY client_id;
+  register: dfir_iris_closer_known
+  changed_when: false
+  check_mode: false
+
+- name: Refuse a customer number the product does not have
+  ansible.builtin.assert:
+    that: item.1 | string in dfir_iris_closer_known.stdout_lines
+    fail_msg: >-
+      case-management: the closer {{ item.0.name }} lists customer number {{ item.1 }}, which the product
+      does not have; nothing was changed
+    quiet: true
+  loop: "{{ dfir_iris_closers | subelements('customers') }}"
+  loop_control:
+    label: "{{ item.0.name }}: {{ item.1 }}"
+
+- name: Refuse a closer's login that is already somebody's
+  ansible.builtin.include_tasks: closer_preflight.yml
+  loop: "{{ dfir_iris_closers }}"
+  loop_control:
+    loop_var: dfir_iris_closer
+    label: "{{ dfir_iris_closer.name }}"
+
+- name: Keep the closers' group
+  ansible.builtin.include_tasks: group.yml
+  vars:
+    dfir_iris_group_name: "{{ dfir_iris_closer_group }}"
+    dfir_iris_group_description: "{{ dfir_iris_closer_group_description }}"
+    dfir_iris_group_permissions: "{{ dfir_iris_closer_permissions }}"
+
+- name: Keep the closers' group's new id
+  ansible.builtin.set_fact:
+    dfir_iris_closer_gid: "{{ dfir_iris_group_gid }}"
+
+- name: Reconcile each closer
+  ansible.builtin.include_tasks: closer.yml
+  loop: "{{ dfir_iris_closers }}"
+  loop_control:
+    loop_var: dfir_iris_closer
+    label: "{{ dfir_iris_closer.name }}"
