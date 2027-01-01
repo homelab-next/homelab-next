@@ -283,6 +283,21 @@ def test_only_the_newest_site_build_is_the_site(tmp_path):
     assert {d["item"]: d["result"] for d in rep.done} == {"b1": "superseded", "b2": "staged"}
 
 
+def test_the_output_counts_older_site_builds_and_does_not_grow_with_them(tmp_path, capsys):
+    base, pub, _ = setup_lab(tmp_path, "stage")
+    make_item(pub, "site", "b1", {"index.html": "<p>1</p>"})
+    args = ["--config", str(base / "config.json")]
+    assert rn.main(args) == 0
+    first = capsys.readouterr().out
+    for n in range(2, 6):
+        make_item(pub, "site", f"b{n}", {"index.html": f"<p>{n}</p>"})
+    assert rn.main(args) == 0
+    out = capsys.readouterr().out
+    doc = json.loads(out)
+    assert [d["item"] for d in doc["done"]] == ["b5"] and doc["superseded"] == 4
+    assert len(out.splitlines()) == len(first.splitlines())
+
+
 def test_dry_run_reads_but_never_writes_and_never_deploys(tmp_path):
     _, pub, cfg = setup_lab(
         tmp_path, "dry-run", creds=("deny-list", "r2-access-key-id", "r2-secret-access-key")

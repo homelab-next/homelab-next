@@ -553,8 +553,17 @@ def main(argv: list[str] | None = None) -> int:
             )
         except OSError as exc:  # the run's result stands; the stale file is what shows this
             print(f"publishing: metrics not written ({type(exc).__name__})", file=sys.stderr)
+    # older site builds are a number here: they only ever grow, and a scheduled run's output goes to the
+    # journal, where a line for each of them pushed other programs' records out of the log agent's queue
+    done = [d for d in rep.done if d["result"] != "superseded"]
     json.dump(
-        {"mode": rep.mode, "blocked": rep.blocked, "failed": rep.failed, "done": rep.done},
+        {
+            "mode": rep.mode,
+            "blocked": rep.blocked,
+            "failed": rep.failed,
+            "done": done,
+            "superseded": len(rep.done) - len(done),
+        },
         sys.stdout,
         indent=2,
         sort_keys=True,
