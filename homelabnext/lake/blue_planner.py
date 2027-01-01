@@ -24,6 +24,9 @@ text in a delimited data block, and only :func:`accept_draft` reads a model's re
 The verdict is deliberately modest.  A hunt hit on a pattern taken from free text is a thing to
 look at, not a finding of compromise: a case with hits closes ``inconclusive`` and asks for a
 review.  This version never says ``suspected_compromise`` and never pages.
+
+A lead with a note is asked again on later builds (:func:`ask_again`): are the graph's rows for it
+covered now?
 """
 
 from __future__ import annotations
@@ -49,10 +52,12 @@ __all__ = [
     "KINDS",
     "PLACES",
     "VERDICTS",
+    "AskedAgain",
     "Case",
     "Hunt",
     "Observable",
     "accept_draft",
+    "ask_again",
     "case_id",
     "clean",
     "draft_request",
@@ -76,6 +81,9 @@ PLACES = (
     "asset", "assets", "service", "product", "version", "reach", "category", "cve", "cves",
     "technique", "missing", "logsource", "observable", "hits", "exploitation", "lead", "earlier",
 )  # fmt: skip
+
+#: how many covered and how many still open gaps an answer of :func:`ask_again` names
+_AGAIN_MOST = 20
 
 _LEAD_ID = re.compile(r"[0-9a-f]{8,64}\Z")
 _CVE = re.compile(r"CVE-\d{4}-\d{4,7}\Z")
@@ -1043,6 +1051,62 @@ def judge(case: Case, *, hunts_over: int = 0) -> Case:
     if case.verdict == "inconclusive" and not outcomes:
         case.outcomes = ["hunt_followup"]
     return case
+
+
+# ----------------------------------------------------------------------------- asking again
+@dataclass(frozen=True)
+class AskedAgain:
+    """Is a lead's gap closed?  ``answer`` is ``closed``, ``open`` or ``not_measured``; ``proof``
+    the lines that say why."""
+
+    answer: str
+    proof: list[str] = field(default_factory=list)
+    assets: list[str] = field(default_factory=list)
+    techniques: list[str] = field(default_factory=list)
+
+
+def _cells(rows: Sequence[Mapping[str, Any]]) -> dict[tuple[str, str, str], Mapping[str, Any]]:
+    """The rows that name an asset of ours, as :func:`judge` reads them, by what each is about."""
+    return {
+        (str(r.get("asset_id")), str(r.get("technique") or ""), str(r.get("item") or "")): r
+        for r in rows
+        if r.get("asset_id") not in (None, "", "unknown")
+    }
+
+
+def _gap_lines(lines: list[str]) -> list[str]:
+    more = len(lines) - _AGAIN_MOST
+    return lines[:_AGAIN_MOST] + ([f"and {more} more"] if more > 0 else [])
+
+
+def ask_again(
+    before: Sequence[Mapping[str, Any]], after: Sequence[Mapping[str, Any]]
+) -> AskedAgain:
+    """One lead's ``lead_gap`` rows of the build its case was judged on (``before``) and of the
+    newest build (``after``).  Any state but covered is open.  With no row of an asset of ours in
+    ``after`` nothing was measured.  ``before`` is empty when the graph no longer keeps that
+    build: every covered row is then listed as the proof."""
+    covered_state = STATES[0]
+    now_rows, then = _cells(after), _cells(before)
+    if not now_rows:
+        return AskedAgain("not_measured", ["the newest build has no row for the lead"])
+    covered: list[str] = []
+    still: list[str] = []
+    for key, row in sorted(now_rows.items()):
+        asset, technique, item = (clean(x, 60) for x in key)
+        what = f"{asset} {technique or '(no technique)'} {item}".rstrip()
+        if row.get("state") != covered_state:
+            still.append(f"still open: {what}: {clean(row.get('state'), 40)}")
+        elif not then or (key in then and then[key].get("state") != covered_state):
+            rules = ", ".join(str(x) for x in row.get("rules") or [])
+            covered.append(f"covered now: {what}: rules {rules or '(none named)'}")
+    head = [] if then else ["the judged build's rows are not kept: every covered row is listed"]
+    return AskedAgain(
+        "open" if still else "closed",
+        head + _gap_lines(covered) + _gap_lines(still),
+        sorted({k[0] for k in now_rows}),
+        sorted({k[1] for k in now_rows if k[1]}),
+    )
 
 
 # ----------------------------------------------------------------------------- the note

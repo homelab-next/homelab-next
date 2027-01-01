@@ -37,4 +37,6 @@ model:
   tlp: amber
   max_calls_per_run: 3
 max_cases_per_run: 20
+# ask the newest leads that have a note whether their gap is closed now (absent: never)
+again: {max_per_run: 50}
 max_age_hours: 14

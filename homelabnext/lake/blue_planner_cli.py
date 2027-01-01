@@ -10,6 +10,7 @@ The settings are one YAML or JSON file::
     proposals: {dir, agent, shadow, max_per_run, caveats, form}
     model:     {endpoint, role, key_file, tlp, timeout_s, max_tokens, max_calls_per_run, allow_plaintext}
     max_cases_per_run: leads judged in one run (default 20)
+    again:     {max_per_run}                       ask filed leads again, 1..200 (absent: never)
     deadline_s:        seconds one statement may run (default 300)
     max_age_hours:     the freshness bound of ``fresh`` (default 14)
 
@@ -25,6 +26,13 @@ nothing but the improvement: the template stands and the note says so.
 
 ``proposals.form`` is optional: which fields of the site's proposal form a note carries, and with
 which words (:mod:`homelabnext.lake.planner_form`).
+
+With ``again``, the end of ``run`` takes the newest ``max_per_run`` leads whose note names a gap and
+asks whether the newest defence graph build still has a gap for each (:func:`~.blue_planner.
+ask_again`).  An answer that differs from the lead's last one is one more ``planner_case`` row
+(``trigger_kind`` ``again``, ``gap_closed`` or ``gap_open``, the proof in ``notes``); a closed gap
+that is open again is ``came_back``.  A lead the build has no row for is not measured: no row.
+If the asking fails the recorded cases stay, the run row says ``partial`` and ``run`` exits 100.
 
 ``run`` exits 0 when every lead it took was judged, 2 on bad settings, 100 when the lake or the
 defence graph could not be read or a hunt could not be run (could not measure: no case is recorded
@@ -109,6 +117,14 @@ class PlannerStore(TableStore):
         )
         return {str(r["trigger_ref"]): str(r.get("proposal_name") or "") for r in rows}
 
+    def noted_cases(self) -> list[dict]:
+        """Every case row of a lead that has a note: the lead's own and the later answers."""
+        return self._run(
+            "SELECT trigger_kind, trigger_ref, opened_at, topic, proposal_name, graph_build_id, "
+            f"verdict, outcomes FROM {self.table('planner_case')} "
+            "WHERE trigger_kind IN ('lead', 'again') AND proposal_name <> ''"
+        )
+
     def last_build(self) -> dict[str, Any] | None:
         rows = self._run(
             f"SELECT build_id, built_at, status FROM {self._graph('build')} "
@@ -150,6 +166,15 @@ class PlannerStore(TableStore):
             "SELECT lead_id, item, asset_id, asset_reach, technique, match_kind, state, rules, "
             f"observing_rules, missing, stale_sources FROM {self._graph('lead_gap')} "
             f"WHERE lead_id = {literal(lead_id)} AND build_id = {literal(build_id)}"
+        )
+
+    def gaps_of(self, lead_ids: Sequence[str], build_ids: Iterable[str]) -> list[dict]:
+        """The rows of many leads on several builds, in one statement."""
+        return self._run(
+            "SELECT lead_id, build_id, item, asset_id, technique, state, rules "
+            f"FROM {self._graph('lead_gap')} "
+            f"WHERE lead_id IN ({', '.join(literal(x) for x in sorted(set(lead_ids)))}) "
+            f"AND build_id IN ({', '.join(literal(x) for x in sorted(set(build_ids)))})"
         )
 
     def exposure(self, pairs: Sequence[tuple[str, str]], build_id: str) -> list[dict]:
@@ -223,6 +248,11 @@ def _settings(path: str, usage: type) -> dict[str, Any]:
         for need in ("endpoint", "role", "key_file"):
             if not model.get(need):
                 raise usage(f"settings: model.{need} is required when model is given")
+    again = cfg.get("again")
+    if again is not None:
+        most = again.get("max_per_run") if isinstance(again, dict) else None
+        if type(most) is not int or not 1 <= most <= 200:
+            raise usage("settings: again.max_per_run is a whole number 1..200 (or no again)")
     return cfg
 
 
@@ -259,6 +289,81 @@ def _same_cve(case: bp.Case, name: str, filed: Iterable[str]) -> str:
         return ""
     tail = f"-{case.cves[0].lower()}.md"
     return max((n for n in filed if n.endswith(tail) and n != name), default="")
+
+
+def _ask_again(
+    store: PlannerStore,
+    *,
+    most: int,
+    build_id: str,
+    run_id: str,
+    now: datetime,
+    shadow: bool,
+    dry: bool,
+) -> tuple[str, list[str]]:
+    """Ask the newest ``most`` leads whose note names a gap again; record each answer that changed.
+    Returns the summary line and the lines to print."""
+    rows = sorted(
+        store.noted_cases(),
+        key=lambda r: (str(r["opened_at"]), str(r["trigger_ref"])),
+    )
+    # oldest first, so the newest row of a lead is the one that stays
+    first = {str(r["trigger_ref"]): r for r in rows if r["trigger_kind"] == "lead"}
+    last = {str(r["trigger_ref"]): r for r in rows if r["trigger_kind"] == "again"}
+    # a note that only asks for a look at hunt hits names no gap that could close, and a lead judged
+    # on this very build has its answer already
+    asked = [
+        k
+        for k, r in first.items()
+        if set(r.get("outcomes") or []) & {"detection", "exposure_fix"}
+        and str(r["graph_build_id"]) != build_id
+    ]
+    taken = asked[::-1][:most]
+    gaps: dict[tuple[str, str], list[dict]] = {}
+    if taken:
+        builds = [build_id, *(str(first[x]["graph_build_id"]) for x in taken)]
+        for g in store.gaps_of(taken, builds):
+            gaps.setdefault((str(g["lead_id"]), str(g["build_id"])), []).append(g)
+    count = dict.fromkeys(("closed", "open", "not_measured", "came_back"), 0)
+    lines: list[str] = []
+    for lead_id in taken:
+        case = first[lead_id]
+        judged_on = str(case["graph_build_id"])
+        got = bp.ask_again(gaps.get((lead_id, judged_on), []), gaps.get((lead_id, build_id), []))
+        count[got.answer] += 1
+        if got.answer == "not_measured":
+            if dry:
+                lines.append(f"again lead-{lead_id}: not measured")
+            continue
+        verdict = f"gap_{got.answer}"
+        before = str(last[lead_id]["verdict"]) if lead_id in last else ""
+        came_back = before == "gap_closed" and verdict == "gap_open"
+        count["came_back"] += came_back
+        changed = verdict != before
+        if dry or changed:
+            lines.append(f"again lead-{lead_id}: {verdict}" + (" [came_back]" if came_back else ""))
+        if dry:
+            lines.extend(f"  {n}" for n in got.proof)
+        elif changed:
+            store.insert(
+                "planner_case",
+                {
+                    "case_id": bp.case_id(lead_id), "trigger_kind": "again",
+                    "trigger_ref": lead_id, "run_id": run_id, "opened_at": now,
+                    "closed_at": now if got.answer == "closed" else None, "state": got.answer,
+                    "verdict": verdict, "outcomes": ["came_back"] if came_back else [],
+                    "topic": str(case.get("topic") or ""), "assets": got.assets,
+                    "techniques": got.techniques, "graph_build_id": build_id,
+                    "hunt_queries": 0, "hunt_hits": 0,
+                    "proposal_name": str(case["proposal_name"]), "shadow": shadow,
+                    "model_calls": 0, "notes": [bp.clean(n, 300) for n in got.proof],
+                },
+            )  # fmt: skip
+    summary = (
+        f"asked again {len(taken)}: closed {count['closed']}, open {count['open']}, "
+        f"not measured {count['not_measured']}, came back {count['came_back']}"
+    )
+    return summary, lines
 
 
 def run(
@@ -531,6 +636,17 @@ def _run(
     verdicts: dict[str, int] = {}
     for c in closed:
         verdicts[c.verdict] = verdicts.get(c.verdict, 0) + 1
+    # the cases above are recorded: a failure from here on does not undo them
+    status, asked, asked_lines = "ok", "", []
+    if cfg.get("again"):
+        try:
+            asked, asked_lines = _ask_again(
+                store, most=cfg["again"]["max_per_run"], build_id=build_id, run_id=run_id,
+                now=now, shadow=shadow, dry=dry,
+            )  # fmt: skip
+        except (DefenceGraphError, LakeError) as exc:
+            status, asked = "partial", f"could not ask again: {type(exc).__name__}: {exc}"
+            print(f"hnx lake blue-planner: could not measure: {asked}", file=sys.stderr)
     summary = {
         "run_id": run_id, "dry_run": dry, "graph_build_id": build_id, "leads_in_window": len(leads),
         "leads_new": len(new), "cases_closed": len(closed), "proposals": filed_now,
@@ -541,14 +657,17 @@ def _run(
             "planner_run",
             {
                 "run_id": run_id, "started_at": now, "finished_at": now if ns.now is not None else clock().astimezone(UTC),
-                "status": "ok", "leads_new": len(new), "cases_closed": len(closed),
+                "status": status, "leads_new": len(new), "cases_closed": len(closed),
                 "proposals_filed": filed_now, "deferred": deferred, "model_calls": model_calls,
-                "graph_build_id": build_id, "notes": [bp.clean(n, 300) for n in notes],
+                "graph_build_id": build_id,
+                "notes": [bp.clean(n, 300) for n in [*notes, *([asked] if asked else [])]],
             },
         )  # fmt: skip
     print(json.dumps(summary, sort_keys=True))
-    for text_line in lines:
+    for text_line in [*lines, *asked_lines]:
         print(text_line)
+    if asked and status == "ok":
+        print(asked)
     for n in notes:
         print(f"note: {n}")
-    return 0
+    return 0 if status == "ok" else 100
