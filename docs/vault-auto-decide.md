@@ -87,7 +87,7 @@ a **new** rule for the SIEM. Code sends these to a person:
 | `text-cut` | the text is over 20,000 characters |
 
 The word check is coarse on purpose: a new rule whose text also says "retire rule 5710" waits for a
-person. It reads English words, so it is no proof; what gets installed is judged again by its files.
+person. The form's `undo` field is the way back: "remove the rule" there means the proposed one. It reads English words, so it is no proof; what gets installed is judged again by its files.
 Every other proposal is judged as above.
 Text that talks to a reviewer, a builder or a tool instead of describing a rule is not looked for
 by words, because that list never ends. What protects is elsewhere: the rule itself is judged by
