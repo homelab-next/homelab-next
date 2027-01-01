@@ -88,6 +88,14 @@ class Field:
         parts = " or ".join(f"{n} is {' or '.join(v)}" for n, v in cond.items())
         return f"needed {'when' if self.needed_when else 'unless'} {parts}"
 
+    def wanted(self) -> str:
+        """Why the field is asked for and what belongs in it: a caller that only reads that it is
+        missing leaves it out again."""
+        when, what = self.condition(), self.help or self.label
+        if self.options:
+            what = f"one of: {', '.join(self.options)}"
+        return (f" ({when})" if when else "") + (f"; write {what}" if what else "")
+
 
 def _folded(values: Iterable[str]) -> set[str]:
     return {v.casefold() for v in values}
@@ -204,8 +212,7 @@ class Form:
             value = args.get(f.name)
             if not given(value):
                 if f.needed(args):
-                    why = f" ({f.condition()})" if f.condition() else ""
-                    out.append(f"{f.name} is missing{why}")
+                    out.append(f"{f.name} is missing{f.wanted()}")
             elif f.options is None:
                 if problem := _text_problem(f.name, value, f):
                     out.append(problem)
