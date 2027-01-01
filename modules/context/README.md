@@ -185,6 +185,7 @@ apply to a documents source: it is reindexed when the store answers. The label i
 * **Secrets**: `secret:context/admin-token`; one token per caller; `secret:context/gateway-key` (a
   gateway key whose role list includes the decision role) when the judge is on; one credential per
   private git source and one API token per documents source.
+  The names may stand under a prefix of the store, one per environment: `secret:staging/context/admin-token`.
 * **Firewall**: a documents source needs the context guest to reach the document store's port.
   The service is plain HTTP and binds loopback (`context_bind`, default loopback; `validate` refuses a plain
   LAN address, an overlay address of this guest may be listed in `context_edge_link_addresses`): the caddy edge

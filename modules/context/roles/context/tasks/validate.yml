@@ -19,7 +19,7 @@
       - context_last_run_group is match('^[a-z_][a-z0-9_-]{0,31}\Z')
       - context_admin_ref is match(context_store_ref_pattern)
       - context_gateway_key_ref is match(context_store_ref_pattern)
-      - "[context_admin_ref, context_gateway_key_ref] | map('split', ':', 1) | map('last') | reject('match', '^context/') | list | length == 0"
+      - "[context_admin_ref, context_gateway_key_ref] | map('split', ':', 1) | map('last') | reject('match', context_own_name_pattern) | list | length == 0"
       - context_gateway_id == '' or context_gateway_id is match(context_slug_pattern)
       - context_judge_role is match(context_slug_pattern)
       - context_judge_threshold | float >= 0 and context_judge_threshold | float <= 1
@@ -78,7 +78,7 @@
       - item.paths | reject('match', '^[^/\s\\\\][^\s\\\\]*\Z') | list | length == 0
       - item.paths | select('search', '(^|/)\.\.(/|$)') | list | length == 0
       - item.format | default('files') in ['files', 'yaml-records']
-      - item.credential | default('') == '' or (item.credential is match(context_store_ref_pattern) and item.credential.split(':', 1)[1].startswith('context/'))
+      - item.credential | default('') == '' or (item.credential is match(context_store_ref_pattern) and item.credential.split(':', 1)[1] is match(context_own_name_pattern))
       - item.credential_scheme | default('bearer') in ['bearer', 'basic']
       - item.honour_item_labels | default(false) is boolean
     fail_msg: >-
@@ -103,7 +103,7 @@
       - item.tags | reject('match', '^[^\x00-\x1f\x7f]{1,128}\Z') | list | length == 0
       - item.kind | default('') is match('^[a-z][a-z0-9-]{0,31}\Z')
       - item.tlp | default('') in context_tlp_labels
-      - item.credential | default('') is match(context_store_ref_pattern) and item.credential.split(':', 1)[1].startswith('context/')
+      - item.credential | default('') is match(context_store_ref_pattern) and item.credential.split(':', 1)[1] is match(context_own_name_pattern)
       - item.credential_scheme | default('token') in ['token', 'bearer']
       - item.host_header | default('') == '' or item.host_header is match('^[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?\Z')
       - item.ca_file | default('') == '' or item.ca_file is match(context_path_pattern)
@@ -135,7 +135,7 @@
       - context_callers | selectattr('name', 'equalto', 'admin') | list | length == 0
       - context_callers | rejectattr('name', 'match', '^[a-z][a-z0-9-]{0,39}\Z') | list | length == 0
       - context_callers | rejectattr('secret', 'match', context_store_ref_pattern) | list | length == 0
-      - context_callers | map(attribute='secret') | map('split', ':', 1) | map('last') | reject('match', '^context/') | list | length == 0
+      - context_callers | map(attribute='secret') | map('split', ':', 1) | map('last') | reject('match', context_own_name_pattern) | list | length == 0
       - context_callers | map(attribute='secret') | unique | list | length == context_callers | length
       - context_callers | map(attribute='secret') | select('equalto', context_admin_ref) | list | length == 0
       - context_callers | rejectattr('ceiling', 'in', context_tlp_labels) | list | length == 0
