@@ -1410,3 +1410,145 @@ def test_a_commit_id_is_not_a_file_hash():
     )
     assert [(o.kind, o.value) for o in found] == [("sha1", digest)]
     assert f"{commit}: a commit id, not a file hash" in skipped
+
+
+# ----------------------------------------------------------------------------- asking again
+LEAD = "aaaa1111bbbb2222"
+OLD_BUILD = "20260730T060000Z"
+
+
+def row(state="covered", *, asset="host-1", technique="T1190", rules=(), lead_id=LEAD, build=BUILD):
+    return {"lead_id": lead_id, "build_id": build, "item": "widget", "asset_id": asset,
+            "technique": technique, "state": state, "rules": list(rules)}  # fmt: skip
+
+
+def noted(kind="lead", verdict="gap_proposed", *, lead_id=LEAD, at=NOW - timedelta(days=1)):
+    return {"trigger_kind": kind, "trigger_ref": lead_id, "opened_at": at, "topic": "a flaw",
+            "proposal_name": "n.md", "graph_build_id": OLD_BUILD, "verdict": verdict}  # fmt: skip
+
+
+def again_engine(cases, rows, **extra):
+    answers = {"SELECT trigger_kind": cases, "lead_id IN (": rows}
+    return engine([], [], **answers, **extra)
+
+
+def again_cfg(tmp_path, most=10):
+    return settings(tmp_path, again={"max_per_run": most})
+
+
+def test_asked_again_closed_with_the_rules_as_proof():
+    before = [row("source_no_rule"), row("covered", technique="T1059")]
+    after = [row(rules=["r-1", "r-2"]), row(technique="T1059", rules=["r-3"])]
+    got = bp.ask_again(before, after)
+    assert got.answer == "closed"
+    assert got.proof == ["covered now: host-1 T1190 widget: rules r-1, r-2"]
+    assert got.assets == ["host-1"] and got.techniques == ["T1059", "T1190"]
+
+
+@pytest.mark.parametrize("state", ["rule_no_source", "source_no_rule", "blind", "a_new_state"])
+def test_asked_again_open(state):
+    got = bp.ask_again([row("blind")], [row(state)])
+    assert got.answer == "open" and got.proof == [f"still open: host-1 T1190 widget: {state}"]
+
+
+@pytest.mark.parametrize("after", [[], [row(asset="unknown", rules=["r-1"])]])
+def test_asked_again_with_no_row_of_ours_is_not_measured(after):
+    assert bp.ask_again([row("blind")], after).answer == "not_measured"
+
+
+def test_asked_again_partly_closed_and_bounded():
+    names = [f"host-{i:02d}" for i in range(23)]
+    before = [row("blind", asset=a) for a in names] + [row("blind", asset="last")]
+    after = [row(asset=a, rules=["r-1"]) for a in names] + [row("blind", asset="last")]
+    got = bp.ask_again(before, after)
+    assert got.answer == "open"
+    assert sum(x.startswith("covered now") for x in got.proof) == 20 and "and 3 more" in got.proof
+    assert got.proof[-1] == "still open: last T1190 widget: blind"
+    many = bp.ask_again([], [row("blind", asset=a) for a in names])
+    assert many.proof[-1] == "and 3 more" and len(many.proof) == 22
+
+
+def test_asked_again_without_the_judged_build_lists_every_covered_row():
+    got = bp.ask_again([], [row(rules=["r-1"])])
+    assert got.answer == "closed" and "not kept" in got.proof[0]
+    assert got.proof[1] == "covered now: host-1 T1190 widget: rules r-1"
+
+
+def test_a_run_records_a_new_answer_once(tmp_path, capsys):
+    eng = again_engine([noted()], [row(rules=["r-1"])])
+    assert cli(tmp_path, eng, cfg=again_cfg(tmp_path)) == 0
+    (case,) = eng.wrote("planner_case")
+    assert "'again'" in case and "'gap_closed'" in case and "'closed'" in case and "r-1" in case
+    assert f"'lead-{LEAD}'" in case and "'n.md'" in case
+    line = "asked again 1: closed 1, open 0, not measured 0, came back 0"
+    assert line in capsys.readouterr().out.splitlines()
+    assert line in eng.wrote("planner_run")[0]
+    (read,) = [s for s in eng.sql if "lead_id IN (" in s]
+    assert BUILD in read and OLD_BUILD in read
+
+    same = again_engine([noted(), noted("again", "gap_closed", at=NOW)], [row()])
+    assert cli(tmp_path, same, cfg=again_cfg(tmp_path)) == 0
+    assert same.wrote("planner_case") == []
+
+
+def test_a_closed_gap_that_is_open_again_came_back(tmp_path, capsys):
+    cases = [
+        noted(),
+        noted("again", "gap_open", at=NOW - timedelta(hours=9)),
+        noted("again", "gap_closed", at=NOW - timedelta(hours=1)),
+    ]
+    eng = again_engine(cases, [row("blind")])
+    assert cli(tmp_path, eng, cfg=again_cfg(tmp_path)) == 0
+    (case,) = eng.wrote("planner_case")
+    assert "'gap_open'" in case and "ARRAY['came_back']" in case
+    out = capsys.readouterr().out
+    assert f"again lead-{LEAD}: gap_open [came_back]" in out and "came back 1" in out
+
+
+def test_asking_again_takes_the_newest_leads_in_one_read(tmp_path, capsys):
+    old, new = "1111111111111111", "2222222222222222"
+    cases = [noted(lead_id=old, at=NOW - timedelta(days=9)), noted(lead_id=new)]
+    eng = again_engine(cases, [row(lead_id=new)])
+    assert cli(tmp_path, eng, cfg=again_cfg(tmp_path, most=1)) == 0
+    (read,) = [s for s in eng.sql if "lead_id IN (" in s]
+    assert new in read and old not in read
+    assert "asked again 1: closed 1," in capsys.readouterr().out
+
+    none = again_engine(cases, [])
+    assert cli(tmp_path, none, cfg=again_cfg(tmp_path)) == 0
+    assert none.wrote("planner_case") == []
+    assert "not measured 2" in capsys.readouterr().out
+
+
+def test_a_dry_run_prints_the_answers_and_writes_nothing(tmp_path, capsys):
+    eng = again_engine([noted()], [row(rules=["r-1"])])
+    assert cli(tmp_path, eng, cfg=again_cfg(tmp_path), dry_run=True) == 0
+    assert {s.split()[0] for s in eng.sql} == {"SELECT"}
+    out = capsys.readouterr().out
+    assert f"again lead-{LEAD}: gap_closed" in out and "rules r-1" in out
+
+
+def test_without_the_setting_nothing_is_asked(tmp_path, capsys):
+    eng = again_engine([noted()], [row()])
+    assert cli(tmp_path, eng) == 0
+    assert not any("SELECT trigger_kind" in s or "lead_id IN (" in s for s in eng.sql)
+    assert "asked again" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("again", [{}, [], 5, *({"max_per_run": x} for x in (0, 201, True, "5"))])
+def test_a_bad_again_setting_exits_2(tmp_path, capsys, again):
+    path = settings(tmp_path, again=again)
+    assert lcli.main(["blue-planner", "run", "--config", path]) == 2
+    assert "again.max_per_run" in capsys.readouterr().err
+
+
+def test_a_failure_of_the_asking_keeps_the_cases(tmp_path, capsys):
+    eng = engine([lead()], [gap()], **{"SELECT trigger_kind": LakeError("engine down")})
+    assert cli(tmp_path, eng, cfg=again_cfg(tmp_path)) == 100
+    assert len(eng.wrote("planner_case")) == 1 and len(notes_in(tmp_path)) == 1
+    (run_row,) = eng.wrote("planner_run")
+    assert "'partial'" in run_row and "could not ask again" in run_row
+    out = capsys.readouterr()
+    assert (
+        "could not ask again" in out.err and json.loads(out.out.splitlines()[0])["proposals"] == 1
+    )
