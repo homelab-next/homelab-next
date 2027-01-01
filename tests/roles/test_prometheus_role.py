@@ -2282,6 +2282,34 @@ def test_one_rise_in_reallocated_sectors_is_not_called_a_failing_disk(tmp_path):
     assert "it is failing, plan a replacement now" in said["DiskPendingSectorsIncreasing"]
 
 
+KEPT_DISK_TESTS = """\
+rule_files: [/etc/prometheus/rules.yml]
+evaluation_interval: 1m
+tests:
+  - name: a worn disk that is kept pages for spots it cannot read, not for spots it moved; its neighbour for both
+    interval: 1m
+    input_series:
+      - {series: 'hw_smart_reallocated_sectors{instance="p", device="/dev/sda", model="M", serial="KEPT1"}', values: '0x10 8x30'}
+      - {series: 'hw_smart_reallocated_sectors{instance="p", device="/dev/sdb", model="M", serial="KEPT10"}', values: '0x10 8x30'}
+      - {series: 'hw_smart_pending_sectors{instance="p", device="/dev/sda", model="M", serial="KEPT1"}', values: '0x10 8x30'}
+    promql_expr_test:
+      - expr: count by (serial) (ALERTS{alertname="DiskReallocatedSectorsIncreasing"})
+        eval_time: 15m
+        exp_samples: [{labels: '{serial="KEPT10"}', value: 1}]
+      - expr: count by (serial) (ALERTS{alertname="DiskPendingSectorsIncreasing"})
+        eval_time: 15m
+        exp_samples: [{labels: '{serial="KEPT1"}', value: 1}]
+"""
+
+
+def test_a_worn_disk_the_operator_keeps_is_left_out_of_one_rule_only(tmp_path):
+    require_tool("docker")
+    assert render(tmp_path, prometheus_alert_disks_kept=["KEPT1", "OTHER-2"]).returncode == 0
+    r = _rules_test(tmp_path, KEPT_DISK_TESTS)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "SUCCESS" in r.stdout
+
+
 def test_the_snmp_and_llm_probe_rules_fire_and_clear_on_what_they_should(tmp_path):
     require_tool("docker")
     r = run_steps(tmp_path, ["validate", "app", "generate", "credentials", "dirs", "render"],
@@ -2370,6 +2398,7 @@ def test_the_snmp_exporter_reads_its_bundled_modules_the_roles_and_the_community
         {"prometheus_alert_cpu_temp_warning_celsius": 95},
         {"prometheus_alert_gpu_power_cap_watts": 5},
         {"prometheus_alert_pool_used_percent": 100},
+        {"prometheus_alert_disks_kept": ["KEPT.*"]},
         {"prometheus_alert_gpu_idle_for": "ten minutes"},
         {"prometheus_alert_container_down_for": "ten minutes"},
         {"prometheus_alert_container_unhealthy_for": "5 min"},

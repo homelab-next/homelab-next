@@ -269,6 +269,11 @@ argument_specs:
         type: int
         description: 'PoolAlmostFull: a pool at this percent or more.'
         default: 85
+      prometheus_alert_disks_kept: &alert_disks_kept
+        type: list
+        elements: str
+        description: "Serial numbers of worn disks the operator keeps until they fail: DiskReallocatedSectorsIncreasing leaves them out, every other disk and pool alert does not. Empty: none."
+        default: []
       prometheus_alert_board_event_window: &alert_board_event_window
         type: str
         description: How long BoardCriticalEvent and GpuDriverError fire after a new event.
@@ -781,6 +786,7 @@ argument_specs:
       prometheus_alert_gateway_backend_failing_min: *alert_gateway_backend_failing_min
       prometheus_alert_gateway_backend_failing_for: *alert_gateway_backend_failing_for
       prometheus_alert_pool_used_percent: *alert_pool_used_percent
+      prometheus_alert_disks_kept: *alert_disks_kept
       prometheus_alert_board_event_window: *alert_board_event_window
       prometheus_alert_guest_down_for: *alert_guest_down_for
       prometheus_alert_container_down_for: *alert_container_down_for
@@ -932,6 +938,7 @@ argument_specs:
       prometheus_alert_gateway_backend_failing_min: *alert_gateway_backend_failing_min
       prometheus_alert_gateway_backend_failing_for: *alert_gateway_backend_failing_for
       prometheus_alert_pool_used_percent: *alert_pool_used_percent
+      prometheus_alert_disks_kept: *alert_disks_kept
       prometheus_alert_board_event_window: *alert_board_event_window
       prometheus_alert_guest_down_for: *alert_guest_down_for
       prometheus_alert_container_down_for: *alert_container_down_for
@@ -1081,6 +1088,7 @@ argument_specs:
       prometheus_alert_gateway_backend_failing_min: *alert_gateway_backend_failing_min
       prometheus_alert_gateway_backend_failing_for: *alert_gateway_backend_failing_for
       prometheus_alert_pool_used_percent: *alert_pool_used_percent
+      prometheus_alert_disks_kept: *alert_disks_kept
       prometheus_alert_board_event_window: *alert_board_event_window
       prometheus_alert_guest_down_for: *alert_guest_down_for
       prometheus_alert_container_down_for: *alert_container_down_for
@@ -1235,6 +1243,7 @@ argument_specs:
       prometheus_alert_gateway_backend_failing_min: *alert_gateway_backend_failing_min
       prometheus_alert_gateway_backend_failing_for: *alert_gateway_backend_failing_for
       prometheus_alert_pool_used_percent: *alert_pool_used_percent
+      prometheus_alert_disks_kept: *alert_disks_kept
       prometheus_alert_board_event_window: *alert_board_event_window
       prometheus_alert_guest_down_for: *alert_guest_down_for
       prometheus_alert_container_down_for: *alert_container_down_for
