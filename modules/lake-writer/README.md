@@ -99,6 +99,10 @@ lost checkpoint, the same events under another batch name).
 
 ## Failure behaviour (from the old writers' lessons)
 
+* A lake that does not answer (no connection, or 502, 503 or 504 at sign-in, catalog or engine) is
+  asked again inside the run after 5, 10, 20, 30, 30, 30 and 30 s (155 s of pauses, once per run), so
+  a restart of the lake's guest fails no unit. A refused sign-in, bad data and a conflict are not
+  waited for. Each pause is one journal line.
 * A lake that is away or a commit conflict is retried `lake_writer_max_attempts` times with backoff
   (replay-safe, so a retry cannot duplicate; LL-007), then the table's run stops, exits 1 and keeps
   its objects. One table's failure never stops another table's turn but fails the run (LL-008).

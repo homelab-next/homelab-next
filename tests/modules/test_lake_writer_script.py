@@ -1784,3 +1784,98 @@ def test_the_newest_row_time_moves_forward_only_and_ignores_a_clock_that_runs_ah
     assert f"{name} {want}" in text
     row["last"] = {**last, "totals": {**last["totals"], "newest_row_ts": 0}}
     assert name not in lw.render_metrics(["dns_activity"], {"dns_activity": row}, None, T0)
+
+
+# ------------------------------------------------------------------ a lake that does not answer
+
+AWAY = "catalog sign-in: the token endpoint answered HTTP 502"
+
+
+class Restarting:
+    """A lake that does not answer the first ``away`` calls of ``method``, then works."""
+
+    def __init__(self, lake, method, away, says=AWAY):
+        self._lake, self._method, self._says, self.away, self.calls = lake, method, says, away, 0
+
+    def __getattr__(self, name):
+        real = getattr(self._lake, name)
+        if name != self._method:
+            return real
+
+        def call(*a, **kw):
+            self.calls += 1
+            if self.calls <= self.away:
+                raise LakeError(self._says)
+            return real(*a, **kw)
+
+        return call
+
+
+def _run_against(lake, store, schemas, tmp_path):
+    stage(store, "dns_activity", "b1.jsonl", [event("dns_activity", 1)])
+    slept: list[int] = []
+    w = make(lake, store, schemas, tmp_path)
+    w._sleep = slept.append
+    return w.run(), slept
+
+
+@pytest.mark.parametrize("method", ["describe", "write_batch"])
+def test_a_lake_that_restarts_is_waited_for_inside_the_run(
+    method, lake, store, schemas, tmp_path, capsys
+):
+    restarting = Restarting(lake, method, away=4)
+    res, slept = _run_against(restarting, store, schemas, tmp_path)
+    assert res["ok"] and res["rows_written"] == 1 and count(lake) == 1
+    assert slept == [5, 10, 20, 30]
+    assert capsys.readouterr().err.count("the lake does not answer") == 4
+
+
+def test_a_lake_that_stays_away_is_waited_for_once_and_then_fails(lake, store, schemas, tmp_path):
+    gone = Restarting(lake, "describe", away=99)
+    res, slept = _run_against(gone, store, schemas, tmp_path)
+    assert res["ok"] is False and AWAY in res["error"]
+    assert slept == list(lw.LAKE_AWAY_DELAYS_S) and 150 <= sum(slept) <= 180
+    assert staged(store) and count(lake) == 0
+
+
+@pytest.mark.parametrize(
+    "says",
+    [
+        AWAY,
+        "catalog sign-in: the token endpoint answered HTTP 503",
+        "catalog sign-in: no token from the token endpoint (URLError)",
+        "catalog sign-in: no token from the token endpoint (RemoteDisconnected)",
+        "cannot reach the catalog: URLError: <urlopen error [Errno 111] Connection refused>",
+        "cannot reach the engine: URLError: <urlopen error timed out>",
+        "catalog GET /v1/x/namespaces/soc/tables/dns_activity: HTTP 504 ",
+        "Engine HTTP 503: starting",
+    ],
+)
+def test_what_counts_as_no_answer(says):
+    assert lw._LAKE_AWAY.search(says)
+
+
+@pytest.mark.parametrize(
+    "says",
+    [
+        "catalog sign-in: the token endpoint answered HTTP 401: invalid_client",
+        "catalog sign-in: the token endpoint returned no usable access token",
+        "catalog sign-in: no token from the token endpoint (JSONDecodeError)",
+        "catalog POST /v1/x/namespaces/soc/tables/dns_activity: HTTP 409 CommitFailedException",
+        "catalog GET /v1/config: HTTP 403 Forbidden: HTTP 502",
+        "Engine HTTP 401: Unauthorized",
+        "commit failed",
+    ],
+)
+def test_a_refusal_bad_data_or_a_conflict_is_not_waited_for(says, lake, store, schemas, tmp_path):
+    refused = Restarting(lake, "describe", away=99, says=says)
+    res, slept = _run_against(refused, store, schemas, tmp_path)
+    assert res["ok"] is False and refused.calls == 1 and slept == []
+
+
+def test_a_writer_told_to_stop_does_not_wait_for_the_lake(lake, store, schemas, tmp_path):
+    w = make(Restarting(lake, "describe", away=99), store, schemas, tmp_path)
+    slept: list[int] = []
+    w._sleep = slept.append
+    w.stop("sigterm")
+    assert w.run()["ok"] is False and slept == []
