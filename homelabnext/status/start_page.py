@@ -214,7 +214,8 @@ def _full(i: H.Item, ctx: H.Ctx) -> str:
 
 
 def _counted_once(cards: list[H.Item], counting: Sequence[tuple[str, str]]) -> list[H.Item]:
-    """Without the cards of checks that only count what already has a card as bad as theirs."""
+    """Without the cards of checks that only count what already has a card: one as bad as theirs,
+    or any card where the check counts one item (one alarm rule) and nothing else."""
     counted: dict[tuple[str, ...], int] = {}  # a check: the rank of the worst card it counts
     for check, counts in counting:
         source, _, name = counts.partition("/")  # a name: that item and its series only
@@ -224,7 +225,7 @@ def _counted_once(cards: list[H.Item], counting: Sequence[tuple[str, str]]) -> l
             if any(sid == source and (not name or W.names(name, item)) for sid, item in _keys([i]))
         ]
         if ranks:
-            counted[tuple(check.split("/", 1))] = min(ranks)
+            counted[tuple(check.split("/", 1))] = 0 if name else min(ranks)
     return [
         i
         for i in cards
