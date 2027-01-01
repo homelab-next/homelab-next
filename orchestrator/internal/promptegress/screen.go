@@ -256,7 +256,7 @@ func keyedRules(ctx context.Context, t scanText, codeValues bool, add func(typ, 
 			return end
 		}
 		from, to := end+m[2], end+m[3]
-		if keyed(s[start:end], s[from:to]) && !(codeValues && isCode(s, from, s[start:end], start)) {
+		if keyed(s[start:end], s[from:to]) && !(codeValues && (isCode(s, from, s[start:end], start) || isNoKey(s, from, s[start:end], start))) {
 			add(tSecret, from, to)
 		}
 		return rescan(s, start, from, to, end+m[1])

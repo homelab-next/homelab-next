@@ -282,6 +282,94 @@ def _is_code(text: str, start: int, key: str, key_start: int) -> bool:
     return any(_value_ends(text, end, key_start) for end in ends)
 
 
+# ---- names and sentences whose colon is no "key: value" (``code_values`` as well).  Each form is
+# closed: what is not listed is refused, and so is a form that ends in anything but punctuation
+# and then a blank or the end.  The gateway has the same forms (orchestrator, names.go).
+_FORM_END = r"[.,;:!?)\]}\"'`]*(?:[ \t\r\n]|\Z)"
+# a) ``SavePasswordController::handle``: a class named after what it does, and a method without a
+# digit.  ``ApiKey::value`` is refused: its last part is no such name.
+_CLASS_RE = re.compile(r"(?:[\w.-]*[._-])?[A-Z][A-Za-z]*[a-z][A-Z][a-z]+(?:er|or)", re.A)
+_METHOD_RE = re.compile(r":[a-z][A-Za-z]{0,63}(?:\(\))?" + _FORM_END, re.A)
+# b) the permissions of one cloud secret store, each by its full name
+_STORE_KEY = "secretsmanager"
+_STORE_ACTION_RE = re.compile(
+    r"(?:BatchGetSecretValue|CancelRotateSecret|CreateSecret|DeleteResourcePolicy|DeleteSecret"
+    r"|DescribeSecret|GetRandomPassword|GetResourcePolicy|GetSecretValue|ListSecretVersionIds"
+    r"|ListSecrets|PutResourcePolicy|PutSecretValue|RemoveRegionsFromReplication"
+    r"|ReplicateSecretToRegions|RestoreSecret|RotateSecret|StopReplicationToReplica|TagResource"
+    r"|UntagResource|UpdateSecret|UpdateSecretVersionStage|ValidateResourcePolicy)" + _FORM_END,
+    re.A,
+)
+# c) ATT&CK's own names: a technique and its sub-technique
+_TECHNIQUES = (
+    (
+        re.compile(r"(?:^|[^\w-])Unsecured[ ]\Z", re.A),
+        re.compile(
+            r"(?:Credentials [Ii]n (?:Files|Registry)|(?:Bash|Shell) History|Private Keys"
+            r"|Cloud Instance Metadata API|Group Policy Preferences|Container API|Chat Messages)"
+            + _FORM_END,
+            re.A,
+        ),
+    ),
+    (
+        re.compile(r"(?:^|[^\w-])Forge[ ]Web[ ]\Z", re.A),
+        re.compile(r"(?:Web Cookies|SAML Tokens)" + _FORM_END, re.A),
+    ),
+)
+# d) a sentence after "stolen credentials: " -- the key is a plural at the end of other words, the
+# value starts with one of these, and six plain words follow each other, one of them a small word
+# and none of them about a sign-in.  A word of letters and digits run together in the rest of the
+# line ("hunter2") refuses it again.  "password: " is never such a key.
+_PLURALS = frozenset(("credentials", "passwords", "secrets"))
+_SENTENCE_START_RE = re.compile(
+    r"(?:attackers|hackers|criminals|adversaries|intruders|researchers|victims"
+    r"|infostealers|malware|phishing|iam|how|why|what|when|inside)",
+    re.A,
+)
+_SMALL_WORD_RE = re.compile(
+    r"(?:a|an|and|are|as|at|by|for|from|in|into|is|of|on|or|that|the|their|this|to|was"
+    r"|were|with|how|why|what|when|inside)",
+    re.A,
+)
+_BEFORE_RE = re.compile(r"[A-Za-z][A-Za-z'-]*,?[ ]\Z", re.A)
+_WORD = r"[A-Za-z]+(?:['-][A-Za-z]+)*"
+_SENTENCE_RE = re.compile(rf"(?P<six>(?:{_WORD},?[ ]){{5}}{_WORD}){_FORM_END}", re.A)
+_SIGN_IN_RE = re.compile(
+    r"(?i)pass|pwd|secret|token|credential|cookie|log-?[io]n|sign-?[io]n|user|admin|root|\bpin\b"
+)
+_MIXED_RE = re.compile(r"[A-Za-z][0-9]|[0-9][A-Za-z]", re.A)
+#: how much before the key and of the rest of the line is read (characters)
+_LINE_BEFORE = 64
+_LINE_REST = 512
+
+
+def _is_no_key(text: str, start: int, key: str, key_start: int) -> bool:
+    """The colon before ``start`` belongs to a name or a sentence, not to a key."""
+    key_end = key_start + len(key)
+    if start == key_end + 1 and text[key_end] == ":":
+        if key == _STORE_KEY:
+            return bool(_STORE_ACTION_RE.match(text, start))
+        return bool(_CLASS_RE.fullmatch(key) and _METHOD_RE.match(text, start))
+    if text[key_end:start] != ": ":
+        return False
+    before = text[max(0, key_start - _LINE_BEFORE) : key_start].rsplit("\n", 1)[-1]
+    if key == "Credentials":
+        for name, sub in _TECHNIQUES:
+            if name.search(before) and sub.match(text, start):
+                return True
+    if key.lower() not in _PLURALS or not _BEFORE_RE.search(before):
+        return False
+    m = _SENTENCE_RE.match(text, start)
+    if not m or _SIGN_IN_RE.search(m.group("six")):
+        return False
+    words = re.split(r"[ ,]+", m.group("six").lower())
+    return (
+        bool(_SENTENCE_START_RE.fullmatch(words[0]))
+        and any(map(_SMALL_WORD_RE.fullmatch, words))
+        and not _MIXED_RE.search(text[start : start + _LINE_REST].split("\n", 1)[0])
+    )
+
+
 def _private(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     if addr.version == 6 and addr.ipv4_mapped is not None:
         addr = addr.ipv4_mapped
@@ -625,8 +713,10 @@ class Screener:
                 if rule.accept is not None and not rule.accept(m, text):
                     continue
                 s, e = m.span(rule.group)
-                if rule.code and self.code_values and _is_code(text, s, m.group("k"), m.start("k")):
-                    continue
+                if rule.code and self.code_values:
+                    where = (text, s, m.group("k"), m.start("k"))
+                    if _is_code(*where) or _is_no_key(*where):
+                        continue
                 add(rule.type, s, e, _normalise(rule.type, m.group(rule.group)))
         for rx in self._deny:
             for m in rx.finditer(text):
