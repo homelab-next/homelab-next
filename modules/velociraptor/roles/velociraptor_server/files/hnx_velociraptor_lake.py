@@ -54,7 +54,7 @@ import re
 import sys
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -713,6 +713,20 @@ OTHER = ("other item", "other items")
 MACHINE = ("machine", "machine")
 #: kinds whose new ones are only counted: they change with every deployment, or nothing is known
 COUNTED_ONLY = frozenset({"start files", "other items"})
+#: kinds whose new ones a note names, and the word of the row that is the name: a plain system name
+#: and nothing else of the row.  A path, a rule, a key or a command is never named
+NAMED: dict[str, Callable[[dict], object]] = {
+    "accounts": lambda row: row.get("User"),
+    "groups": lambda row: row.get("Group"),
+    "kernel modules": lambda row: str(row.get("Line", "")).split(" ", 1)[0],
+}
+#: the same kinds for the query, which brings back the first and the last row of each and no more
+_NAMED_ROWS = (
+    "change = 'new' AND (artifact IN ('Linux.Sys.Users', 'Linux.Sys.Groups') "
+    f"OR (artifact = '{_CONFIG_HUNT}' AND source = 'KernelModules'))"
+)
+#: a name with anything else in it is counted and not named
+_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}")
 CHANGES = ("new", "gone", "first-look", "machine-missing", "first-hunt")
 _HOST = re.compile(
     r"(?=.{1,253}\Z)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
@@ -725,6 +739,19 @@ def _kind(artifact: str, source: str) -> tuple[str, str]:
     if not artifact:
         return MACHINE
     return KINDS.get((artifact, source)) or KINDS.get((artifact, None)) or OTHER
+
+
+def _names(kind: str, rows: Iterable[str]) -> set[str]:
+    """The plain names in ``rows``, the stored text of new items of one kind."""
+    found = set()
+    for text in rows:
+        try:
+            name = NAMED[kind](json.loads(text))
+        except (ValueError, AttributeError):  # not JSON, or not a row
+            continue
+        if isinstance(name, str) and _NAME.fullmatch(name):
+            found.add(name)
+    return found
 
 
 def changes_of(lake, query: str, now: float) -> dict:
@@ -742,7 +769,9 @@ def changes_of(lake, query: str, now: float) -> dict:
     if not _HUNT_ID.fullmatch(hunt_id):
         raise ValueError("not a hunt id")
     found = lake.query(
-        "SELECT change, hostname, artifact, source, count(*) AS n, sum(n_rows) AS n_rows\n"
+        "SELECT change, hostname, artifact, source, count(*) AS n, sum(n_rows) AS n_rows,\n"
+        f"min(CASE WHEN {_NAMED_ROWS} THEN data END) AS one,\n"
+        f"max(CASE WHEN {_NAMED_ROWS} THEN data END) AS other\n"
         f"FROM (\n{query}\n) AS found\n"
         "GROUP BY change, hostname, artifact, source\n"
         # what matters most first, should the lines be cut
@@ -752,6 +781,7 @@ def changes_of(lake, query: str, now: float) -> dict:
         since,
     )
     counts: Counter[tuple[str, str, str]] = Counter()
+    names: dict[tuple[str, str, str], set[str]] = {}
     for r in found[:MAX_GROUPS]:
         change, host = r["change"], str(r["hostname"])
         if change not in CHANGES:
@@ -760,12 +790,16 @@ def changes_of(lake, query: str, now: float) -> dict:
         kind = _kind(str(r["artifact"]), str(r["source"]))[1]
         # a first look is one line per source that says how many rows were not compared
         counts[host, kind, change] += int(r["n_rows" if change == "first-look" else "n"])
+        if change == "new" and kind in NAMED:
+            rows = [r[k] for k in ("one", "other") if r[k]]
+            names.setdefault((host, kind, change), set()).update(_names(kind, rows))
     return {
         "hunt_id": hunt_id,
         "time": int(at.timestamp()),
         "cut": len(found) > MAX_GROUPS,
         "counts": [
             {"host": h, "kind": k, "change": c, "count": n}
+            | ({"names": sorted(names[h, k, c])[:2]} if names.get((h, k, c)) else {})
             for (h, k, c), n in sorted(counts.items())
         ],
     }
@@ -775,10 +809,24 @@ def _label(value: str) -> str:
     return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
 
 
+def _new(n: int, one: str, many: str, host: str, names: list[str]) -> str:
+    """A note on new items: ``1 new account on host-1: web``, or how many and two of the names."""
+    if n == 1:
+        return f"1 new {one} on {host}: {names[0]}" if names else f"1 new {one} on {host}"
+    if not names:
+        return f"{n} new {many} on {host}"
+    among = ": " if len(names) == n else ", among them "
+    return f"{n} new {many} on {host}{among}{' and '.join(names)}"
+
+
 def prom_text(changes: dict) -> str:
     """The counts as metrics, and one note for each thing worth a line in a brief."""
     singular = {many: one for one, many in (*KINDS.values(), OTHER)}
     values, notes = [], []
+    # most systems make a group of the same name with each account: one note says it
+    accounts = {
+        c["host"]: c for c in changes["counts"] if c["kind"] == "accounts" and c["change"] == "new"
+    }
     for c in changes["counts"]:
         host, kind, change, n = c["host"], c["kind"], c["change"], c["count"]
         # "machine", not "host": the scraper puts its own host label on every series of this file
@@ -788,7 +836,10 @@ def prom_text(changes: dict) -> str:
         if change == "machine-missing":
             note = f"{host} did not answer"
         elif change == "new" and kind not in COUNTED_ONLY:
-            note = f"{n} new {singular[kind] if n == 1 else kind} on {host}"
+            names = c.get("names", [])
+            same = accounts.get(host, {}) if kind == "groups" and len(names) == n else {}
+            if (same.get("count"), same.get("names")) != (n, names):
+                note = _new(n, singular[kind], kind, host, names)
         if note:
             notes.append(f'hnx_velociraptor_hunt_note{{what="{_label(note)}"}} 1')
     lines = [

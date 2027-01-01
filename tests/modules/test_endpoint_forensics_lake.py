@@ -792,7 +792,7 @@ EVERY = {
 def found_row(hunt, day, what, n, *, client="C.1", host="web-01"):
     artifact, source = what
     text = f"{MARKER}-{n}"
-    row = {"Line": text, "Content": text, "OSPath": f"/{text}", "Command": text}
+    row = {"Line": f"/{text}", "Content": text, "OSPath": f"/{text}", "Command": text}
     return {**line(hunt, day, row, client=client, source=source, host=host), "artifact": artifact}
 
 
@@ -851,6 +851,66 @@ def test_every_kind_is_counted_and_the_quiet_ones_are_named(dirs, lake, per):
     assert dirs[1].with_name("hunts.prom").stat().st_mode & 0o777 == 0o644
 
 
+def named(hunt, day, what, **row):
+    """One row of a kind whose new ones are named, with more in it than the name."""
+    rest = {"Description": MARKER, "Homedir": f"/{MARKER}", "Members": [MARKER]}
+    return {**found_row(hunt, day, what, 0), "row": {**rest, **row}}
+
+
+USERS, GROUPS = ("Linux.Sys.Users", ""), ("Linux.Sys.Groups", "")
+MODULES = (CONFIG, "KernelModules")
+
+
+def with_new(dirs, *rows):
+    """A hunt that read the three named kinds, and a second one with ``rows`` beside it."""
+    kept = named("H.A", 1, USERS, User="kept")
+    write(dirs[0], "H.A", [kept])
+    write(dirs[0], "H.B", [named("H.B", 2, USERS, User="kept"), *rows])
+    for hunt in ("H.A", "H.B"):
+        mark(dirs[0], hunt, sources=sorted({USERS[0], GROUPS[0], "/".join(MODULES)}))
+
+
+def test_new_accounts_groups_and_kernel_modules_are_named_and_nothing_else_of_them(dirs, lake):
+    with_new(
+        dirs,
+        named("H.B", 2, USERS, User="svc-one"), named("H.B", 2, USERS, User="svc-two"),
+        named("H.B", 2, GROUPS, Group="shared"),
+        named("H.B", 2, MODULES, Line=f"dm_mod 221184 0 - Live 0x0 ({MARKER})"),
+    )  # fmt: skip
+    doc, text = counted(dirs, lake)
+    assert notes(text) == [
+        "1 new group on web-01: shared",
+        "1 new kernel module on web-01: dm_mod",
+        "2 new accounts on web-01: svc-one and svc-two",
+    ]
+    named_in = {c["kind"]: c.get("names") for c in doc["changes"]["counts"]}
+    assert named_in["accounts"] == ["svc-one", "svc-two"]
+    assert MARKER not in text and MARKER not in json.dumps(doc["changes"])
+
+
+def test_an_account_and_its_own_group_are_one_note(dirs, lake):
+    with_new(
+        dirs, named("H.B", 2, USERS, User="svc"), named("H.B", 2, GROUPS, Group="svc")
+    )  # fmt: skip
+    doc, text = counted(dirs, lake)
+    assert notes(text) == ["1 new account on web-01: svc"]
+    assert {c["kind"] for c in doc["changes"]["counts"]} == {"accounts", "groups"}
+
+
+def test_of_many_new_accounts_two_are_named(dirs, lake):
+    with_new(dirs, *(named("H.B", 2, USERS, User=f"svc{n}") for n in range(1, 6)))
+    _, text = counted(dirs, lake)
+    assert notes(text) == ["5 new accounts on web-01, among them svc1 and svc5"]
+
+
+@pytest.mark.parametrize("name", ['a"} 1', "a b", "-x", "x" * 33, "", "a\nb", 7, None])
+def test_a_name_that_is_no_plain_name_is_counted_and_not_shown(dirs, lake, name):
+    with_new(dirs, named("H.B", 2, USERS, User=name))
+    doc, text = counted(dirs, lake)
+    assert notes(text) == ["1 new account on web-01"]
+    assert all("names" not in c for c in doc["changes"]["counts"])
+
+
 def test_only_counts_leave_the_comparison(dirs, lake, capsys):
     two_hunts(dirs, list(EVERY), before=list(EVERY), per=2)
     counted(dirs, lake, query=None)
@@ -867,7 +927,12 @@ def test_only_counts_leave_the_comparison(dirs, lake, capsys):
     dirs[1].unlink()  # everything is sent again, and then compared
     doc, text = counted(dirs, lake, opener=Watching)
     assert {c["change"] for c in doc["changes"]["counts"]} == {"new", "gone"}
-    held = [dirs[1].read_text(), text, str(seen), *capsys.readouterr()]
+    # the query brings back two rows at most of each kind a note names, and their names alone go on
+    plain = [
+        r for r in seen if (r.get("artifact"), r.get("source")) not in (USERS, GROUPS, MODULES)
+    ]
+    assert len(plain) > len(EVERY)
+    held = [dirs[1].read_text(), text, str(plain), *capsys.readouterr()]
     assert MARKER in str(stored(lake)) and not any(MARKER in x for x in held)
 
 
