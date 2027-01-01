@@ -81,6 +81,7 @@ if verb == "start":
     run = json.loads(r.stdout)
     with open(log, "a") as f:
         f.write("job " + run["job"] + " lane " + run["lane"] + " run " + run["run_id"] + "\n")
+        f.write(read("says") + "\n" if read("says") else "")
     deadline = time.time() + 20
     while os.path.exists(os.path.join(STATE, "block")) and time.time() < deadline:
         if os.path.exists(os.path.join(STATE, "release")) or os.path.exists(os.path.join(STATE, "stopped")):
@@ -270,6 +271,31 @@ def test_a_failed_unit_is_exit_1_with_its_status_and_its_failed_state_is_reset(r
     # a unit left failed starts again: the next run is a new start, not a refusal
     rig.set("rc", "0")
     assert rig.run(run_id="run-0002").returncode == 0
+
+
+@pytest.mark.parametrize(
+    "log, why",
+    [
+        ("", ""),
+        ("step 1 started\n\n", "step 1 started"),
+        (
+            "INFO x: 200 OK\nERROR main: five questions  in a row failed\nINFO done\n"
+            "run: step 1 failed with exit status 1\nengine stopped\n",
+            "ERROR main: five questions in a row failed | run: step 1 failed with exit status 1",
+        ),
+        ("a terror of a day\nlast line\n", "last line"),
+        ("ValueError: " + "x" * 600 + "\n", "ValueError: " + "x" * 202 + "..."),
+    ],
+)
+def test_a_failure_s_last_field_is_the_job_s_own_reason(rig, log, why):
+    rig.set("rc", "1")
+    rig.set("says", log)
+    r = rig.run()
+    out = json.loads(r.stderr)
+    assert out["why"] == (why or "job fresh lane real run run-0001")
+    assert len(out["why"]) <= 220
+    # the controller keeps the answer's end: the field stands last, whole
+    assert r.stderr.endswith(f'"why": {json.dumps(out["why"])}}}\n') and len(out["why"]) + 12 < 300
 
 
 def test_a_run_s_retries_share_its_run_id_and_each_runs(rig):
