@@ -279,12 +279,29 @@ def test_malformed_settings_are_refused_before_anything_is_written(tmp_path):
         {"context_judge_fitted_on": {"model": "test-decider", "quantisation": 8}},
         {"context_judge_fitted_on": "test-decider"},
         {"context_admin_ref": "secret:other/admin"},
+        {"context_admin_ref": "secret:other/mycontext/admin"},  # not the module's own part
+        {"context_admin_ref": "/".join(["secret:context", "x", "..", "..", "other", "admin"])},
     ]
     results = run_cases(tmp_path, ROLE, "main", base, cases, env=SECRETS, parallel=True)
     assert all(failed for failed, _ in results), [
         (c, m) for c, (f, m) in zip(cases, results, strict=True) if not f
     ]
     assert not (tmp_path / "app" / "config.json").exists()
+
+
+@needs_ansible
+def test_the_modules_secrets_may_stand_under_a_prefix_of_the_store(tmp_path):
+    base = context_vars(tmp_path)
+    under = {
+        "context_admin_ref": "secret:staging/context/admin-token",
+        "context_gateway_key_ref": "secret:staging/context/gateway-key",
+        "context_sources": _src(credential="secret:staging/context/sources/registers"),
+        "context_callers": [
+            c | {"secret": c["secret"].replace(":", ":staging/", 1)} for c in CALLERS
+        ],
+    }
+    results = run_cases(tmp_path, ROLE, "validate", base, [under], env=SECRETS)
+    assert [failed for failed, _ in results] == [False], results
 
 
 @needs_ansible

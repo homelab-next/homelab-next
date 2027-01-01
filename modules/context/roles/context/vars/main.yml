@@ -16,6 +16,8 @@ context_ref_pattern: '^[^@:]+(/[^@:]+)*:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}@sha256
 context_slug_pattern: '^[a-z][a-z0-9]*(-[a-z0-9]+)*\Z'
 # a secret-store reference in the module's own namespace (context/, checked beside it)
 context_store_ref_pattern: '^secret:[a-z0-9][a-z0-9/_.-]{0,134}\Z'
+# that namespace, in the name after secret:, where the store may hold it under a prefix (one per environment: staging/context/NAME)
+context_own_name_pattern: '^(?!.*\.\.)([a-z0-9][a-z0-9_.-]*/)*context/[a-z0-9]'
 context_bearer_pattern: '^[A-Za-z0-9._~+/=-]{32,256}\Z'
 context_tlp_labels: [clear, green, amber, amber+strict, red]
 context_ipv4_pattern: '^(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}\Z'
