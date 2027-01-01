@@ -2094,6 +2094,19 @@ jobs:
           python-version: "3.13"
           packages: pip-audit
           install-project: "false"
+      # The checks install only some extras, a machine any of them: on 2027-01-01 a bump that no check could see (tokenizers 1.0,
+      # which faster-whisper refuses) stopped an install.  The list is the one `make constraints` compiles.
+      - name: every extra of the constraints resolves under them, together
+        run: |
+          python - dev test lake core docs nats mcp speech ansible > "$RUNNER_TEMP/every-extra.txt" <<'PY'
+          import sys
+          import tomllib
+
+          with open("pyproject.toml", "rb") as f:
+              extras = tomllib.load(f)["project"]["optional-dependencies"]
+          print("\n".join(dict.fromkeys(r for e in sys.argv[1:] for r in extras[e])))
+          PY
+          python -m pip install --dry-run --ignore-installed --disable-pip-version-check -c constraints/ci.txt -r "$RUNNER_TEMP/every-extra.txt"
       - name: known vulnerabilities in every pinned dependency
         run: python -m pip_audit --strict --progress-spinner off --disable-pip --require-hashes -r constraints/ci.txt
 
