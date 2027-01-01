@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: Apache-2.0
+# One closing account (dfir_iris_closer: {name, key_ref, customers}): its user and one group
+# (account.yml), its customers and case access (read first; written only when something differs), its
+# key. In check mode the reads run and the report says what would change.
+- name: Keep the closer's account and group
+  ansible.builtin.include_tasks: account.yml
+  vars:
+    dfir_iris_account: "{{ dfir_iris_closer }}"
+    dfir_iris_account_kind: closer
+    dfir_iris_account_group: "{{ dfir_iris_closer_group }}"
+    dfir_iris_account_gid: "{{ dfir_iris_closer_gid }}"
+
+- name: Read what differs in the closer's customers and case access
+  ansible.builtin.command:
+    argv: [docker, compose, -f, "{{ dfir_iris_dir }}/docker-compose.yml", exec, -T, db,
+           psql, -U, "{{ dfir_iris_db_user }}", -d, "{{ dfir_iris_db_name }}", --no-psqlrc,
+           --tuples-only, --no-align, -v, ON_ERROR_STOP=1, --file, '-']
+    stdin: "{{ dfir_iris_closer_check_sql }}"
+  register: dfir_iris_closer_state
+  changed_when: false
+  check_mode: false
+
+# 'rights' is not named here: the group and the membership above report and set those
+- name: Keep what is to be put back
+  ansible.builtin.set_fact:
+    dfir_iris_closer_wrong: >-
+      {{ (dfir_iris_closer_state.stdout_lines | reject('equalto', 'rights') | list)
+         if dfir_iris_account_found | bool else ['customers'] }}
+
+- name: Report the customers and case access a run sets
+  ansible.builtin.debug:
+    msg: >-
+      set, for the closer {{ dfir_iris_closer.name }}:
+      {{ dfir_iris_closer_wrong | map('extract', dfir_iris_closer_differences) | join('; ') }}
+  changed_when: true
+  when: dfir_iris_closer_wrong | length > 0
+
+- name: Put the closer's customers and case access as they should be
+  ansible.builtin.command:
+    argv: [docker, compose, -f, "{{ dfir_iris_dir }}/docker-compose.yml", exec, -T, db,
+           psql, -U, "{{ dfir_iris_db_user }}", -d, "{{ dfir_iris_db_name }}", --no-psqlrc,
+           --tuples-only, --no-align, -v, ON_ERROR_STOP=1, --file, '-']
+    stdin: "{{ dfir_iris_closer_fix_sql }}"
+  changed_when: false
+  when: dfir_iris_closer_wrong | length > 0 and not ansible_check_mode
+
+- name: Set the closer's API key
+  ansible.builtin.include_tasks: account_key.yml
+  vars:
+    dfir_iris_account: "{{ dfir_iris_closer }}"
+
+- name: The closer's key answers and it can do no more than it should
+  ansible.builtin.include_tasks: closer_check.yml
+  when: not ansible_check_mode

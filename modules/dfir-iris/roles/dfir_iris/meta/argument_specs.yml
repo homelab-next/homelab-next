@@ -100,6 +100,27 @@ argument_specs:
             required: true
             description: 'secret: reference of the account''s API key (32 to 128 of A-Z a-z 0-9 . _ ~ -),
               different from every other credential of this module.'
+      dfir_iris_closers:
+        type: list
+        elements: dict
+        default: []
+        description: Accounts that close alerts from the status hub. Each is a dedicated key-only
+          account in a group with the alerts-read and alerts-write permissions alone and no access to
+          any case, assigned to the customers it lists and no others.
+        options:
+          name:
+            type: str
+            required: true
+            description: The account's login, as a reader's; never the administrator's or a reader's.
+          key_ref:
+            type: str
+            required: true
+            description: 'secret: reference of the account''s API key (32 to 128 of A-Z a-z 0-9 . _ ~ -).'
+          customers:
+            type: list
+            elements: int
+            required: true
+            description: The numbers of the customers whose alerts the account sees and may change.
       dfir_iris_db_login_ref:
         type: str
         description: 'secret: reference of the database role''s password.'
@@ -325,6 +346,27 @@ argument_specs:
             required: true
             description: 'secret: reference of the account''s API key (32 to 128 of A-Z a-z 0-9 . _ ~ -),
               different from every other credential of this module.'
+      dfir_iris_closers:
+        type: list
+        elements: dict
+        default: []
+        description: Accounts that close alerts from the status hub. Each is a dedicated key-only
+          account in a group with the alerts-read and alerts-write permissions alone and no access to
+          any case, assigned to the customers it lists and no others.
+        options:
+          name:
+            type: str
+            required: true
+            description: The account's login, as a reader's; never the administrator's or a reader's.
+          key_ref:
+            type: str
+            required: true
+            description: 'secret: reference of the account''s API key (32 to 128 of A-Z a-z 0-9 . _ ~ -).'
+          customers:
+            type: list
+            elements: int
+            required: true
+            description: The numbers of the customers whose alerts the account sees and may change.
       dfir_iris_db_login_ref:
         type: str
         description: 'secret: reference of the database role''s password.'
@@ -549,6 +591,27 @@ argument_specs:
             required: true
             description: 'secret: reference of the account''s API key (32 to 128 of A-Z a-z 0-9 . _ ~ -),
               different from every other credential of this module.'
+      dfir_iris_closers:
+        type: list
+        elements: dict
+        default: []
+        description: Accounts that close alerts from the status hub. Each is a dedicated key-only
+          account in a group with the alerts-read and alerts-write permissions alone and no access to
+          any case, assigned to the customers it lists and no others.
+        options:
+          name:
+            type: str
+            required: true
+            description: The account's login, as a reader's; never the administrator's or a reader's.
+          key_ref:
+            type: str
+            required: true
+            description: 'secret: reference of the account''s API key (32 to 128 of A-Z a-z 0-9 . _ ~ -).'
+          customers:
+            type: list
+            elements: int
+            required: true
+            description: The numbers of the customers whose alerts the account sees and may change.
       dfir_iris_db_login_ref:
         type: str
         description: 'secret: reference of the database role''s password.'
@@ -774,6 +837,27 @@ argument_specs:
             required: true
             description: 'secret: reference of the account''s API key (32 to 128 of A-Z a-z 0-9 . _ ~ -),
               different from every other credential of this module.'
+      dfir_iris_closers:
+        type: list
+        elements: dict
+        default: []
+        description: Accounts that close alerts from the status hub. Each is a dedicated key-only
+          account in a group with the alerts-read and alerts-write permissions alone and no access to
+          any case, assigned to the customers it lists and no others.
+        options:
+          name:
+            type: str
+            required: true
+            description: The account's login, as a reader's; never the administrator's or a reader's.
+          key_ref:
+            type: str
+            required: true
+            description: 'secret: reference of the account''s API key (32 to 128 of A-Z a-z 0-9 . _ ~ -).'
+          customers:
+            type: list
+            elements: int
+            required: true
+            description: The numbers of the customers whose alerts the account sees and may change.
       dfir_iris_db_login_ref:
         type: str
         description: 'secret: reference of the database role''s password.'
@@ -998,6 +1082,27 @@ argument_specs:
             required: true
             description: 'secret: reference of the account''s API key (32 to 128 of A-Z a-z 0-9 . _ ~ -),
               different from every other credential of this module.'
+      dfir_iris_closers:
+        type: list
+        elements: dict
+        default: []
+        description: Accounts that close alerts from the status hub. Each is a dedicated key-only
+          account in a group with the alerts-read and alerts-write permissions alone and no access to
+          any case, assigned to the customers it lists and no others.
+        options:
+          name:
+            type: str
+            required: true
+            description: The account's login, as a reader's; never the administrator's or a reader's.
+          key_ref:
+            type: str
+            required: true
+            description: 'secret: reference of the account''s API key (32 to 128 of A-Z a-z 0-9 . _ ~ -).'
+          customers:
+            type: list
+            elements: int
+            required: true
+            description: The numbers of the customers whose alerts the account sees and may change.
       dfir_iris_db_login_ref:
         type: str
         description: 'secret: reference of the database role''s password.'
@@ -1223,6 +1328,27 @@ argument_specs:
             required: true
             description: 'secret: reference of the account''s API key (32 to 128 of A-Z a-z 0-9 . _ ~ -),
               different from every other credential of this module.'
+      dfir_iris_closers:
+        type: list
+        elements: dict
+        default: []
+        description: Accounts that close alerts from the status hub. Each is a dedicated key-only
+          account in a group with the alerts-read and alerts-write permissions alone and no access to
+          any case, assigned to the customers it lists and no others.
+        options:
+          name:
+            type: str
+            required: true
+            description: The account's login, as a reader's; never the administrator's or a reader's.
+          key_ref:
+            type: str
+            required: true
+            description: 'secret: reference of the account''s API key (32 to 128 of A-Z a-z 0-9 . _ ~ -).'
+          customers:
+            type: list
+            elements: int
+            required: true
+            description: The numbers of the customers whose alerts the account sees and may change.
       dfir_iris_db_login_ref:
         type: str
         description: 'secret: reference of the database role''s password.'
@@ -1451,6 +1577,27 @@ argument_specs:
             required: true
             description: 'secret: reference of the account''s API key (32 to 128 of A-Z a-z 0-9 . _ ~ -),
               different from every other credential of this module.'
+      dfir_iris_closers:
+        type: list
+        elements: dict
+        default: []
+        description: Accounts that close alerts from the status hub. Each is a dedicated key-only
+          account in a group with the alerts-read and alerts-write permissions alone and no access to
+          any case, assigned to the customers it lists and no others.
+        options:
+          name:
+            type: str
+            required: true
+            description: The account's login, as a reader's; never the administrator's or a reader's.
+          key_ref:
+            type: str
+            required: true
+            description: 'secret: reference of the account''s API key (32 to 128 of A-Z a-z 0-9 . _ ~ -).'
+          customers:
+            type: list
+            elements: int
+            required: true
+            description: The numbers of the customers whose alerts the account sees and may change.
       dfir_iris_db_login_ref:
         type: str
         description: 'secret: reference of the database role''s password.'

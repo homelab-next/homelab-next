@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# The key of one service account (dfir_iris_account): the same one UPDATE as the administrator's
+# (reconcile.yml), the statement on psql's standard input; in check mode a SELECT of the same
+# condition answers "would change" and writes nothing.
+- name: Set the account's API key
+  ansible.builtin.command:
+    argv: [docker, compose, -f, "{{ dfir_iris_dir }}/docker-compose.yml", exec, -T, db,
+           psql, -U, "{{ dfir_iris_db_user }}", -d, "{{ dfir_iris_db_name }}", --no-psqlrc,
+           --tuples-only, --no-align, -v, ON_ERROR_STOP=1, --file, '-']
+    stdin: >-
+      {{ 'SELECT 1 FROM "user"' if ansible_check_mode
+         else 'UPDATE "user" SET api_key = ' ~ dfir_iris_sq ~ lookup('hnx_secret', dfir_iris_account.key_ref) ~ dfir_iris_sq }}
+      WHERE "user" = '{{ dfir_iris_account.name }}'
+      AND api_key IS DISTINCT FROM '{{ lookup('hnx_secret', dfir_iris_account.key_ref) }}'{{ '' if ansible_check_mode else ' RETURNING 1' }};
+  register: dfir_iris_account_key
+  changed_when: dfir_iris_account_key.stdout | trim == '1'
+  check_mode: false
+  no_log: true

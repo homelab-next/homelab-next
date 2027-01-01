@@ -1495,6 +1495,8 @@ since the person saw it, and a reason whose resolution the case manager does not
   customers, and neither delete one nor reach a case. The daily check
   (`hnx status close-check`) turns red on a change no `alert.close` explains, and when not one
   `alert.close` that ended well has its change.
+  The case-management module can make the account (`dfir_iris_closers`,
+  [its README](../modules/dfir-iris/README.md#accounts-that-close-alerts-optional)).
 
 The product takes no condition on a write, so the handler reads right before it writes; a change in
 that instant can be lost.

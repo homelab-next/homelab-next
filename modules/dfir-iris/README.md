@@ -232,6 +232,43 @@ Each reader's key is an extra secret of the site's choosing (`key_ref`): 32 to 1
 one consumer by name. The module's manifest lists only the nine (and the enrichment key) because the
 readers are the site's; an unset or malformed one stops the run, naming it, before anything is written.
 
+## Accounts that close alerts (optional)
+
+The status hub's one button on an alert ([closing one alert](../../docs/broker.md#closing-one-alert),
+ADR-0072 decision 13) needs an account of its own. `dfir_iris_closers` is a list of
+`{name, key_ref, customers}` (default empty):
+
+```yaml
+dfir_iris_closers:
+  - name: hub-closer                        # a login of its own: not a reader's, not the administrator's
+    key_ref: secret:dfir-iris/closer-key    # 32 to 128 of A-Z a-z 0-9 . _ ~ -, used by no other account
+    customers: [2]                          # customer numbers (not names), at least one
+```
+
+`main` (and `restore`) makes each one a key-only account whose only group is `hnx-closers`:
+
+- **rights:** `alerts_read` (`0x4`) and `alerts_write` (`0x8`) and no other
+  ([the product's `Permissions`](https://github.com/dfir-iris/iris-web/blob/v2.4.29/source/app/models/authorization.py#L31-L37));
+- **no access to any case:** the group holds no case and follows no new one;
+- **customers:** exactly the listed ones; one it holds beyond them is taken away. Each is stored at the
+  level `deny_all` (`0x1`), because the product reads that level as the account's access to the
+  customer's cases. The product's own call and its user page store full access: do not set them there.
+
+Before it changes any account or group it refuses a customer number the product does not have, and a login that
+is a person's, switched off, or in other groups but not in `hnx-closers`. A later run puts back and
+reports a changed group, membership, customer or case access. Check mode says what would change.
+**Health** fails when one of these differs, when the key is not accepted, when an empty alert is not
+answered `400` (it may not write) or a delete is not refused (`403`).
+
+**What the two rights still allow** with such a key (the product, not this role, decides it): read,
+edit, close and reopen the alerts of those customers; merge one into a case of the same customer,
+which writes into that case and returns its description; escalate one into a new case, which the
+account then has full access to until the next run takes it away. It cannot delete an alert.
+
+**To switch one off:** remove its entry and run `main`, then deactivate the account in the product
+(the product then refuses its key) and drop the secret. Removing the entry alone leaves the account
+and its key working: the role never deletes an account.
+
 ## Enrichment from the threat-intel platform (optional)
 
 The image bundles the product's MISP module (`iris-misp-module`). With `dfir_iris_intel_enabled: true`

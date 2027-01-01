@@ -4,7 +4,9 @@
 # caller with no key (401 or 403), answers its ping with the key and reports the version the role
 # pins (so a container still on an older image, or a key the product does not know, is caught).
 # With dfir_iris_readers, each reader's key is accepted and a write made with it is refused (403: an empty
-# alert, which the product refuses on the permission before it reads the body). Read-only.
+# alert, which the product refuses on the permission before it reads the body). With dfir_iris_closers,
+# each closer's key is accepted, its rights, customers and lack of case access are as set, an empty alert
+# is rejected as empty (it may write) and a delete is refused. Read-only: none of these writes anything.
 - block:
     - name: Validate the inputs
       ansible.builtin.include_tasks: validate.yml
@@ -74,6 +76,13 @@
       loop_control:
         loop_var: dfir_iris_reader
         label: "{{ dfir_iris_reader.name }}"
+
+    - name: Check each account that closes alerts
+      ansible.builtin.include_tasks: closer_check.yml
+      loop: "{{ dfir_iris_closers }}"
+      loop_control:
+        loop_var: dfir_iris_closer
+        label: "{{ dfir_iris_closer.name }}"
 
     # the enrichment wiring, when on: the module is listed, configured and enabled. Whether the platform
     # accepts the key is shown by a real enrichment, not here (the list holds no verdict).

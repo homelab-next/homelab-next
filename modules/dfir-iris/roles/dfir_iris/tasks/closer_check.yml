@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: Apache-2.0
+# One closing account, with ITS key: the version call answers; an empty POST /alerts/add is answered
+# 400 (the product checks alerts-write before it reads the body, then rejects the empty one: nothing
+# is created); a delete is refused (403, checked before the alert is looked up). And the database
+# shows its one group with its two rights, its customers and no case access. Reads only.
+- name: Ask the API for its version with the closer's key
+  ansible.builtin.include_tasks: probe.yml
+  vars:
+    dfir_iris_probe_path: /api/versions
+    dfir_iris_probe_keyed: true
+    dfir_iris_probe_key_ref: "{{ dfir_iris_closer.key_ref }}"
+
+- name: The closer's key is accepted
+  ansible.builtin.assert:
+    that: dfir_iris_probe_code == '200'
+    fail_msg: >-
+      case-management: the key of the closer {{ dfir_iris_closer.name }} ({{ dfir_iris_closer.key_ref }})
+      answered status {{ dfir_iris_probe_code }} (curl exit {{ dfir_iris_probe_curl_rc }}); run main to set it
+
+- name: Read the closer's rights, customers and case access
+  ansible.builtin.command:
+    argv: [docker, compose, -f, "{{ dfir_iris_dir }}/docker-compose.yml", exec, -T, db,
+           psql, -U, "{{ dfir_iris_db_user }}", -d, "{{ dfir_iris_db_name }}", --no-psqlrc,
+           --tuples-only, --no-align, -v, ON_ERROR_STOP=1, --file, '-']
+    stdin: "{{ dfir_iris_closer_check_sql }}"
+  register: dfir_iris_closer_state_now
+  changed_when: false
+  check_mode: false
+
+- name: The closer is as it should be
+  ansible.builtin.assert:
+    that: dfir_iris_closer_state_now.stdout | trim == ''
+    fail_msg: >-
+      case-management: the closer {{ dfir_iris_closer.name }} differs in
+      {{ dfir_iris_closer_state_now.stdout_lines | join(', ') }}; run main to put it back
+
+- name: Try an empty write with the closer's key
+  ansible.builtin.include_tasks: probe.yml
+  vars:
+    dfir_iris_probe_path: /alerts/add
+    dfir_iris_probe_keyed: true
+    dfir_iris_probe_key_ref: "{{ dfir_iris_closer.key_ref }}"
+    dfir_iris_probe_json: "{}"
+
+- name: The closer may write alerts
+  ansible.builtin.assert:
+    that: dfir_iris_probe_code == '400'
+    fail_msg: >-
+      case-management: the closer {{ dfir_iris_closer.name }}'s write probe (an empty alert) answered status
+      {{ dfir_iris_probe_code }}, not 400; check the group {{ dfir_iris_closer_group }}
+
+- name: Try to delete alert 0 with the closer's key
+  ansible.builtin.include_tasks: probe.yml
+  vars:
+    dfir_iris_probe_path: /alerts/delete/0
+    dfir_iris_probe_keyed: true
+    dfir_iris_probe_key_ref: "{{ dfir_iris_closer.key_ref }}"
+    dfir_iris_probe_json: "{}"
+
+- name: The closer may not delete alerts
+  ansible.builtin.assert:
+    that: dfir_iris_probe_code == '403'
+    fail_msg: >-
+      case-management: the closer {{ dfir_iris_closer.name }}'s delete probe answered status
+      {{ dfir_iris_probe_code }}, not 403: it may delete; check the group {{ dfir_iris_closer_group }}

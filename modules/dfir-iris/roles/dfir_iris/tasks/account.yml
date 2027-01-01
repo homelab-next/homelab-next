@@ -1,0 +1,107 @@
+# SPDX-License-Identifier: Apache-2.0
+# One of the role's service accounts (dfir_iris_account: {name, key_ref}; dfir_iris_account_kind:
+# reader or closer): its user and its one group (dfir_iris_account_group, dfir_iris_account_gid). The
+# account is key-only (a service account, no password stored). A login the product already holds for
+# a person (not a service account) or that is switched off is refused, not taken over.
+# Sets dfir_iris_account_found and dfir_iris_account_uid.
+- name: Look the account up
+  ansible.builtin.include_tasks: probe.yml
+  vars:
+    dfir_iris_probe_path: "/manage/users/lookup/login/{{ dfir_iris_account.name }}"
+    dfir_iris_probe_keyed: true
+    dfir_iris_probe_quiet: true
+
+- name: Keep whether the account exists
+  ansible.builtin.set_fact:
+    dfir_iris_account_found: "{{ dfir_iris_probe_code == '200' }}"
+    dfir_iris_account_uid: "{{ (dfir_iris_probe_body | from_json).data.user_id | int if dfir_iris_probe_code == '200' else 0 }}"
+  no_log: true
+
+- name: Report an account a run creates
+  ansible.builtin.debug:
+    msg: "create the {{ dfir_iris_account_kind }} {{ dfir_iris_account.name }} and put it in {{ dfir_iris_account_group }} alone"
+  changed_when: true
+  when: not dfir_iris_account_found | bool
+
+- name: Create the account
+  # user_password must be PRESENT and empty: the product's user model takes `password` as a required constructor argument, so a body
+  # without the key fails the schema load with a TypeError (HTTP 500, nothing created; found live 2026-12-12 on 2.4.29), while an empty
+  # password on a service account is stored as no password at all (create_user). The account signs in only by its key.
+  ansible.builtin.include_tasks: probe.yml
+  vars:
+    dfir_iris_probe_path: /manage/users/add
+    dfir_iris_probe_keyed: true
+    dfir_iris_probe_quiet: true
+    dfir_iris_probe_json: >-
+      {{ {'user_name': dfir_iris_account.name, 'user_login': dfir_iris_account.name,
+          'user_email': dfir_iris_account.name ~ '@' ~ (dfir_iris_admin_email | regex_replace('^[^@]*@', '')),
+          'user_password': '', 'user_is_service_account': true, 'active': true} | to_json }}
+  when: not dfir_iris_account_found | bool and not ansible_check_mode
+
+- name: Refuse an account the product did not create
+  ansible.builtin.assert:
+    that:
+      - dfir_iris_probe_code == '200'
+      - (dfir_iris_probe_body | from_json).data.id | default(0) | int > 0
+    fail_msg: >-
+      case-management: the product refused to create the {{ dfir_iris_account_kind }} {{ dfir_iris_account.name }} (status
+      {{ dfir_iris_probe_code }}, curl exit {{ dfir_iris_probe_curl_rc }})
+  when: not dfir_iris_account_found | bool and not ansible_check_mode
+
+- name: Keep the new account's id
+  # the answer to /manage/users/add calls the number `id`; the lookup above calls it `user_id` (2.4.29)
+  ansible.builtin.set_fact:
+    dfir_iris_account_uid: "{{ (dfir_iris_probe_body | from_json).data.id | int }}"
+  no_log: true
+  when: not dfir_iris_account_found | bool and not ansible_check_mode
+
+- name: Ask for the account's details
+  ansible.builtin.include_tasks: probe.yml
+  vars:
+    dfir_iris_probe_path: "/manage/users/{{ dfir_iris_account_uid }}"
+    dfir_iris_probe_keyed: true
+    dfir_iris_probe_quiet: true
+  when: dfir_iris_account_uid | int > 0
+
+- name: Refuse a login that is a person's or is switched off
+  ansible.builtin.assert:
+    that:
+      - dfir_iris_probe_code == '200'
+      - (dfir_iris_probe_body | from_json).data.user_is_service_account | bool
+      - (dfir_iris_probe_body | from_json).data.user_active | bool
+    fail_msg: >-
+      case-management: the login {{ dfir_iris_account.name }} exists in the product but is not an active
+      key-only (service) account (status {{ dfir_iris_probe_code }}); a {{ dfir_iris_account_kind }} is a
+      dedicated account, so pick another name or remove that one in the product
+  when: dfir_iris_account_found | bool
+
+- name: Work out the account's groups
+  ansible.builtin.set_fact:
+    dfir_iris_account_member_wrong: >-
+      {{ (dfir_iris_probe_body | from_json).data.user_groups | map(attribute='group_id') | map('int') | sort | list
+         != [dfir_iris_account_gid | int] if dfir_iris_account_uid | int > 0 else true }}
+  no_log: true
+
+# the account's only group is its own kind's: any other (an administrators' group) is taken away
+- name: Report a membership a run sets
+  ansible.builtin.debug:
+    msg: "make {{ dfir_iris_account_group }} the only group of {{ dfir_iris_account.name }}"
+  changed_when: true
+  when: dfir_iris_account_member_wrong | bool and dfir_iris_account_found | bool
+
+- name: Make it the account's only group
+  ansible.builtin.include_tasks: probe.yml
+  vars:
+    dfir_iris_probe_path: "/manage/users/{{ dfir_iris_account_uid }}/groups/update"
+    dfir_iris_probe_keyed: true
+    dfir_iris_probe_quiet: true
+    dfir_iris_probe_json: "{{ {'groups_membership': [dfir_iris_account_gid | int]} | to_json }}"
+  when: dfir_iris_account_member_wrong | bool and not ansible_check_mode
+
+- name: Refuse a membership the product did not accept
+  ansible.builtin.assert:
+    that: dfir_iris_probe_code == '200'
+    fail_msg: >-
+      case-management: the product refused to set the groups of the {{ dfir_iris_account_kind }} {{ dfir_iris_account.name }}
+      (status {{ dfir_iris_probe_code }})
+  when: dfir_iris_account_member_wrong | bool and not ansible_check_mode

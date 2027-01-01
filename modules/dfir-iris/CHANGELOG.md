@@ -31,3 +31,4 @@
 - RabbitMQ 3.13.7 (from 3.12.14). The broker has a fixed hostname, so a new container keeps its queues.
   Before the broker is recreated the role drains the durable queues and keeps a checked copy of its data
   (README, "Upgrading the broker"). The upgrade hook takes a newer patch or 3.12 to 3.13 only.
+- Accounts that close alerts (`dfir_iris_closers`, default empty): a key-only account per entry in the group `hnx-closers` (permissions `alerts_read` and `alerts_write`, no access to any case), assigned exactly the customer numbers it lists, at the case level `deny_all`.

@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: Apache-2.0
+# Whose login is this closer's (reads only)? Refused: a person's or a switched-off account, and an
+# account that is in groups but not in the closers' one (somebody's, or a reader's). One in the
+# closers' group AND in others is a closer that drifted: account.yml takes the others away.
+- name: Look the login up
+  ansible.builtin.include_tasks: probe.yml
+  vars:
+    dfir_iris_probe_path: "/manage/users/lookup/login/{{ dfir_iris_closer.name }}"
+    dfir_iris_probe_keyed: true
+    dfir_iris_probe_quiet: true
+
+- name: Keep the login's number (0 when there is none)
+  ansible.builtin.set_fact:
+    dfir_iris_closer_uid: "{{ (dfir_iris_probe_body | from_json).data.user_id | int if dfir_iris_probe_code == '200' else 0 }}"
+  no_log: true
+
+- name: Ask who holds the login
+  ansible.builtin.include_tasks: probe.yml
+  vars:
+    dfir_iris_probe_path: "/manage/users/{{ dfir_iris_closer_uid }}"
+    dfir_iris_probe_keyed: true
+    dfir_iris_probe_quiet: true
+  when: dfir_iris_closer_uid | int > 0
+
+- name: Refuse an account that is not a closer's to take
+  ansible.builtin.assert:
+    that:
+      - dfir_iris_probe_code == '200'
+      - (dfir_iris_probe_body | from_json).data.user_is_service_account | bool
+      - (dfir_iris_probe_body | from_json).data.user_active | bool
+      - >-
+        (dfir_iris_probe_body | from_json).data.user_groups | length == 0
+        or dfir_iris_closer_gid | int in ((dfir_iris_probe_body | from_json).data.user_groups | map(attribute='group_id') | map('int') | list)
+    fail_msg: >-
+      case-management: the login {{ dfir_iris_closer.name }} exists in the product and is not a closer's
+      (a person's, switched off, or in other groups only); nothing was changed, so pick another name or
+      remove that account in the product
+  when: dfir_iris_closer_uid | int > 0
