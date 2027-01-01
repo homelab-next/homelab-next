@@ -437,6 +437,10 @@ argument_specs:
         type: str
         description: "secret:<name> of the form tokens' HMAC key (at least 32 characters, not the front door's); also list it in status_hub_secret_refs."
         default: ""
+      status_hub_approvals_form: &form
+        type: str
+        description: "The proposal form's labels (a JSON file on the controller, at most 256 KiB) copied to <status_hub_config_dir>/approvals-form.json: each Approvals card shows what the agent that filed the request said about what it asks. Empty: no form on the cards."
+        default: ""
       status_hub_public_origin: &origin
         type: str
         description: "The page's origin in people's browsers (https://<public_hostname>); required with the Approvals page."

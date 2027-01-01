@@ -155,6 +155,7 @@ from homelabnext.broker import (
 )
 from homelabnext.broker.state import is_id
 
+from . import approval_form as aform
 from . import approvals_records as records
 from . import grounding_record, mdsafe
 from .agents.auth import AccessLog, Decision, authorize
@@ -1649,13 +1650,17 @@ class ApprovalsSite(records._RecordsPages):
         timer: Callable[[], float] = time.monotonic,
         formats: Formats = DEFAULT,
         ceiling: str | None = None,
+        form: aform.Form | None = None,
     ) -> None:
         """``count_client``: the client :meth:`waiting` asks, when it is not ``client`` (one that
         gives up sooner).  ``score_client``: likewise for the records of the broker's scores;
         ``timer`` measures the time one load spends on them.  ``formats``: how this hub reads the
-        texts filed for a decision."""
+        texts filed for a decision.  ``form``: the proposal form's labels; ``None`` (the default)
+        draws the page as it is without one."""
         self.client = client
         self.formats = formats
+        #: the proposal form of the cards (``None``: the page as it is without one)
+        self.form = form
         #: the TLP ceiling of this page's readers (ADR-0033): what of the records is shown
         self.ceiling = ceiling or route_ceiling(PAGE).value
         self._init_records()
@@ -1986,6 +1991,8 @@ class ApprovalsSite(records._RecordsPages):
                 f'<a href="{PAGE}" data-replace>all</a></p>'
             )
         parts.append(self._grounding_line(*self._grounding(pending)))
+        if self.form is not None:
+            parts.append(f"<style>{aform.CSS}</style>")
         decided = self._decided_by(rows, recent)
         scores = self.judgements(pending)
         parts.append(self._board(rows, user, now, can_decide, only, q or {}, decided, scores))
@@ -2358,6 +2365,8 @@ class ApprovalsSite(records._RecordsPages):
         elif not shown:
             body = '<p class="muted">no request matches these filters</p>'
         else:
+            # of every request in hand, also those the filters hide: a denied note is rarely shown
+            known = self._known_refs(rows) if self.form is not None else {}
             body = "".join(
                 self._request_block(
                     i["row"],
@@ -2369,11 +2378,15 @@ class ApprovalsSite(records._RecordsPages):
                     expand,
                     decided,
                     some,
+                    known,
                 )
                 for i in shown
             )
         poll = f' data-poll="{refresh}"' if refresh else ""
-        return f'<div class="aps"{poll}>{head}<div class="tools">{toolbar}</div>{body}</div>'
+        return (
+            f'<div class="aps"{poll}>{head}<div class="tools">{toolbar}</div>'
+            f"{body}{self._unknowns_block(shown)}</div>"
+        )
 
     def _request_block(
         self,
@@ -2386,11 +2399,14 @@ class ApprovalsSite(records._RecordsPages):
         expand: bool = False,
         decided: Mapping[str, Mapping[str, Any]] | None = None,
         some: bool = False,
+        known: Mapping[str, list[tuple[str, str, str]]] | None = None,
     ) -> str:
         f, j = said if said is not None else rated(r, self.read(r), UNJUDGED)
         if "error" not in f:
             try:
-                return self._card(r, user, now, can_decide, (f, j), age, expand, decided, some)
+                return self._card(
+                    r, user, now, can_decide, (f, j), age, expand, decided, some, known
+                )
             except Exception as exc:
                 print(f"hnx status serve: approvals card: {type(exc).__name__}", file=sys.stderr)
                 f = {**f, "error": type(exc).__name__}
@@ -2437,6 +2453,7 @@ class ApprovalsSite(records._RecordsPages):
         expand: bool,
         decided: Mapping[str, Mapping[str, Any]] | None,
         some: bool,
+        known: Mapping[str, list[tuple[str, str, str]]] | None = None,
     ) -> str:
         f, j = said
         rid, digest = str(r.get("request_id", "")), str(r.get("digest", ""))
@@ -2505,6 +2522,7 @@ class ApprovalsSite(records._RecordsPages):
             f'<div class="ap r-{tone or "none"}">'
             f'<details{opened}><summary><span class="t">{one_line(f["title"])}</span>{summ}'
             f'<div class="meta">{meta}</div></summary></details>',
+            self._form_block(r, f, known),
             self._score_block(j, f["claimed"] if f["risk_by"] != "request" else "", some),
         ]
         if unshown:
@@ -2548,6 +2566,124 @@ class ApprovalsSite(records._RecordsPages):
         # while the title above is open
         out.append(f'<div class="aptext">{content}<dl>{facts}</dl></div></div></div>')
         return "".join(out)
+
+    @staticmethod
+    def _form_err(where: str, rid: str, exc: BaseException) -> None:
+        safe = " ".join(str(rid or "").split())
+        at = f" {safe}" if safe else ""
+        print(f"hnx status serve: approvals {where}{at}: {type(exc).__name__}", file=sys.stderr)
+
+    def _unknowns_block(self, items) -> str:
+        """ "What the agents could not say" at the end of the board, folded, of the cards that
+        still wait.  ``""`` without ``form`` or without such a card; on any exception, one plain
+        line so the fault is visible and the board stays decidable."""
+        if self.form is None:
+            return ""
+        try:
+            rows: dict[str, tuple[str, str, str]] = {}
+            for idx, i in enumerate(items):
+                rid = ""
+                try:
+                    row_obj = i["row"]
+                    if isinstance(row_obj, Mapping):
+                        rid = str(row_obj.get("request_id") or "")
+                        rid_id = id_of(row_obj)
+                    else:
+                        rid_id = ""
+                    if i["armed"]:
+                        continue  # approved already: nobody has to say anything to it now
+                    body = i["f"].get("body")
+                    text = (
+                        body[1]
+                        if isinstance(body, tuple) and len(body) > 1 and isinstance(body[1], str)
+                        else ""
+                    )
+                    if not text:
+                        continue
+                    url = f"{PAGE}?request={urllib.parse.quote(rid_id, safe='')}" if rid_id else ""
+                    key = rid_id if rid_id and rid_id not in rows else f"\0{idx}"
+                    rows[key] = (text, str(i["f"].get("title") or ""), url)
+                except Exception as exc:
+                    self._form_err("unknowns", rid, exc)
+            return aform.unknowns(self.form, rows)
+        except Exception as exc:
+            self._form_err("unknowns", "", exc)
+            return f'<p class="oldform">{_e(aform.UNKNOWNS_UNREADABLE)}</p>'
+
+    def _known_refs(self, rows) -> dict[str, list[tuple[str, str, str]]]:
+        """file name -> ``[(url, title, when), ...]`` of every request this page has in hand, for
+        the form's "denied before" line.  Read from the rows already answered: no new broker read."""
+        out: dict[str, list[tuple[str, str, str]]] = {}
+        for other in rows:
+            if not isinstance(other, Mapping):
+                continue
+            rid = ""
+            try:
+                rid = str(other.get("request_id") or "")
+                rid_id = id_of(other)
+                o = self.read(other)
+                name = str(o.get("file") or "")
+                if not name:
+                    continue
+                url = f"{PAGE}?request={urllib.parse.quote(rid_id, safe='')}" if rid_id else ""
+                out.setdefault(name, []).append(
+                    (
+                        url,
+                        str(o.get("title") or name),
+                        _age(str(other.get("created", "")), self.clock()),
+                    )
+                )
+            except Exception as exc:
+                self._form_err("known_refs", rid, exc)
+        return out
+
+    def _form_block(
+        self,
+        r: Mapping[str, Any],
+        f: Mapping[str, Any],
+        known: Mapping[str, list[tuple[str, str, str]]] | None = None,
+    ) -> str:
+        """The proposal form of one card, right under its title and above its buttons: ``""``
+        without ``form`` (the page as it is today), the one line that says a note was written
+        before the form, and, when anything in the form code fails, that line alone -- a card
+        stays decidable."""
+        if self.form is None:
+            return ""
+        rid = ""
+        try:
+            if isinstance(r, Mapping):
+                rid = str(r.get("request_id") or "")
+                rid_id = id_of(r)
+            else:
+                rid_id = ""
+            body = f.get("body")
+            text = (
+                body[1]
+                if isinstance(body, tuple) and len(body) > 1 and isinstance(body[1], str)
+                else ""
+            )
+            fields = aform.fields_of(text, self.form.names)
+            if not fields:
+                return f'<p class="oldform">{_e(aform.NO_FORM)}</p>'
+            own = f"{PAGE}?request={urllib.parse.quote(rid_id, safe='')}" if rid_id else ""
+            refs = known or {}
+
+            def _link(name: str) -> tuple[str, str, str] | None:
+                base = name.rsplit("/", 1)[-1]
+                for found in refs.get(base, ()):
+                    if not own or found[0] != own:
+                        return found
+                if base.endswith(".md") and not any(c.isspace() for c in name):
+                    title = _humanize(_slug_of(base, ""))
+                    if title:
+                        date = base[:10] if _DATE_NAME_RE.match(base) else ""
+                        return ("", title, date)
+                return None
+
+            return aform.block(self.form, fields, _link)
+        except Exception as exc:
+            self._form_err("form", rid, exc)
+            return f'<p class="oldform">{_e(aform.UNREADABLE)}</p>'
 
     @staticmethod
     def _score_block(j: Judged, claimed: str, some: bool) -> str:

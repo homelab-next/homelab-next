@@ -130,6 +130,11 @@ status_hub_detail: false
 status_hub_approvals_socket: ""
 status_hub_approvals_issuer: sso
 status_hub_approvals_csrf_key_ref: ""
+# The proposal form on the approval card (docs/status.md "The Approvals page"): the labels file
+# on the control machine (a JSON file of at most 256 KiB), copied to
+# {{ status_hub_config_dir }}/approvals-form.json and given to `hnx status serve`. Empty: the
+# cards carry no form, and the page is exactly as it is without this setting.
+status_hub_approvals_form: ""
 status_hub_public_origin: ""
 # The socket's group (the hub's user joins it when the Approvals page is on).
 status_hub_broker_clients_group: hnx-broker-clients
