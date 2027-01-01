@@ -171,7 +171,7 @@ version, release id), never the prompt, a matched value or a deny-list term. Exi
 
 | Class | Refused when |
 |---|---|
-| `private-key`, `jwt`, `token`, `secret` | `Screener.find()` reports one; a bare type, variable lookup, plain call or the key's own name after `key=` is no `secret`, nor is what follows the colon of a class and its method, a secret store's permission, an ATT&CK technique or a news sentence (closed lists in `homelabnext/agent/screen.py`) |
+| `private-key`, `jwt`, `token`, `secret` | `Screener.find()` reports one; a bare type, variable lookup, plain call or the key's own name after `key=` is no `secret`, nor is what follows the colon of a class and its method, a secret store's permission, an ATT&CK technique or a news sentence, nor the word behind a list of options (`-N, -R, -pw flags`) (closed lists in `homelabnext/agent/screen.py`) |
 | `denylist` | a term of the site's deny-list appears |
 | `private-address` | an RFC 1918, CGNAT, link-local, loopback or ULA address appears (public and documentation addresses pass) |
 | `raw-log` | log-shaped lines pass a line count or a share of the prompt (both are settings) |
