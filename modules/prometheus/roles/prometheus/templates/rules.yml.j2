@@ -668,7 +668,7 @@ groups:
      ('DiskOfflineUncorrectableIncreasing', 'hw_smart_offline_uncorrectable', 'offline-uncorrectable sectors'),
      ('DiskNvmeMediaErrorsIncreasing', 'hw_smart_nvme_media_errors', 'NVMe media errors')] %}
       - alert: {{ alert }}
-        expr: increase({{ metric }}[2h]) > 0
+        expr: increase({{ metric }}{% if alert == 'DiskReallocatedSectorsIncreasing' and prometheus_alert_disks_kept %}{serial!~"{{ prometheus_alert_disks_kept | join('|') }}"}{% endif %}[2h]) > 0
         labels:
           severity: critical
         annotations:

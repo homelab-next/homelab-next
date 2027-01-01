@@ -248,6 +248,10 @@ prometheus_alert_gateway_backend_failing_min: 5
 prometheus_alert_gateway_backend_failing_for: 10m
 prometheus_alert_gpu_power_for: 5m
 prometheus_alert_pool_used_percent: 85
+# Serial numbers of worn disks the operator has decided to keep until they fail: a further rise in reallocated
+# sectors does not page for them. Every other disk and pool alert (pending and uncorrectable sectors, the SMART
+# verdict, pool state and errors) still does.
+prometheus_alert_disks_kept: []
 prometheus_alert_board_event_window: 30m
 prometheus_alert_guest_down_for: 5m
 # a container whose restart policy keeps it up, not running (ContainerNotRunning), and failing its healthcheck (ContainerUnhealthy), for this long

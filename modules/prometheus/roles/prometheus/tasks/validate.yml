@@ -72,6 +72,8 @@
       - prometheus_alert_gpu_temp_critical_celsius | int <= 110
       - prometheus_alert_gpu_power_cap_watts | int >= 10 and prometheus_alert_gpu_power_cap_watts | int <= 1000
       - prometheus_alert_pool_used_percent | int >= 1 and prometheus_alert_pool_used_percent | int <= 99
+      # exact serials, never a pattern: one that fits more would silence other disks
+      - prometheus_alert_disks_kept | reject('match', '^[A-Za-z0-9_-]{4,64}$') | list | length == 0
       - >-
         [prometheus_alert_cpu_temp_warning_for, prometheus_alert_cpu_temp_critical_for, prometheus_alert_gpu_power_for,
          prometheus_alert_board_event_window, prometheus_alert_guest_down_for, prometheus_alert_gpu_idle_for,
