@@ -2029,6 +2029,19 @@ never a disabled row of buttons. A request is approved or denied as filed, with 
 to the broker, which binds the approval to the request digest **and** that sha256
 ([broker](broker.md#approval-with-changes)).
 
+**The proposal form on the card.** With `--approvals-form FILE` (the role's
+`status_hub_approvals_form`; a JSON file of at most 256 KiB, read once at start -- a file that is
+missing or of another shape is said on one line and the page is served without the form), each
+card shows under its title what the agent that filed it said about what it asks: "Asks to: …",
+what is wrong, the system and the three chips (*Changes access*, *Deletes*, *Other systems*), the
+way back and a folded *more* with the rest.  A field the note left out is always said, never
+dropped; a note written before the form says `No form fields: written before the form.`; and when
+the form of a note cannot be read, the card says so and stays decidable.  The board ends with a
+folded list of what the agents could not say, of the cards that still wait.  A request that says it
+was denied before links the earlier note when this page has it, and says its name in plain words otherwise.
+Every value and every label is escaped, so nothing an agent wrote becomes markup.  Code:
+`homelabnext.status.approval_form`.
+
 **The broker's score.** With the [risk gate](broker.md#risk-gate) on, shadow or enforce, a card
 shows between its title and its buttons, outside the request's own text, what the broker judged when the request was filed: "Broker's
 score 7 of 12 when filed: waits for you" and the reasons in words (folded when more than two). The

@@ -208,6 +208,18 @@
   register: status_hub_lab_map_delivered
   when: status_hub_lab_map_src | length > 0
 
+# The proposal form on the approval card: the labels file is read once at the hub's start, so a
+# change to it restarts the hub.  Empty: the file goes away, and the cards carry no form.
+- name: Deliver the proposal form's labels
+  ansible.builtin.copy:
+    src: "{{ status_hub_approvals_form }}"
+    dest: "{{ status_hub_config_dir }}/approvals-form.json"
+    owner: root
+    group: root
+    mode: "0644"
+  register: status_hub_approvals_form_delivered
+  when: status_hub_approvals_form | length > 0
+
 - name: Check the views against their schema and the registry
   ansible.builtin.command:
     argv: >-
@@ -289,6 +301,7 @@
          or (status_hub_guests_removed is defined and status_hub_guests_removed is changed)
          or (status_hub_site_delivered is defined and status_hub_site_delivered is changed)
          or (status_hub_lab_map_delivered is defined and status_hub_lab_map_delivered is changed)
+         or (status_hub_approvals_form_delivered is defined and status_hub_approvals_form_delivered is changed)
          or status_hub_tls_files is changed
          or (status_hub_sender_member is defined and status_hub_sender_member is changed)
          or (status_hub_closer_member is defined and status_hub_closer_member is changed)
@@ -418,3 +431,11 @@
     path: "{{ status_hub_answers_dir }}/answers.json"
     state: absent
   when: not status_hub_answers | bool
+
+# The same for the proposal form's labels: while status_hub_approvals_form is empty the hub is
+# given no --approvals-form, and a file left there would say what the form once said.
+- name: Remove the proposal form's labels while it is switched off
+  ansible.builtin.file:
+    path: "{{ status_hub_config_dir }}/approvals-form.json"
+    state: absent
+  when: status_hub_approvals_form | length == 0

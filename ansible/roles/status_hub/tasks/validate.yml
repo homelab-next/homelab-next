@@ -137,10 +137,13 @@
       - status_hub_public_origin is match('^https://[a-z0-9.-]+(:[0-9]{1,5})?\Z')
       - status_hub_broker_clients_group is match('^[a-z_][a-z0-9_-]{0,31}\Z')
       - status_hub_approvals_csrf_key_ref == '' or status_hub_approvals_csrf_key_ref in status_hub_secret_refs
+      # the labels file lands in a systemd unit as a path, so it is checked like the others
+      - status_hub_approvals_form == '' or status_hub_approvals_form is match('^/[A-Za-z0-9._/-]+\Z')
     fail_msg: >-
       status_hub: the Approvals page needs the broker's socket (absolute), the issuer the manifest
       lists the hub under, the page's https origin, the socket's group, and its form-token key
-      (when set) among status_hub_secret_refs so it is delivered
+      (when set) among status_hub_secret_refs so it is delivered; status_hub_approvals_form (when
+      set) is an absolute path on the controller
   when: status_hub_approvals_socket | length > 0
 
 - name: Validate the push ingest's settings

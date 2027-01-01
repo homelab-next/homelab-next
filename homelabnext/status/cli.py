@@ -21,7 +21,7 @@
                      [--orchestration-source FILE]
                      [--registers DIR] [--briefs DIR] [--applies DIR] [--lab-map FILE]
                      [--agent-runs FILE]
-                     [--approved DIR]
+                     [--approved DIR] [--approvals-form FILE]
                      [--fleet-record DIR] [--file-results DIR] [--attack-tests DIR]
                      [--guests DIR --guests-site SITE [--guests-registry FILE]]
                      [--maps ROOT] [--invariants-results FILE] [--roster FILE]
@@ -435,6 +435,13 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         "POST /item/dispatch (needs approvals: in --agents, --views and --sender-ledger)",
     )
     p.add_argument("--sender-ledger", help="the sender's ledger, read to say what was sent")
+    p.add_argument(
+        "--approvals-form",
+        metavar="FILE",
+        help="the proposal form's labels (a JSON file): each Approvals card shows what the agent "
+        "that filed it said; read once at start, and a file that is missing or not of that shape "
+        "is said and the page is served without the form",
+    )
     p.add_argument(
         "--closer-socket",
         help="the socket of 'hnx status closer': serve the page 'Close this alert' and POST "
@@ -972,7 +979,7 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
             "admitted (pin the edge's name unless the CA signs nothing else)",
             file=sys.stderr,
         )
-    approvals = _approvals_site(agents_cfg, clock, views)
+    approvals = _approvals_site(agents_cfg, clock, views, getattr(args, "approvals_form", None))
     registers = _registers_site(args, clock)
     names = _names(reg, getattr(args, "guests", None), registers)
     served = approvals is not None
@@ -1331,16 +1338,32 @@ def _record_history(path, hub, clock: Callable[[], float]) -> None:
         )
 
 
-def _approvals_site(cfg, clock: Callable[[], float], views):
-    """The Approvals page when ``agents.yml`` configures it (and its front door is on)."""
+def _approval_form(path: str | None):
+    """The proposal form's labels from ``--approvals-form FILE``, or ``None``.  A file that is
+    missing or of another shape is said on one line and the page is served without the form."""
+    if not path:
+        return None
+    from . import approval_form as aform
+
+    try:
+        return aform.load(path)
+    except (OSError, ValueError) as exc:
+        print(f"hnx status serve: --approvals-form {path}: {exc}", file=sys.stderr)
+        return None
+
+
+def _approvals_site(cfg, clock: Callable[[], float], views, form_path: str | None = None):
+    """The Approvals page when ``agents.yml`` configures it (and its front door is on), with the
+    proposal form's labels when ``--approvals-form`` is given."""
     if cfg is None or cfg.approvals is None or cfg.front_door is None:
         return None
     from .approvals import ApprovalsSite
     from .request_formats import Formats
 
     return ApprovalsSite.from_settings(
-        cfg.approvals, cfg.front_door, clock=clock, formats=Formats.of(views)
-    )
+        cfg.approvals, cfg.front_door, clock=clock, formats=Formats.of(views),
+        form=_approval_form(form_path),
+    )  # fmt: skip
 
 
 def _settings_site(args, views, approvals, clock: Callable[[], float]):
