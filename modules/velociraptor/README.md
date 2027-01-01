@@ -323,11 +323,13 @@ first 10,000 bytes are read: a script changed only after them is not seen (no si
 
 **The same, counted, after each hunt.** When a run has sent a hunt in full, the sender runs that
 query itself (the last 14 days) and writes to `status.json`, key `changes`, how many rows of each
-change there are by host and kind: no path and no content. With
+change there are by host and kind: no path and no content. Of new accounts, groups and kernel modules it
+adds up to two plain names (`names`; a name with anything but letters, digits, `_`, `.` and `-` is left out). With
 `velociraptor_server_lake_textfile_dir` set to the node exporter's textfile directory (default empty:
 off) they are also the metrics `hnx_velociraptor_hunt_changes{machine,kind,change}`,
 `hnx_velociraptor_hunt_note{what}` (one per host and kind with new accounts, groups, scheduled jobs,
-keys and the like, and one per machine that did not answer; start files are only counted) and
+keys and the like, and one per machine that did not answer; start files are only counted; an account and its
+own group are one note, as in `1 new account on host-1: web`) and
 `hnx_velociraptor_hunt_changes_timestamp_seconds` (the start of that hunt: an old value means old
 counts). A comparison that fails is named in `changes.error` and leaves the metrics as they were; it
 is made again in the next run. `changes.cut` says that there were more than 500 lines.
