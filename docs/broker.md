@@ -1373,6 +1373,12 @@ the handler **asks the metrics service itself** and writes only what that says:
 | `refused`, `severity-mismatch` | it fires, at another severity |
 
 All of them are exit 0 with a document. A metrics service or case store that does not answer is exit 1.
+
+The new alert also carries details under the keys a security alert has: the alert's name as `hnx_rule`, its
+start, and, when every series of the alert says the same, the machine (`hnx_host`) and the container, unit,
+mount point or service (`hnx_process`). So whoever looks into it, a program included, need not take the title
+apart. If the store refuses them, the alert stays as it is and the handler says so on its error output.
+
 An alert a person escalated or merged into a case counts as open for the same firing only, because
 the account cannot read cases: a firing that began after the alert was made is a new one. One a
 person closed is over: asked again, the handler opens a new one. The reference is the alert's name

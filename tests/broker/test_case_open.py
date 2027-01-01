@@ -132,7 +132,42 @@ def test_a_firing_alert_opens_one_alert_with_what_the_metrics_service_says(lab):
         "ContainerNotRunning on host-a.example:9100: host=host-a container=web-1, firing since 2026-01-01T00:00:00Z"
     )
     assert made["_severity"] == SEVERITIES["Critical"] and made["alert_source"] == "metrics"
+    assert made["alert_context"] == {
+        "hnx_count": 1,
+        "hnx_rule": "ContainerNotRunning",
+        "hnx_host": "host-a",
+        "hnx_process": "web-1",
+        "hnx_first_seen": "2026-01-01T00:00:00Z",
+        "hnx_last_seen": "2026-01-01T00:00:00Z",
+    }
     assert "instruction" not in json.dumps(made)  # no summary ever reaches the case store
+
+
+@pytest.mark.parametrize(
+    "labels, want",
+    [
+        ([{"container": "web-1"}, {"container": "web-2"}], {"host": "host-a"}),
+        ([{"host": None, "container": None}], {}),
+        ([{"host": "a b", "container": "x; y", "unit": "web.service"}], {"process": "web.service"}),
+        ([{"container": None, "service": "web", "mountpoint": "/srv"}], {"host": "host-a", "process": "/srv"}),
+    ],
+)  # fmt: skip
+def test_the_details_hold_only_what_every_series_says_in_a_plain_word(labels, want):
+    found = co.details("ContainerNotRunning", [alert(**kw) for kw in labels], "2026-01-01T00:00:00")
+    assert found.pop("rule") == "ContainerNotRunning"
+    assert found.pop("time") == "2026-01-01T00:00:00Z"
+    assert found == want
+
+
+def test_a_store_that_refuses_the_details_still_has_the_alert(lab, monkeypatch, capsys):
+    _, iris, ask = lab
+
+    def refuses(self, alert_id, found):
+        raise CasesError("POST /alerts/update/1: HTTP 400")
+
+    monkeypatch.setattr(IrisCases, "annotate", refuses)
+    assert ask()["status"] == "opened"
+    assert len(stored(iris)) == 1 and "has no details" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
