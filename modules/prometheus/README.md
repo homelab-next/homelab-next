@@ -575,10 +575,17 @@ read. Rules (group `hnx-hardware`):
 
 | Alert | Fires when | For | Severity |
 |---|---|---|---|
-| `ContainerCrashLooping` | restarts rose by 3 or more in 30 minutes (a tight loop) | 0 | critical |
-| `ContainerRestartingRepeatedly` | restarts rose by 3 or more in 3 hours (a slow loop: the 2026-12-02 Trino Metaspace loop restarted every 40 to 80 minutes and never reached 3 in 30) | 0 | warning |
+| `ContainerCrashLooping` | restarts rose by 3 or more in 30 minutes (a tight loop) and it has not settled: started under 5 minutes ago, unhealthy or not running, or the restarts are spread (below) | 8m | critical |
+| `ContainerRestartingRepeatedly` | restarts rose by 3 or more in 3 hours (a slow loop: the 2026-12-02 Trino Metaspace loop restarted every 40 to 80 minutes and never reached 3 in 30), spread (below) | 0 | warning |
 | `ContainerNotRunning` | the restart policy is `always` or `unless-stopped` (`should_run`) and it is not running | `prometheus_alert_container_down_for` (10m) | critical |
 | `ContainerUnhealthy` | its healthcheck fails and it is not stopped | `prometheus_alert_container_unhealthy_for` (10m) | warning |
+
+A burst of restarts that ended is not a loop: a service that starts before its database when the
+guest restarts can be restarted eight times in 30 seconds and then run well. Restarts are **spread**
+when more than 15 minutes of the window had a restart in the 10 minutes before them, which one burst
+of up to 5 minutes never reaches. So a real loop with a minute between tries rings as critical about
+10 minutes after it starts and a burst that ends healthy rings nothing. Two bursts far apart inside
+3 hours count as spread and raise the warning.
 
 `ContainerNotRunning` also fires for a container stopped on purpose with a keep-up policy: remove it
 (`docker compose down`) or set its policy to `no`. The log pipeline's own `LogPipelineCrashLooping`
