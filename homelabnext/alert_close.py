@@ -43,7 +43,8 @@ _CLOSED = ("Closed", "Merged")
 #: seconds for one call; the handler document allows 30 for all of them
 TIMEOUT_S = 6.0
 _DIGEST = re.compile(r"[0-9a-f]{32}")
-_PERSON = re.compile(r"[^\x00-\x1f\x7f<>{}%\ud800-\udfff]{1,128}")
+_UNSEEN = r"\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069\ud800-\udfff"
+_PERSON = re.compile(rf"[^{_UNSEEN}<>{{}}%]" + r"{1,128}")
 _PARAMS = {"alert_id", "digest", "reason", "person", "note"}
 
 
@@ -117,15 +118,7 @@ def close(cases: IrisCases, params: Mapping[str, Any], customers: list[int]) -> 
 
     words, resolution = REASONS[params["reason"]]
     try:
-        status, answer = cases._call("GET", f"/alerts/{ident}")
-        if status in (400, 404):
-            return refused("unknown-alert")
-        if status != 200 or not isinstance(answer, dict) or answer.get("status") != "success":
-            return refused("not-read")
-        doc = answer["data"]
-        if why := _refused(params, doc, customers):
-            return refused(why)
-        # found by name: an installation may number them its own way
+        # found by name before reading the alert, so the read stands right before the write
         resolutions = cases._lookup(
             "res",
             "/manage/alert-resolutions/list",
@@ -135,6 +128,14 @@ def close(cases: IrisCases, params: Mapping[str, Any], customers: list[int]) -> 
         if resolution not in resolutions:
             return refused("no-resolution")
         closed = cases._alert_status_id("Closed")
+        status, answer = cases._call("GET", f"/alerts/{ident}")
+        if status in (400, 404):
+            return refused("unknown-alert")
+        if status != 200 or not isinstance(answer, dict) or answer.get("status") != "success":
+            return refused("not-read")
+        doc = answer["data"]
+        if why := _refused(params, doc, customers):
+            return refused(why)
     except (CasesError, KeyError, TypeError, ValueError) as exc:
         print(f"alert.close: the case store could not be read: {type(exc).__name__}",
               file=sys.stderr)  # fmt: skip

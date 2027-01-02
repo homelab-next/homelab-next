@@ -30,9 +30,18 @@ from homelabnext.state import StateError, StateStore
 
 from .hub import PREFIX, effective_state
 from .model import SourceSpec
-from .sender import _PERSON, LEDGER_MODE, _no_doubles, prepare_ledger
+from .sender import _ITEM, _PERSON, LEDGER_MODE, _log_safe, _no_doubles, prepare_ledger
 
-__all__ = ["DEFAULT_ACTION", "DEFAULT_MAX_PER_HOUR", "SAID", "Closer", "alert_of", "announce"]
+__all__ = [
+    "DEFAULT_ACTION",
+    "DEFAULT_MAX_PER_HOUR",
+    "OK_CODES",
+    "SAID",
+    "Closer",
+    "alert_of",
+    "announce",
+    "ledger_key",
+]
 
 DEFAULT_ACTION = "alert.close"
 DEFAULT_MAX_PER_HOUR = 30
@@ -40,12 +49,13 @@ DEFAULT_MAX_PER_HOUR = 30
 BROKER_TIMEOUT_S = 45.0
 FIELDS = frozenset({"item", "occurrence", "person", "reason", "note"})
 DIGEST = re.compile(r"[0-9a-f]{32}")
-_ITEM = re.compile(r"[^\x00-\x1f\x7f\ud800-\udfff]{1,512}")
 _ID = re.compile(r"[0-9]{1,12}")
 _log = logging.getLogger(__name__)
+OK_CODES = frozenset({"closed", "closed-earlier"})
 
 SAID = {
     "closed": "The alert is closed.",
+    "closed-earlier": "The alert is closed: the earlier press closed it, or may have.",
     "already-closed": "The alert was closed already, nothing was changed.",
     "bad-request": "The request was not understood, nothing was closed.",
     "not-allowed": "Only the hub may ask for this, nothing was closed.",
@@ -73,7 +83,11 @@ _HANDLER = frozenset(
 
 
 def answer(code: str) -> dict[str, Any]:
-    return {"ok": code == "closed", "code": code, "message": SAID[code]}
+    return {"ok": code in OK_CODES, "code": code, "message": SAID[code]}
+
+
+def ledger_key(alert_id: str | int, occurrence: str) -> str:
+    return hashlib.sha256(f"{alert_id}:{occurrence}".encode("ascii")).hexdigest()[:32]
 
 
 def alert_of(
@@ -81,13 +95,27 @@ def alert_of(
 ) -> tuple[str, Mapping[str, Any] | None]:
     """``(why not, details)`` of the reading ``key``, from the hub's state: ``""`` and the alert's
     details where it can be closed."""
+    if not _ITEM.fullmatch(key):
+        return "unknown-item", None
     spec = specs.get(key.partition("/")[0])
     record = data.get(f"{PREFIX}/obs/{key}")
-    if spec is None or spec.mapping.get("builtin") != "case-alerts" or not record:
+    if spec is None or spec.mapping.get("builtin") != "case-alerts" or record is None:
         return "unknown-item", None
-    details = record.get("details") or {}
-    if not (_ID.fullmatch(str(details.get("id") or "")) and details.get("digest")):
+    if not isinstance(record, Mapping):
+        raise TypeError("the reading is not a mapping")
+    if not record:
         return "unknown-item", None
+    raw_details = record.get("details")
+    if raw_details is not None and not isinstance(raw_details, Mapping):
+        raise TypeError("the reading's details are not a mapping")
+    details = raw_details or {}
+    ident, seen = details.get("id"), details.get("digest")
+    if not ident and not seen:
+        return "unknown-item", None
+    if isinstance(ident, bool) or not _ID.fullmatch(str(ident or "")):
+        raise ValueError("the reading's alert id is not in form")
+    if not (isinstance(seen, str) and DIGEST.fullmatch(seen)):
+        raise ValueError("the reading's digest is not in form")
     if effective_state(record["latest"], now) == "stale":
         return "stale", None
     if details.get("in_case") is not False:
@@ -123,7 +151,20 @@ def announce(
     count = 0
     for key, row in sorted(rows.items(), key=lambda kv: kv[1]["at"]):
         outcome = str(row["outcome"])
-        if key in done or (outcome == "asking" and now - row["at"] < ASKING_S):
+        prev = done.get(key)
+        seen: set[str] = set()
+        if isinstance(prev, Mapping):
+            if "outcome" not in prev and "outcomes" not in prev:
+                continue  # an entry from before outcomes were kept still counts as told
+            seen.update(str(x) for x in (prev.get("outcomes") or ()))
+            if "outcome" in prev:
+                seen.add(str(prev["outcome"]))
+            if outcome in seen:
+                continue
+        elif prev is not None:
+            continue
+        # a future timestamp after a backward clock step must not stay silent
+        if outcome == "asking" and 0 <= now - row["at"] < ASKING_S:
             continue
         source = str(row["item"]).partition("/")[0]
         category = ((views.get("sources") or {}).get(source) or {}).get("category")
@@ -142,10 +183,16 @@ def announce(
             topic=messages.topic_of(views, category),
         )
         if admits and not admits(message):
-            _log.warning("the message about alert %s is above the ceiling", row["alert_id"])
+            _log.warning(
+                "the message about alert %s is above the ceiling", _log_safe(row["alert_id"])
+            )
             continue
         sender.send(message)
-        StateStore(told).put(key, {"at": now})
+        entry: dict[str, Any] = {"at": now, "outcome": outcome}
+        if seen:
+            entry["outcomes"] = sorted(seen | {outcome})
+        StateStore(told).put(key, entry)
+        done[key] = entry
         count += 1
     return count
 
@@ -208,21 +255,25 @@ class Closer:
             return answer("bad-request")
         try:
             return answer(self._close(**request))
-        except (StateError, OSError) as exc:
-            _log.error("the closer could not read or write its own files: %s", exc)
+        except (StateError, OSError, KeyError, TypeError, ValueError) as exc:
+            _log.error("the closer could not read or write its own files: %s", _log_safe(exc))
             return answer("state-unreadable")
 
     def _close(self, item: str, occurrence: str, person: str, reason: str, note: str) -> str:
         now = self.clock()
         data = StateStore(self.state, read_only=True).items()
-        why, details = alert_of(self.specs, data, item, now)
+        try:
+            why, details = alert_of(self.specs, data, item, now)
+        except (KeyError, TypeError, ValueError, AttributeError) as exc:
+            _log.error("the hub's reading cannot be read (%s)", type(exc).__name__)
+            return "state-unreadable"
         if why:
             return why
         assert details is not None
         if details["digest"] != occurrence:
             return "changed"
         ident = str(details["id"])
-        key = hashlib.sha256(f"{ident}:{occurrence}".encode("ascii")).hexdigest()[:32]
+        key = ledger_key(ident, occurrence)
         row = {
             "item": item,
             "alert_id": ident,
@@ -240,7 +291,8 @@ class Closer:
             if old and old["outcome"] == "closed":
                 said.append("already-closed")
                 return False
-            tries = [at for r in rows.values() for at in r["tries"] if now - 3600 < at]
+            # future tries after a backward clock step do not lock the hourly cap
+            tries = [at for r in rows.values() for at in r["tries"] if now - 3600 < at <= now]
             if len(tries) >= self.max_per_hour:
                 said.append("cap")
                 return False
@@ -254,20 +306,30 @@ class Closer:
         params = {"alert_id": int(ident), "digest": occurrence, "reason": reason}
         code = self._ask({**params, "person": person, "note": note})
         try:
-            self._settle(key, code, before[0])
+            settled = self._settle(key, code, before[0])
+            if isinstance(settled, str):
+                code = settled
         except (StateError, OSError) as exc:
             # the row stays "asking", so its message still goes, as "may have been closed"
             _log.error(
                 "alert %s: the answer was %s but the ledger could not be written: %s",
-                ident, code, exc,
+                ident, code, _log_safe(exc),
             )  # fmt: skip
         _log.info("alert %s: %s asked by %s: %s", ident, reason, person, code)
         return code
 
-    def _settle(self, key: str, code: str, before: Mapping[str, Any] | None) -> None:
+    def _settle(self, key: str, code: str, before: Mapping[str, Any] | None) -> str:
+        was_unsure = (
+            code == "already-closed" and before is not None and before.get("outcome") == "unsure"
+        )
+        settled = "closed-earlier" if was_unsure else code
+
         def settle(rows: dict[str, Any]) -> bool:
             if code in ("closed", "unconfirmed"):
                 rows[key]["outcome"] = "closed" if code == "closed" else "unsure"
+            elif was_unsure:
+                assert before is not None
+                rows[key] = {**before, "outcome": "closed"}
             elif before:  # nothing was closed by this ask; an earlier unsure one stays
                 rows[key] = dict(before)
             else:
@@ -275,6 +337,7 @@ class Closer:
             return True
 
         self._store().rewrite(settle)
+        return settled
 
     def _ask(self, params: Mapping[str, Any]) -> str:
         """The code.  ``unconfirmed`` is every case where the alert may have been closed."""
@@ -282,11 +345,13 @@ class Closer:
             result = self.broker.call(self.action, params)
         except (Denied, InvalidArguments) as exc:
             reason = getattr(exc, "reason", "invalid")
-            _log.error("the broker refused the close: %s", reason)
+            _log.error("the broker refused the close: %s", _log_safe(reason))
             return "held" if reason == "approval-required" else "refused"
         except BrokerError as exc:
-            _log.error("the broker did not close or did not say: %s",
-                       getattr(exc, "reason", "broker-error"))  # fmt: skip
+            _log.error(
+                "the broker did not close or did not say: %s",
+                _log_safe(getattr(exc, "reason", "broker-error")),
+            )
             unsent = (FileNotFoundError, ConnectionRefusedError, PermissionError)
             return "broker-down" if isinstance(exc.__context__, unsent) else "unconfirmed"
         output = result.get("output") if isinstance(result, Mapping) else None

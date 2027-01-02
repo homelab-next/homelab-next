@@ -81,8 +81,7 @@ def params(doc=None, **over):
 def test_it_reads_the_alert_and_then_makes_one_write():
     store = Store()
     assert alert_close.close(store, params(), [1]) == {"closed": True, "alert_id": 7}
-    assert store.calls[0] == ("GET", "/alerts/7")
-    assert store.calls[-1] == ("POST", "/alerts/update/7")
+    assert store.calls[-2:] == [("GET", "/alerts/7"), ("POST", "/alerts/update/7")]
     assert [m for m, _ in store.calls].count("POST") == 1
     assert store.written == {
         "alert_status_id": 6,
@@ -90,6 +89,17 @@ def test_it_reads_the_alert_and_then_makes_one_write():
         "alert_note": f"seen twice before\nClosed from the hub by operator: Harmless\n{NOTE}",
         "alert_context": {"hnx_rule": "r1", "hnx_reason": "Harmless"},
     }
+
+
+def test_resolutions_and_closed_status_are_read_before_the_alert():
+    store = Store()
+    assert alert_close.close(store, params(), [1]) == {"closed": True, "alert_id": 7}
+    assert store.calls == [
+        ("GET", "/manage/alert-resolutions/list"),
+        ("GET", "/manage/alert-status/list"),
+        ("GET", "/alerts/7"),
+        ("POST", "/alerts/update/7"),
+    ]
 
 
 @pytest.mark.parametrize("reason, resolution", [("harmless", 7), ("own-test", 3), ("repaired", 3)])
@@ -136,6 +146,9 @@ def test_a_write_without_success_is_not_a_refusal():
         {"reason": "False Positive"},
         {"person": ""},
         {"person": "a\nb"},
+        {"person": "a\x85b"},
+        {"person": "a\u2028b"},
+        {"person": "a\u202eb"},
         {"note": "x" * 501},
         {"note": "a\x00"},
         {"status": "Closed"},

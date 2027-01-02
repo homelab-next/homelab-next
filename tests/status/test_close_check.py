@@ -9,6 +9,7 @@ import json
 import pytest
 
 from homelabnext.case_alerts import SCHEMA
+from homelabnext.state import StateStore
 from homelabnext.status import cli, close_check
 from homelabnext.status.model import iso
 
@@ -132,3 +133,34 @@ def test_no_audit_is_not_green_and_the_command_is_wired(tmp_path, capsys):
     assert cli.main(["close-check", *args[:2], "--audit", str(tmp_path / "none")],
                     clock=lambda: NOW) == 100  # fmt: skip
     assert run([*args, "--days", "40"]) == 2
+
+
+def test_with_a_ledger_a_refused_run_explains_no_change_and_unreadable_is_not_green(tmp_path):
+    args = files(tmp_path, [(7, NOW - 100)], [(7, NOW - 103)])
+    ledger = tmp_path / "closed.json"
+    # missing while the audit already has a run is CannotMeasure, never green
+    assert run([*args, "--ledger", str(ledger)]) == 100
+    # an empty ledger (the handler refused the press) cannot explain away somebody else's change
+    StateStore(ledger).put("other", {"alert_id": "8", "at": NOW - 103, "outcome": "closed"})
+    assert run([*args, "--ledger", str(ledger)]) == 1
+    # out-of-window row for the same alert does not explain the run either
+    StateStore(ledger).put("old", {"alert_id": "7", "at": NOW - 3600, "outcome": "closed"})
+    assert run([*args, "--ledger", str(ledger)]) == 1
+    for outcome in ("closed", "unsure", "asking"):
+        StateStore(ledger).put("hit", {"alert_id": "7", "at": NOW - 104, "outcome": outcome})
+        assert run([*args, "--ledger", str(ledger)]) == 0
+    # corrupt or non-file ledger is CannotMeasure
+    assert run([*args, "--ledger", str(tmp_path)]) == 100
+    ledger.write_text("{half", encoding="utf-8")
+    assert run([*args, "--ledger", str(ledger)]) == 100
+    # a ledger that does not exist yet while the audit has no alert.close run at all is fine
+    for sub, changes, expected in (("quiet", [], 0), ("bad", [(7, NOW - 100)], 1)):
+        (tmp_path / sub).mkdir()
+        no_runs = files(tmp_path / sub, changes)
+        assert run([*no_runs, "--ledger", str(tmp_path / "not-yet.json")]) == expected
+
+
+def test_the_window_counts_back_from_when_the_record_was_made(tmp_path):
+    # made 10 minutes before now: a change 24h + 5m before now is inside 1 day before generated_at
+    args = files(tmp_path, [(7, NOW - 86400 - 300)], made=NOW - 600)
+    assert run([*args, "--days", "1"]) == 1
