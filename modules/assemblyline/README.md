@@ -75,7 +75,9 @@ which run beside the compose project, and the disk is this module's own choice: 
 * **Triage log** (off unless `assemblyline_triage_log_path` is set). The results timer also appends one line per
   submission first seen running and one when it is finished:
   `{"hnx_triage": {sha12, sid, score, verdict, submitted_utc, completed_utc, running, account}}`. `account` is the
-  submitter if `assemblyline_triage_log_accounts` names it, else `other`. A finished line may also carry `sandbox` (below). A submission with a field of the wrong form
+  submitter if `assemblyline_triage_log_accounts` names it, else `other`. Submissions from accounts named in
+  `assemblyline_triage_log_skip_accounts` get no line in the triage log, though their results summaries are still
+  written. A finished line may also carry `sandbox` (below). A submission with a field of the wrong form
   gets no line and is counted in the run's summary; no file name, address or other text of the appliance is written.
   At most 50 lines a run; the rest wait for the next. File mode 0640, rotated by logrotate (7 files; the guest needs
   the `logrotate` package). The state (`<data root>/triage-log-state.json`) may be lost: lines of the look-back window

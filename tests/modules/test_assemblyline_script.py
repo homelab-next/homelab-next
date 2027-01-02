@@ -1045,3 +1045,108 @@ def test_a_malicious_submission_stays_malicious_with_the_mark(triage, box):
 )
 def test_an_opened_count_that_cannot_be_is_refused(bad):
     assert not load_script().sandbox_ok(bad)
+
+
+# ---------------------------------------------------------------- skipped accounts
+def test_a_skipped_account_gets_no_triage_line_but_keeps_its_summary(triage, box):
+    tmp, cfg, _ = box
+    go, lines, _, state = triage
+    cfg["triage_log"]["skip_accounts"] = ["feeder"]
+    (tmp / "export.json").write_text(json.dumps(cfg))
+    r = go(running=[live(1, submitter="feeder"), live(2, submitter="alice")])
+    assert r.stdout == "results: 0 written, 0 already present, 0 dropped\n"
+    assert r.stderr == ""
+    assert [(x["sid"], x["running"], x["account"]) for x in lines()] == [(sid_of(2), True, "alice")]
+    assert json.loads(state.read_text()) == {"form": 2, "running": [sid_of(2)], "finished": []}
+    r = go(finished=[done(1, submitter="feeder"), done(2, submitter="alice")])
+    assert r.stdout == "results: 2 written, 0 already present, 0 dropped\n"
+    assert r.stderr == ""
+    assert [(x["sid"], x["running"], x["account"]) for x in lines()] == [
+        (sid_of(2), True, "alice"),
+        (sid_of(2), False, "alice"),
+    ]
+    assert json.loads(state.read_text()) == {"form": 2, "running": [], "finished": [sid_of(2)]}
+    out = Path(cfg["results_dir"])
+    assert sorted(p.name for p in out.glob("*.json")) == [
+        f"{sid_of(1)}.json",
+        f"{sid_of(2)}.json",
+    ]
+    # already summarized and skipped: the sandbox is not asked again
+    go(finished=[done(1, submitter="feeder"), done(2, submitter="alice")])
+    assert sandbox_asks(tmp) == 1
+    assert "-e HNX_SKIP_ACCOUNTS" in (tmp / "docker.log").read_text()
+
+
+def test_a_config_without_skip_accounts_behaves_as_before(triage, box):
+    tmp, _, _ = box
+    go, lines, _, state = triage
+    assert "skip_accounts" not in json.loads((tmp / "export.json").read_text())["triage_log"]
+    r = go(running=[live(1, submitter="alice")])
+    assert r.stdout == "results: 0 written, 0 already present, 0 dropped\n" and r.stderr == ""
+    r = go(finished=[done(1, submitter="alice"), done(2, submitter="carol")])
+    assert r.stdout == "results: 2 written, 0 already present, 0 dropped\n" and r.stderr == ""
+    assert [(x["sid"], x["running"], x["account"]) for x in lines()] == [
+        (sid_of(1), True, "alice"),
+        (sid_of(1), False, "alice"),
+        (sid_of(2), False, "other"),
+    ]
+    assert json.loads(state.read_text()) == {
+        "form": 2,
+        "running": [],
+        "finished": [sid_of(1), sid_of(2)],
+    }
+
+
+def test_query_running_receives_skip_accounts_and_skips_them_before_the_limit(
+    monkeypatch, capsys, tmp_path
+):
+    script = load_script()
+    seen = []
+
+    def fake(compose, code, env, quiet=False):
+        seen.append((code, dict(env)))
+        return iter(())
+
+    monkeypatch.setattr(script, "stream", fake)
+    cfg = {
+        "compose": "c",
+        "verdict": VERDICT,
+        "triage_log": {
+            "path": str(tmp_path / "triage.log"),
+            "state_file": str(tmp_path / "state.json"),
+            "accounts": ["alice"],
+            "skip_accounts": ["feeder"],
+        },
+    }
+    script.triage_run(cfg, [])
+    assert seen[0][0] == script.QUERY_RUNNING
+    assert json.loads(seen[0][1]["HNX_SKIP_ACCOUNTS"]) == ["feeder"]
+
+    subs = [
+        {
+            "sid": sid_of(n),
+            "files": [{"sha256": SHA}],
+            "max_score": 5,
+            "times": {"submitted": "s"},
+            "params": {"submitter": "feeder" if n < 60 else "alice"},
+        }
+        for n in range(120)
+    ]
+
+    class Submissions:
+        def stream_search(self, query, fl=None, as_obj=True, item_buffer_size=200):
+            yield from subs
+
+    forge = types.SimpleNamespace(
+        get_datastore=lambda: types.SimpleNamespace(submission=Submissions())
+    )
+    common = types.ModuleType("assemblyline.common")
+    common.forge = forge
+    monkeypatch.setitem(sys.modules, "assemblyline", types.ModuleType("assemblyline"))
+    monkeypatch.setitem(sys.modules, "assemblyline.common", common)
+    monkeypatch.setenv("HNX_SKIP", json.dumps([sid_of(60)]))
+    monkeypatch.setenv("HNX_SKIP_ACCOUNTS", json.dumps(["feeder"]))
+    exec(compile(script.QUERY_RUNNING, "QUERY_RUNNING", "exec"), {})
+    rows = [json.loads(ln) for ln in capsys.readouterr().out.splitlines()]
+    assert [r["sid"] for r in rows] == [sid_of(n) for n in range(61, 111)]
+    assert all(r["submitter"] == "alice" for r in rows)

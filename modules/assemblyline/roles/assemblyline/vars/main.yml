@@ -113,6 +113,7 @@ assemblyline_export_cfg:
     path: "{{ assemblyline_triage_log_path }}"
     state_file: "{{ assemblyline_data_root }}/triage-log-state.json"
     accounts: "{{ assemblyline_triage_log_accounts }}"
+    skip_accounts: "{{ assemblyline_triage_log_skip_accounts }}"
 # The filestore's image and the names its container reads its root account from: the product defines
 # them (they are not settings of this module), so they sit in this one file. Upstream publishes only a
 # moving latest tag, which compose_app refuses: the digest is the pin and the tag is a label.
