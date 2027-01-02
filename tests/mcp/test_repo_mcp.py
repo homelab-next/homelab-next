@@ -899,3 +899,156 @@ def test_a_log_that_cannot_be_written_does_not_break_the_call(served, monkeypatc
     monkeypatch.setattr(sys, "stderr", Closed())
     err, out = tool(srv, "md_section", {"path": "notes.md", "heading": "nope"})
     assert err and out.startswith("no heading")
+
+
+# ---------------------------------------------------------------- YAML registers
+
+REGISTER = """\
+# Invented register for testing
+items:
+  - id: RB-001
+    title: first entry
+    # note inside RB-001
+
+    owner: team-a
+  # header comment for RB-002
+  - title: id on a later line
+    meta:
+      id: INNER-MAP-ONLY
+    id: RB-002  # trailing comment
+    steps:
+      - id: ST-10
+        run: check status
+      - name: unnamed step
+        checks:
+          - id: CK-1
+            ok: true
+  - id: 'RB-003' # single quoted
+    notes: |
+      text inside literal block
+      - id: FAKE-1
+      id: ALSO-FAKE
+    extra: >-2 # folded with indent digit
+      - id: FAKE-2
+  - id: "RB-004" # double quoted
+    summary: last entry in file
+"""
+
+
+def commit_file(repo, served, rel, text, **over):
+    target = repo / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", f"add {rel}")
+    return served(**over)
+
+
+def test_yaml_section_finds_entries_by_id_forms_nesting_and_blocks(repo, served):
+    srv = commit_file(repo, served, "docs/reg.yml", REGISTER)
+    # id on the dash line; comment and blank lines stay inside; comment before next excluded
+    err, out = tool(srv, "md_section", {"path": "docs/reg.yml", "heading": "rb-001"})
+    assert not err
+    assert (out["heading"], out["level"], out["start_line"], out["end_line"]) == ("RB-001", 1, 3, 7)
+    assert out["next_offset"] is None
+    assert "# note inside RB-001" in out["content"] and "owner: team-a" in out["content"]
+    assert "# header comment for RB-002" not in out["content"]
+
+    # id on a later line with trailing comment; nested mapping id does not leak to outer
+    err, out = tool(srv, "md_section", {"path": "docs/reg.yml", "heading": "id: RB-002"})
+    assert not err and out["heading"] == "RB-002" and out["level"] == 1
+    assert "id: INNER-MAP-ONLY" in out["content"] and "id: ST-10" in out["content"]
+    assert tool(srv, "md_section", {"path": "docs/reg.yml", "heading": "INNER-MAP-ONLY"})[0]
+
+    # nested entries can be asked for directly, with level = 1 + enclosing entries
+    err, out = tool(srv, "md_section", {"path": "docs/reg.yml", "heading": "ST-10"})
+    assert not err and (out["heading"], out["level"]) == ("ST-10", 2)
+    assert out["content"] == "      - id: ST-10\n        run: check status\n"
+    err, out = tool(srv, "md_section", {"path": "docs/reg.yml", "heading": "CK-1"})
+    assert not err and (out["heading"], out["level"]) == ("CK-1", 3)
+
+    # single-quoted id with comment, and block scalars hiding false "- id:" lines
+    err, out = tool(srv, "md_section", {"path": "docs/reg.yml", "heading": "RB-003"})
+    assert not err and out["heading"] == "RB-003"
+    assert "- id: FAKE-1" in out["content"] and "- id: FAKE-2" in out["content"]
+    for fake in ("FAKE-1", "FAKE-2", "ALSO-FAKE"):
+        assert tool(srv, "md_section", {"path": "docs/reg.yml", "heading": fake})[0] is True
+
+    # double-quoted id on the last entry of the file
+    err, out = tool(srv, "md_section", {"path": "docs/reg.yml", "heading": "RB-004"})
+    assert not err and out["heading"] == "RB-004" and out["next_offset"] is None
+    assert out["content"] == '  - id: "RB-004" # double quoted\n    summary: last entry in file\n'
+
+
+def test_yaml_section_id_plus_words_duplicates_and_paging(repo, served):
+    dup = (
+        "items:\n"
+        "  - id: OP-10\n"
+        "    title: first op\n"
+        "  - id: OP-20\n"
+        "    title: second op\n"
+        "    body: " + "w" * 40 + "\n"
+        "  - id: OP-10\n"
+        "    title: duplicate op\n"
+    )
+    srv = commit_file(repo, served, "docs/dup.yaml", dup, read_max_bytes=30)
+
+    # id followed by space, colon or comma matches; hyphen suffix does not
+    for asked in ("OP-20 restart guest", "OP-20: restart", "OP-20, restart", "id: op-20 note"):
+        err, out = tool(srv, "md_section", {"path": "docs/dup.yaml", "heading": asked})
+        assert not err and out["heading"] == "OP-20"
+        assert out["next_offset"] is not None  # truncated by read_max_bytes
+    assert tool(srv, "md_section", {"path": "docs/dup.yaml", "heading": "OP-20-extra"})[0] is True
+
+    # two equal ids return the same ambiguous shape as Markdown headings
+    err, out = tool(srv, "md_section", {"path": "docs/dup.yaml", "heading": "OP-10"})
+    assert not err and out["ambiguous"] is True and "content" not in out
+    assert out["candidates"] == [
+        {"line": 2, "level": 1, "heading": "OP-10"},
+        {"line": 7, "level": 1, "heading": "OP-10"},
+    ]
+
+
+def test_yaml_section_refusals_near_ids_and_no_id_files(repo, served):
+    many = "items:\n" + "".join(f"  - id: KB-{i:03d}\n    title: item {i}\n" for i in range(1, 9))
+    many += "  - id: ZT-001\n    title: other\n"
+    srv = commit_file(repo, served, "docs/many.yml", many)
+
+    err, out = tool(srv, "md_section", {"path": "docs/many.yml", "heading": "KB-999"})
+    assert err and "\n" not in out and len(out) <= 400
+    assert "9 entries with an id" in out
+    assert "md_find" in out and "read_repo_file" in out and "offset" in out and "limit" in out
+    assert "KB-001, KB-002, KB-003, KB-004, KB-005" in out
+    assert "KB-006" not in out and "ZT-001" not in out
+
+    # no near ids when prefix matches nothing
+    err, out = tool(srv, "md_section", {"path": "docs/many.yml", "heading": "QQ-999"})
+    assert err and "\n" not in out and len(out) <= 400
+    assert "9 entries with an id" in out and "near:" not in out
+
+    # a YAML file without any id says so
+    srv = commit_file(repo, served, "docs/plain.yml", "version: 1\nflags:\n  - alpha\n  - beta\n")
+    err, out = tool(srv, "md_section", {"path": "docs/plain.yml", "heading": "KB-001"})
+    assert err and "\n" not in out and len(out) <= 400
+    assert "no entries with an id" in out and "md_find" in out and "read_repo_file" in out
+
+
+def test_yaml_section_large_register_is_fast_and_markdown_unchanged(repo, served):
+    big = "entries:\n" + "".join(
+        f"  - id: REC-{i:05d}\n    title: entry {i}\n    state: active\n" for i in range(20000)
+    )
+    srv = commit_file(repo, served, "docs/big.yml", big)
+    t0 = time.monotonic()
+    err, out = tool(srv, "md_section", {"path": "docs/big.yml", "heading": "REC-19999"})
+    elapsed = time.monotonic() - t0
+    assert not err and out["heading"] == "REC-19999" and elapsed < 1.0
+    assert out["content"] == "  - id: REC-19999\n    title: entry 19999\n    state: active\n"
+
+    # Markdown files still behave exactly as before
+    err, md = tool(srv, "md_section", {"path": "notes.md", "heading": "alpha"})
+    assert not err and md["content"] == "## Alpha\n\nalpha text\n\n### Deep\n\ndeep text\n\n"
+    assert (md["level"], md["start_line"], md["end_line"], md["next_offset"]) == (2, 5, 12, None)
+    err, bad = tool(srv, "md_section", {"path": "notes.md", "heading": "nope"})
+    assert err and bad == (
+        'no heading \'nope\' in notes.md; its headings: "Notes", "Alpha", "Deep", "Beta"'
+    )
