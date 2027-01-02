@@ -30,13 +30,16 @@ from .agent_runs import KINDS, RUN_ROUTE, _name, _problem_word, _took
 from .clocktime import LocalClock
 from .hud_words import esc
 from .model import parse_iso
+from .render import MenuEntry, menu_groups, menu_list_html
 
-__all__ = ["CSP", "ROWS", "StartPage", "steps_of"]
+__all__ = ["CSP", "PAGES", "ROWS", "StartPage", "steps_of"]
 
 #: the newest steps a working agent's card shows before it is opened
 ROWS = 4
 #: the choice of ``open`` that lists what the person dismissed
 DISMISSED = "dismissed"
+#: the choice of ``open`` that unfolds the menu of all pages
+PAGES = "pages"
 _RANK = {"alert": 0, "warning": 1}
 #: what is said of a card that was sent to and offers no send now
 _SENT = frozenset(
@@ -427,7 +430,7 @@ class StartPage:
             else '<p id="items" class="none">Nothing is wrong right now.</p>'
         )
         body = (
-            self._header(ctx, board, [_worst(f) for f in folds], len(marks), address)
+            self._header(doc, ctx, board, [_worst(f) for f in folds], len(marks), address)
             + f"<main>{self._said(ctx, shown, actor, address)}{listed}"
             + (self._dismissed(marks, actor, address) if actor else "")
             + f'<div class="start">{self._working(board, address)}'
@@ -466,8 +469,77 @@ class StartPage:
         newest = max((f[0].since for f in folds if _worst(f) == "alert"), default="")
         return L.Middle(level, said, newest)
 
+    def _view_select(self, view_id: str) -> Mapping[str, Any] | None:
+        for view in self.hud.views.get("menu") or ():
+            if view.get("id") == view_id:
+                return view.get("select")
+        return None
+
+    def _alerts_source(self, ctx: H.Ctx) -> str:
+        """The source of open security alerts, or empty when this site has none."""
+        views = self.hud.views
+        sec = [sid for sid, spec in ctx.specs.items() if dismiss.security(views, sid, spec)]
+        if not sec:
+            return ""
+        closer_specs = self.hud.closer.specs if self.hud.closer is not None else {}
+        for sid in sec:
+            spec = closer_specs.get(sid) or ctx.specs[sid]
+            if spec.mapping.get("builtin") == "case-alerts":
+                return sid
+        sources = views.get("sources") or {}
+        for sid in sec:
+            said = messages.entry_of(sources, sid, ctx.specs[sid]) or {}
+            if said.get("security") is True:
+                return sid
+        return sec[0]
+
+    def _top_links(
+        self,
+        doc: Mapping[str, Any],
+        ctx: H.Ctx,
+        groups: Sequence[tuple[str, list[MenuEntry]]],
+    ) -> str:
+        """Direct links in the top row from the menu (Overview, All modules) and open alerts."""
+        entries = [e for _grp, rows in groups for e in rows if e.kind == "panel" and e.href]
+        links: list[str] = []
+        main_id = str(doc.get("main") or "")
+        overviews = [e for e in entries if e.panel == "exceptions"]
+        overview = next(
+            (e for e in overviews if e.id in (main_id, "overview")),
+            overviews[0] if overviews else None,
+        )
+        if overview is not None:
+            links.append(f'<a class="home" href="{esc(overview.href)}">{esc(overview.title)}</a>')
+        grids = [e for e in entries if e.panel == "grid" and not self._view_select(e.id)]
+        modules = next(
+            (e for e in grids if e.id == "modules"),
+            grids[0] if grids else None,
+        )
+        if modules is not None:
+            links.append(f'<a class="home" href="{esc(modules.href)}">{esc(modules.title)}</a>')
+        if sid := self._alerts_source(ctx):
+            rows, _silent, _srcs = H.pick({"sources": [sid]}, ctx.obs, ctx.sources)
+            href = f"{H.LIST}?source={H._q(sid)}"
+            links.append(f'<a class="home" href="{esc(href)}">Open alerts ({len(rows)})</a>')
+        return "".join(links)
+
+    @staticmethod
+    def _pages_fold(doc: Mapping[str, Any], address: _Address) -> str:
+        """The fold holding every entry of the menu in its groups, kept open via the address."""
+        opened = PAGES in address.opened
+        href = esc(address.to(close=PAGES) if opened else address.to(open_=PAGES))
+        arrow = "\u25b4" if opened else "\u25be"
+        listed = menu_list_html(doc, live=True, private=True, panels=H.PANELS)
+        foot = f'<p class="pgfoot"><a href="{H.CLASSIC}">The old start page</a></p>'
+        return (
+            f'<details class="pages"{" open" if opened else ""}>'
+            f'<summary><a class="home" href="{href}">All pages {arrow}</a></summary>'
+            f'<div class="pgbox">{listed}{foot}</div></details>'
+        )
+
     def _header(
         self,
+        doc: Mapping[str, Any],
         ctx: H.Ctx,
         board: L.Board,
         levels: Sequence[str],
@@ -493,8 +565,11 @@ class StartPage:
         if ctx.waiting is not None:
             count = "?" if ctx.waiting_count is None else ctx.waiting_count
             approvals = f'<a class="home" href="/approvals">Approvals ({count})</a>'
+        groups = menu_groups(doc, live=True, private=True, panels=H.PANELS)
+        top = self._top_links(doc, ctx, groups)
+        fold = self._pages_fold(doc, address)
         return (
-            f'<header><h1>Lab</h1>{approvals}<a class="home" href="{H.ALL_PAGES}">All pages</a>'
+            f"<header><h1>Lab</h1>{approvals}{top}{fold}"
             f'<p class="counts">{"".join(chips)}</p>'
             f'<span class="clock">As of {board.clock.now_words(board.now)}</span></header>'
         )
@@ -855,6 +930,27 @@ _CSS = (
     L._CSS
     + AG.CSS
     + """
+header{position:relative}
+.home{max-width:100%;overflow-wrap:anywhere}
+.pages>summary{list-style:none;cursor:pointer}
+.pages>summary::-webkit-details-marker{display:none}
+.pages>summary>a{display:inline-block}
+.pgbox{position:absolute;top:100%;left:16px;right:16px;max-width:960px;z-index:20;
+background:var(--panel);border:1px solid #52525b;border-radius:10px;
+padding:14px 16px;box-shadow:0 12px 32px rgba(0,0,0,.65);
+max-height:75vh;overflow-y:auto}
+.pglist{columns:13rem;column-gap:20px}
+.pggroup{margin:0 0 12px}
+.pggroup h4{margin:0 0 4px;font-size:12px;text-transform:uppercase;letter-spacing:.05em;
+color:var(--mute);break-after:avoid}
+.pglist ul{list-style:none;margin:0;padding:0}
+.pglist li{break-inside:avoid}
+.pglist a,.pglist .off{display:block;padding:5px 6px;border-radius:6px;font-size:14px;
+text-decoration:none;overflow-wrap:anywhere}
+.pglist a:hover{background:var(--up)}
+.pglist .ext::after{content:" \\2197";color:var(--mute)}
+.pglist .off{color:var(--mute)}
+.pgfoot{margin:10px 0 0;padding-top:8px;border-top:1px solid var(--line);font-size:13px}
 .thread{display:none}
 .gray{color:var(--mute);font-weight:400;font-size:14px;text-decoration:underline dotted;padding:4px 0}
 #items{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;padding:0 10px 10px}
@@ -922,7 +1018,11 @@ grid-template-columns:clamp(330px,23vw,410px) minmax(0,1fr) clamp(300px,21vw,360
 .start{display:flex;flex-direction:column;align-items:stretch}
 .start .nowcol{order:0}.start .stage{order:1}.start .cards{order:2}}
 @media (max-width:700px){h1{font-size:18px}.clock{display:none}
-.said{flex:1 0 100%}}
+.said{flex:1 0 100%}
+header{gap:4px 12px;padding:8px 12px}.home{padding:6px 0}
+.pgbox{left:10px;right:10px;padding:10px 12px}.pglist{columns:1}}
+@media (pointer:coarse),(max-width:700px){
+.pglist a,.pglist .off,.pgfoot a{display:flex;align-items:center;min-height:44px;padding:8px 6px}}
 """
 )
 CSP = (
