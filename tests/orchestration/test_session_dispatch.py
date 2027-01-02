@@ -32,7 +32,9 @@ import stat
 import subprocess
 import sys
 import time
+import types
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -296,6 +298,106 @@ def test_a_failure_s_last_field_is_the_job_s_own_reason(rig, log, why):
     assert len(out["why"]) <= 220
     # the controller keeps the answer's end: the field stands last, whole
     assert r.stderr.endswith(f'"why": {json.dumps(out["why"])}}}\n') and len(out["why"]) + 12 < 300
+
+
+def _load_dispatch():
+    # compiled here, not imported from its path: an import leaves a __pycache__ in the role's files
+    mod = types.ModuleType("hnx_session_dispatch")
+    mod.__file__ = str(DISPATCH)
+    exec(compile(DISPATCH.read_text(), str(DISPATCH), "exec"), mod.__dict__)
+    return mod
+
+
+def test_a_failure_finds_its_cause_before_a_long_ordinary_tail(rig):
+    cause = "cve: ERROR -- 1 read(s) lost a part, so this run is incomplete"
+    closing = (
+        "hnx-cti-run: cve-real: step 1 failed with exit status 1; the steps after it did not run"
+    )
+    filler = "INFO GET https://example.test/item 200 OK\n" * 600  # > 16 KiB tail_bytes
+    rig.set("rc", "1")
+    rig.set("says", f"{cause}\n{filler}{closing}\n")
+    r = rig.run()
+    assert r.returncode == 1
+    out = json.loads(r.stderr)
+    assert cause not in out["log_tail"]
+    assert out["why"] == f"{cause} | {closing}"
+    assert len(out["why"]) <= 220
+
+
+def test_a_failure_keeps_two_causes_ahead_of_a_closing_sentence(rig):
+    first = "cve: ERROR -- feed timeout on part 1"
+    second = "cve: ERROR -- 1 read(s) lost a part, so this run is incomplete"
+    closing = (
+        "hnx-cti-run: cve-real: step 1 failed with exit status 1; the steps after it did not run"
+    )
+    rig.set("rc", "1")
+    rig.set("says", f"{first}\nINFO continuing\n{second}\n{closing}\n")
+    r = rig.run()
+    out = json.loads(r.stderr)
+    assert out["why"] == f"{first} | {second}"
+
+
+def test_a_failure_with_only_a_closing_sentence_keeps_it(rig):
+    closing = (
+        "hnx-cti-run: cve-real: step 1 failed with exit status 1; the steps after it did not run"
+    )
+    rig.set("rc", "1")
+    rig.set("says", f"INFO starting\n{closing}\n")
+    r = rig.run()
+    out = json.loads(r.stderr)
+    assert out["why"] == closing
+
+
+def test_a_failure_ignores_errors_from_an_earlier_run_before_the_offset(rig):
+    (rig.logs / "cti" / "fresh-real.log").write_text("ERROR from an earlier run\n")
+    rig.set("rc", "1")
+    rig.set("says", "INFO this run wrote no error\n")
+    r = rig.run()
+    out = json.loads(r.stderr)
+    assert out["why"] == "INFO this run wrote no error"
+    assert "earlier run" not in out["why"]
+
+
+def test_a_failure_scan_is_bounded_from_the_end_of_the_log(tmp_path):
+    mod = _load_dispatch()
+    log = tmp_path / "job.log"
+    filler = "INFO ordinary request line 200 OK\n" * 100
+    log.write_text("ERROR outside the scan bound\n" + filler)
+    with mock.patch.object(mod, "MAX_WHY_SCAN_BYTES", 1024):
+        assert mod.why_failed_from_log(str(log), 0) == "INFO ordinary request line 200 OK"
+        log.write_text(
+            "ERROR outside the scan bound\n"
+            + filler
+            + "ERROR inside the scan bound\n"
+            + "INFO trailing line\n" * 10
+        )
+        assert mod.why_failed_from_log(str(log), 0) == "ERROR inside the scan bound"
+
+
+def test_a_failure_scan_cuts_an_endless_line_while_reading(tmp_path):
+    mod = _load_dispatch()
+    log = tmp_path / "endless.log"
+    log.write_bytes(b"ERROR before endless\n" + b"x" * (200 << 10))
+    assert mod.why_failed_from_log(str(log), 0) == "ERROR before endless"
+    log.write_bytes(b"ValueError: " + b"x" * (200 << 10))
+    assert mod.why_failed_from_log(str(log), 0) == "ValueError: " + "x" * 202 + "..."
+    log.write_bytes(b"a" * (mod.MAX_WHY_LINE_BYTES + 100) + b" ERROR past cut\nlast line\n")
+    assert mod.why_failed_from_log(str(log), 0) == "last line"
+
+
+def test_a_failure_falls_back_to_the_tail_when_the_log_cannot_be_scanned(tmp_path):
+    mod = _load_dispatch()
+    tail = "ERROR from tail\n"
+    missing = tmp_path / "missing.log"
+    assert mod.why_failed_from_log(str(missing), 0, tail) == "ERROR from tail"
+    log = tmp_path / "short.log"
+    log.write_text("ERROR in truncated file\n")
+    assert mod.why_failed_from_log(str(log), 1000, tail) == "ERROR from tail"
+    offset, ident = mod.log_mark(str(log))
+    rotated = tmp_path / "rotated.log"
+    rotated.write_text("ERROR in new file after rotation\n" + "INFO ok\n" * 10)
+    os.replace(rotated, log)
+    assert mod.why_failed_from_log(str(log), offset, tail, ident) == "ERROR from tail"
 
 
 def test_a_run_s_retries_share_its_run_id_and_each_runs(rig):

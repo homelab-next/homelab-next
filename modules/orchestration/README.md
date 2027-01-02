@@ -213,9 +213,10 @@ unit ends it removes the run file and answers one JSON object: `outcome` (`done`
 needs no polkit), and `log_tail`, the end (`orchestration_dispatch_tail_bytes`, 16 KiB) of what
 **this run** appended to the unit's log. Success is exit 0 and the answer on stdout; a failed unit
 is exit 1, the answer on stderr (the runner keeps stderr), and the unit's failed state is reset. Its
-last field is `why`: the last two lines of the log that name an error, else the last line, in 220
-characters, because the controller keeps only both ends of a failure as its reason. A job that
-fails without writing why to its log cannot be explained here. A
+last field is `why`: up to two error lines from what this run appended to the log (scanned up to
+32 MiB from the end, preferring real causes over a runner's closing step-status line, else the last
+line), in 220 characters, because the controller keeps only both ends of a failure as its reason. A
+job that fails without writing why to its log cannot be explained here. A
 cancel (the runner's SIGTERM to the session's group; any later signal is ignored) queues the stop
 with `systemctl stop --no-block` (so the runner's kill grace cannot cut it off), waits up to 4 s for
 it, resets a failed state, removes the run file and exits 143; a cancel while the session still
