@@ -202,7 +202,7 @@ def test_the_pins():
     ref = caddy["caddy_image"]
     assert ref.split("@")[0] == f"docker.io/library/caddy:{manifest['product']['version']}-alpine"
     assert ref.split("@")[1].startswith("sha256:") and len(ref.split("@")[1]) == 71
-    assert auth["caddy_auth_proxy_image"].split("@")[0].endswith(":v7.15.5-alpine")
+    assert auth["caddy_auth_proxy_image"].split("@")[0].endswith(":v7.15.6-alpine")
     assert caddy["caddy_lego_checksums_release"] == caddy["caddy_lego_version"]
     # the ACME client's pin equal to the secrets role's, and CI's Caddy equal to the product:
     # tools/tests/test_pin_consistency.py

@@ -15,7 +15,7 @@ address, VM id or secret value; those live only in the private overlay.
 |---|---|
 | Slot | `notify` (contract `conformance/protocols/notify.py`), stateless |
 | Adapter | the shared `homelabnext.conform.adapters.ntfy:make`, feature `fault-injection` |
-| Product | ntfy 2.35.0, `docker.io/binwiederhier/ntfy` pinned by tag and digest |
+| Product | ntfy 2.38.4, `docker.io/binwiederhier/ntfy` pinned by tag and digest |
 | Host role | `server`: kind `vm`, baseline `base`, footprint 1 vCPU, 512 MB, 4 GB |
 | Role | `ntfy` (role interface v1), a wrapper of the core `compose_app` |
 | Requires | `cap:secrets` (the credentials, read by name at deploy time); a site's edge for the public name |
@@ -27,8 +27,8 @@ address, VM id or secret value; those live only in the private overlay.
 `roles/ntfy` renders one `compose_app` service:
 
 - **The image** is `repository:tag@sha256:digest`. The pin was at least 14 days old when set
-  (ntfy 2.35.0, which also closes an anonymous publish into a protected topic through the Matrix
-  push gateway on SQLite, the database this module uses); `tools/pin_freshness.py` watches it
+  (ntfy 2.38.4, which also closes templates that could crash the server and web push endpoints that
+  made it send requests to any host); `tools/pin_freshness.py` watches it
   (`role:ntfy/ntfy_image`).
 - **Auth is deny-all** (`NTFY_AUTH_DEFAULT_ACCESS=deny-all`). Three accounts are provisioned from the
   environment at every start (ntfy's `auth-users`, `auth-access` and `auth-tokens`; ntfy deletes a
@@ -183,7 +183,7 @@ The overlay carries every real value ([selection](../../docs/modules/selection.m
    `slots.notify: [{provider: ntfy, instance: <instance>, placement: {server: <name>}}]`; every
    other required core slot is a provider or an incumbent (a slot cannot be both).
 3. **The registry row** (`lab/services.yml`): `registry/services.yml`'s `notify` row renamed to
-   the instance, `host` the guest's name, `version: "2.35.0"`, plus at most the lab's own
+   the instance, `host` the guest's name, `version: "2.38.4"`, plus at most the lab's own
    `standing`, `backup_job` and `scope`. `hnx modules check` compares them field by field.
 4. **The secrets**, by name, in the secret store: `ntfy/admin-password` (a password),
    `ntfy/admin-password-hash` (`ntfy user hash` of it), `ntfy/publisher-token`

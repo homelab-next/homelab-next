@@ -17,7 +17,7 @@ host, address, VM id or secret value; those live only in the private overlay.
 | Slot | `edge` (contract `conformance/protocols/edge.py`, extended suite), stateless, **privileged** (a trust root: always a conformance run and the human review tier) |
 | Adapter | the shared `homelabnext.conform.adapters.caddy:make` (a Caddy of its own on loopback, never the lab's) |
 | Product | Caddy 2.11.9, `docker.io/library/caddy:2.11.9-alpine` pinned by tag and digest |
-| Also runs | oauth2-proxy 7.15.5 (its `-alpine` image from quay.io, pinned by tag and digest); lego 5.6.0 (sha256 per architecture), the ACME client |
+| Also runs | oauth2-proxy 7.15.6 (its `-alpine` image from quay.io, pinned by tag and digest); lego 5.6.0 (sha256 per architecture), the ACME client |
 | Host role | `edge`: kind `vm`, guest capability `cap:edge`, baseline `base`, footprint 1 vCPU, 768 MB, 4 GB |
 | Roles | `caddy` and `caddy_auth_proxy` (role interface v1), each a wrapper of the core `compose_app` |
 | Requires | `cap:secrets` (every credential by name), `cap:idp` (the auth proxy signs users in there) |
@@ -250,7 +250,7 @@ Fictional names below (`example.internal`, documentation addresses).
        health: {kind: http, path: /ping, expect_status: 200}
        upstreams: [idp]
        owner: operator
-       version: "7.15.5"
+       version: "7.15.6"
        tls: none
        auth: own
      ```
@@ -334,9 +334,6 @@ Every MUST passes, and a strip removed from the configuration fails `spoofed-ide
 - **The front door's secret and the IdP client's secret** are read by reference from names
   outside the module's own secret namespace (the hub's and the realm's), so the manifest's `credentials` does not
   list them (a module lists only its own namespace).
-- **Newer releases exist but are younger than 14 days** at this pin: Caddy 2.11.8 and 2.11.9
-  (security fixes, mostly FastCGI and `client_auth` merging, neither used here) and oauth2-proxy
-  7.15.6 (dependency CVEs). `tools/pin_freshness.py` reports them once they pass the cooldown.
 - **Removal** exports first, takes both containers down, disables the renewal timer and deletes
   the credentials the secret store holds the source of (both env_files, the upstream TLS files,
   the DNS token). The certificate and its key, the ACME account and the export stay unless
