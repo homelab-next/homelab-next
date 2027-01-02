@@ -15,7 +15,7 @@ names a real host, address, VM id, zone or secret value; those live only in the 
 |---|---|
 | Slot | `dns` (contract `conformance/protocols/dns.py`), stateful, exported as zone files |
 | Adapter | `homelabnext.conform.adapters.dns_zone:make` (the zone contract over the admin API; with `portable: true` it also exports and imports the A, AAAA, CNAME and TXT records of one zone; an import removes the ones the export lacks, [conformance](../../docs/conformance.md)) |
-| Product | Technitium DNS Server 15.4.0, `docker.io/technitium/dns-server` pinned by tag and digest |
+| Product | Technitium DNS Server 15.6.2, `docker.io/technitium/dns-server` pinned by tag and digest |
 | Host role | `server`: kind `vm`, baseline `base`, footprint 1 vCPU, 1 GB, 8 GB |
 | Role | `technitium` (role interface v1), a wrapper of the core `compose_app` |
 | Requires | `cap:secrets` (the admin password, read by name at deploy time) |
@@ -26,9 +26,12 @@ names a real host, address, VM id, zone or secret value; those live only in the 
 
 `roles/technitium` renders one `compose_app` service:
 
-- **The image** is `repository:tag@sha256:digest`. 15.4.0 is the version the lab's existing server
-  runs, so the zones and settings load unchanged; the pin was published at least 14 days before it
-  was set. `tools/pin_freshness.py` watches it (`role:technitium/technitium_image`).
+- **The image** is `repository:tag@sha256:digest`, published at least 14 days before it was set.
+  15.5 closed several ways to plant false answers in the cache of a server that resolves from the
+  root servers. 15.6.2 opens the files of 15.4.0 unchanged, but writes its own `auth.config` (the
+  accounts), and 15.4.0 does not start on that one: **keep a copy of `config/auth.config` from
+  before the update**, going back needs it. `tools/pin_freshness.py` watches the pin
+  (`role:technitium/technitium_image`).
 - **The container** runs as `technitium_uid:technitium_gid` (61000, an id no account on the host
   has) with every capability dropped and `no-new-privileges`: Docker lets an unprivileged user
   bind port 53 inside the container, so nothing is added back (proved against the pinned image).
@@ -117,7 +120,7 @@ The overlay carries every real value ([selection](../../docs/modules/selection.m
 2. **The selection** (`lab/modules.yml`): `hosts.<name>: {guest: guest:<name>}`, and
    `slots.dns: [{provider: technitium, instance: <instance>, placement: {server: <name>}}]`.
 3. **The registry row** (`lab/services.yml`): `registry/services.yml`'s `dns` row renamed to the
-   instance, `host` the guest's name, `version: "15.4.0"`, plus at most the lab's own `standing`,
+   instance, `host` the guest's name, `version: "15.6.2"`, plus at most the lab's own `standing`,
    `backup_job` and `scope`.
 4. **The secret**, by name: `technitium/admin-password` (12 characters or more).
 5. **The role's variables** (the overlay's `group_vars/mod_technitium_server.yml`):

@@ -20,7 +20,7 @@ version: 0.1.0
 origin: {kind: in-tree}
 product:
   name: technitium
-  version: 15.4.0
+  version: 15.6.2
 licence:
   kind: open-source
   spdx: GPL-3.0-only

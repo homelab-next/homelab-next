@@ -18,7 +18,7 @@ argument_specs:
       technitium_image:
         type: str
         description: repository:tag@sha256:<digest> of the Technitium DNS Server image.
-        default: docker.io/technitium/dns-server:15.4.0@sha256:df7d90ef0f7b6fff6916d291a7022cd902290cc31c3141d4158b6c375a641b41
+        default: docker.io/technitium/dns-server:15.6.2@sha256:eb48ac5c135f4ab936b536f74f853d53e15ab39ef37fdbc9598a089b90d9f245
       technitium_bind:
         type: str
         description: The guest's own IPv4 address the ports are published on (never all interfaces).
@@ -153,7 +153,7 @@ argument_specs:
       technitium_image:
         type: str
         description: repository:tag@sha256:<digest> of the Technitium DNS Server image.
-        default: docker.io/technitium/dns-server:15.4.0@sha256:df7d90ef0f7b6fff6916d291a7022cd902290cc31c3141d4158b6c375a641b41
+        default: docker.io/technitium/dns-server:15.6.2@sha256:eb48ac5c135f4ab936b536f74f853d53e15ab39ef37fdbc9598a089b90d9f245
       technitium_bind:
         type: str
         description: The guest's own IPv4 address the ports are published on (never all interfaces).
@@ -291,7 +291,7 @@ argument_specs:
       technitium_image:
         type: str
         description: repository:tag@sha256:<digest> of the Technitium DNS Server image.
-        default: docker.io/technitium/dns-server:15.4.0@sha256:df7d90ef0f7b6fff6916d291a7022cd902290cc31c3141d4158b6c375a641b41
+        default: docker.io/technitium/dns-server:15.6.2@sha256:eb48ac5c135f4ab936b536f74f853d53e15ab39ef37fdbc9598a089b90d9f245
       technitium_bind:
         type: str
         description: The guest's own IPv4 address the ports are published on (never all interfaces).
@@ -410,7 +410,7 @@ argument_specs:
       technitium_image:
         type: str
         description: repository:tag@sha256:<digest> of the Technitium DNS Server image.
-        default: docker.io/technitium/dns-server:15.4.0@sha256:df7d90ef0f7b6fff6916d291a7022cd902290cc31c3141d4158b6c375a641b41
+        default: docker.io/technitium/dns-server:15.6.2@sha256:eb48ac5c135f4ab936b536f74f853d53e15ab39ef37fdbc9598a089b90d9f245
       technitium_bind:
         type: str
         description: The guest's own IPv4 address the ports are published on (never all interfaces).
@@ -529,7 +529,7 @@ argument_specs:
       technitium_image:
         type: str
         description: repository:tag@sha256:<digest> of the Technitium DNS Server image.
-        default: docker.io/technitium/dns-server:15.4.0@sha256:df7d90ef0f7b6fff6916d291a7022cd902290cc31c3141d4158b6c375a641b41
+        default: docker.io/technitium/dns-server:15.6.2@sha256:eb48ac5c135f4ab936b536f74f853d53e15ab39ef37fdbc9598a089b90d9f245
       technitium_bind:
         type: str
         description: The guest's own IPv4 address the ports are published on (never all interfaces).
@@ -652,7 +652,7 @@ argument_specs:
       technitium_image:
         type: str
         description: repository:tag@sha256:<digest> of the Technitium DNS Server image.
-        default: docker.io/technitium/dns-server:15.4.0@sha256:df7d90ef0f7b6fff6916d291a7022cd902290cc31c3141d4158b6c375a641b41
+        default: docker.io/technitium/dns-server:15.6.2@sha256:eb48ac5c135f4ab936b536f74f853d53e15ab39ef37fdbc9598a089b90d9f245
       technitium_bind:
         type: str
         description: The guest's own IPv4 address the ports are published on (never all interfaces).
@@ -779,7 +779,7 @@ argument_specs:
       technitium_image:
         type: str
         description: repository:tag@sha256:<digest> of the Technitium DNS Server image.
-        default: docker.io/technitium/dns-server:15.4.0@sha256:df7d90ef0f7b6fff6916d291a7022cd902290cc31c3141d4158b6c375a641b41
+        default: docker.io/technitium/dns-server:15.6.2@sha256:eb48ac5c135f4ab936b536f74f853d53e15ab39ef37fdbc9598a089b90d9f245
       technitium_bind:
         type: str
         description: The guest's own IPv4 address the ports are published on (never all interfaces).
