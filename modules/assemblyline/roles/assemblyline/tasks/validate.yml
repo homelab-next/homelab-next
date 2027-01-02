@@ -76,6 +76,8 @@
       - assemblyline_logrotate_dir is match(assemblyline_path_pattern)
       - assemblyline_triage_log_accounts is sequence and assemblyline_triage_log_accounts is not string
       - assemblyline_triage_log_accounts | reject('match', assemblyline_account_pattern) | list | length == 0
+      - assemblyline_triage_log_skip_accounts is sequence and assemblyline_triage_log_skip_accounts is not string
+      - assemblyline_triage_log_skip_accounts | reject('match', assemblyline_account_pattern) | list | length == 0
     fail_msg: >-
       assemblyline: a release like 4.8.0.stable4 whose five AssemblyLine images carry it, every image
       pinned as repository:tag@sha256:<digest>, the guest's IPv4 address to publish on (not all

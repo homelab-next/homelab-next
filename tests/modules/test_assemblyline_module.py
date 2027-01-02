@@ -631,6 +631,7 @@ def test_the_triage_log_and_its_rotation_exist_only_with_a_path(tmp_path):
         **extra,
         "assemblyline_triage_log_path": str(log),
         "assemblyline_triage_log_accounts": ["a"],
+        "assemblyline_triage_log_skip_accounts": ["b"],
     }
     rule = rotate / "hnx-assemblyline-triage-log"
     r = _ansible(tmp_path, tasks, on)
@@ -643,6 +644,7 @@ def test_the_triage_log_and_its_rotation_exist_only_with_a_path(tmp_path):
         "path": str(log),
         "state_file": str(tmp_path / "data" / "triage-log-state.json"),
         "accounts": ["a"],
+        "skip_accounts": ["b"],
     }
     again = _ansible(tmp_path, tasks, on)
     assert again.returncode == 0 and "changed=0 " in again.stdout, again.stdout[-2000:]
@@ -658,6 +660,8 @@ def test_the_triage_log_and_its_rotation_exist_only_with_a_path(tmp_path):
         {"assemblyline_triage_log_path": "relative/t.log"},
         {"assemblyline_triage_log_accounts": "alice"},
         {"assemblyline_triage_log_accounts": ["Alice"]},
+        {"assemblyline_triage_log_skip_accounts": "alice"},
+        {"assemblyline_triage_log_skip_accounts": ["Alice"]},
     ],
 )
 def test_the_validation_refuses_a_bad_triage_setting(tmp_path, bad):

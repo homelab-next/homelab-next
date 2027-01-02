@@ -74,20 +74,22 @@ for sub in ds.submission.stream_search(query, fl="*", as_obj=False):
 """
 
 # The triage log's running submissions not yet logged. stream_search takes no row limit: the loop
-# stops itself, and does not count a sid already logged, so later ones are reached.
+# stops itself, and does not count a sid already logged or a skipped account, so later ones are
+# reached.
 QUERY_RUNNING = r"""
 import json, os
 from assemblyline.common import forge
 ds = forge.get_datastore()
 query = "state:submitted AND times.submitted:[now-1d TO *]"
 skip = set(json.loads(os.environ["HNX_SKIP"]))
+skip_accounts = set(json.loads(os.environ.get("HNX_SKIP_ACCOUNTS", "[]")))
 rows = 0
 for sub in ds.submission.stream_search(query, fl="*", as_obj=False, item_buffer_size=50):
-    if sub.get("sid") in skip:
+    params = sub.get("params") or {}
+    if sub.get("sid") in skip or params.get("submitter") in skip_accounts:
         continue
     files = [f.get("sha256") for f in sub.get("files", []) if f.get("sha256")]
     times = sub.get("times", {})
-    params = sub.get("params", {})
     print(json.dumps({
         "sid": sub.get("sid"),
         "sha256": files[0] if files else "",
@@ -439,11 +441,17 @@ def triage_state(path: Path, say: bool = True) -> dict[str, list[str]]:
         return empty
 
 
+def triage_skip_accounts(cfg: dict) -> set[str]:
+    """Accounts whose submissions are left out of the triage log."""
+    return set(cfg["triage_log"].get("skip_accounts", []))
+
+
 def triage_log(
     cfg: dict, finished_rows: list[dict], running_rows: list[dict], state: dict[str, list[str]]
 ) -> tuple[int, int]:
     """Append the new lines, at most TRIAGE_MAX_LINES; returns (dropped, deferred to a later run)."""
     logged = {key: set(sids) for key, sids in state.items()}
+    skip_accounts = triage_skip_accounts(cfg)
     finished_now = {r["sid"] for r in finished_rows if isinstance(r.get("sid"), str)}
     lines: list[str] = []
     new: dict[str, list[str]] = {"running": [], "finished": []}
@@ -452,6 +460,9 @@ def triage_log(
     # running first: it is only true now, while a finished one stays in the look-back window
     for key, rows in (("running", running_rows), ("finished", finished_rows)):
         for row in rows:
+            submitter = row.get("submitter")
+            if isinstance(submitter, str) and submitter in skip_accounts:
+                continue
             sid = row.get("sid")
             if isinstance(sid, str):
                 if sid in logged[key] or sid in logged["finished"]:
@@ -496,8 +507,12 @@ def lines_to_write(cfg: dict, finished_rows: list[dict]) -> set[str]:
         done = set(triage_state(Path(cfg["triage_log"]["state_file"]), say=False)["finished"])
     except OSError:
         return set()  # triage_run fails on it, loudly
+    skip_accounts = triage_skip_accounts(cfg)
     sids = set()
     for row in finished_rows:
+        submitter = row.get("submitter")
+        if isinstance(submitter, str) and submitter in skip_accounts:
+            continue
         try:
             triage_line(row, False, cfg)  # one of a bad form never gets a line
         except BadField:
@@ -513,7 +528,10 @@ def triage_run(cfg: dict, finished_rows: list[dict]) -> tuple[int, int]:
     with open(f"{state_path}.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         state = triage_state(state_path)
-        env = {"HNX_SKIP": json.dumps(state["running"])}
+        env = {
+            "HNX_SKIP": json.dumps(state["running"]),
+            "HNX_SKIP_ACCOUNTS": json.dumps(sorted(triage_skip_accounts(cfg))),
+        }
         # quiet: a traceback from the appliance could quote what a submission holds
         running = list(stream(cfg["compose"], QUERY_RUNNING, env, quiet=True))
         return triage_log(cfg, finished_rows, running, state)

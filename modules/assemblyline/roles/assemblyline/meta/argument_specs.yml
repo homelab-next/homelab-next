@@ -234,6 +234,11 @@ argument_specs:
         elements: str
         description: Account names written as they are in the triage log; every other submitter is written as other.
         default: []
+      assemblyline_triage_log_skip_accounts: &idtriageskipaccounts
+        type: list
+        elements: str
+        description: Submitter account names whose submissions are left out of the triage log.
+        default: []
       assemblyline_logrotate_dir: &idlogrotate
         type: path
         description: Where the triage log's rotation rule is written.
@@ -346,6 +351,7 @@ argument_specs:
       assemblyline_verdict_malicious: *id042
       assemblyline_triage_log_path: *idtriagepath
       assemblyline_triage_log_accounts: *idtriageaccounts
+      assemblyline_triage_log_skip_accounts: *idtriageskipaccounts
       assemblyline_logrotate_dir: *idlogrotate
       assemblyline_unit_dir: *id043
       assemblyline_start: *id044
@@ -415,6 +421,7 @@ argument_specs:
       assemblyline_verdict_malicious: *id042
       assemblyline_triage_log_path: *idtriagepath
       assemblyline_triage_log_accounts: *idtriageaccounts
+      assemblyline_triage_log_skip_accounts: *idtriageskipaccounts
       assemblyline_logrotate_dir: *idlogrotate
       assemblyline_unit_dir: *id043
       assemblyline_start: *id044

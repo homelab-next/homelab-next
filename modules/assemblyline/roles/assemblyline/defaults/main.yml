@@ -115,6 +115,8 @@ assemblyline_triage_log_path: ""
 # the accounts named here appear verbatim in a line; every other account name becomes "other" (a submitter
 # that is not of an account name's form gets no line and is counted as dropped)
 assemblyline_triage_log_accounts: []
+# accounts whose submissions get no line in the triage log (their results summaries are still written)
+assemblyline_triage_log_skip_accounts: []
 # where the log's rotation rule is written (only an unprivileged test sets this)
 assemblyline_logrotate_dir: /etc/logrotate.d
 # the account that owns what ROOT executes as a unit: the export script, its configuration and the units
