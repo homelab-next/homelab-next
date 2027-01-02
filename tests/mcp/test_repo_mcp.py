@@ -309,11 +309,15 @@ def test_a_binary_file_is_refused(served):
 def test_outside_the_grants_and_missing_look_the_same(served):
     srv = served()
     outside = tool(srv, "read_repo_file", {"path": "secret.md"})
-    missing = tool(srv, "read_repo_file", {"path": "docs/none.md"})
-    assert outside[0] and missing[0]
+    missing = tool(srv, "read_repo_file", {"path": "docs/absent.md"})
+    near = tool(srv, "read_repo_file", {"path": "docs/none.md"})
+    assert outside[0] and missing[0] and near[0]
     assert outside[1] == "no such file in this caller's scope: secret.md"
     assert "secret.md" in outside[1] and "docs" not in outside[1]
-    assert missing[1] == "no such file in this caller's scope: docs/none.md"
+    assert missing[1] == "no such file in this caller's scope: docs/absent.md"
+    assert near[1] == (
+        "no such file in this caller's scope: docs/none.md; files with a like name: notes.md"
+    )
 
 
 @pytest.mark.parametrize(
@@ -1051,4 +1055,146 @@ def test_yaml_section_large_register_is_fast_and_markdown_unchanged(repo, served
     err, bad = tool(srv, "md_section", {"path": "notes.md", "heading": "nope"})
     assert err and bad == (
         'no heading \'nope\' in notes.md; its headings: "Notes", "Alpha", "Deep", "Beta"'
+    )
+
+
+# ---------------------------------------------------------------- missing file hints
+
+
+def test_missing_file_names_like_granted_files(repo, served):
+    for rel in (
+        "docs/one.md",
+        "docs/notes.md",
+        "docs/sub/notes.md",
+        "docs/none\x07.md",
+        *(f"docs/report-{i}.md" for i in range(1, 7)),
+    ):
+        target = repo / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("x\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "like files")
+    srv = served()
+
+    want = (
+        "no such file in this caller's scope: docs/none.md; "
+        "files with a like name: docs/one.md, docs/notes.md, docs/sub/notes.md, notes.md"
+    )
+    assert tool(srv, "read_repo_file", {"path": "docs/none.md"}) == (True, want)
+    assert tool(srv, "md_section", {"path": "docs/none.md", "heading": "x"}) == (True, want)
+    assert tool(srv, "md_find", {"path": "docs/none.md", "pattern": "x"}) == (True, want)
+
+    err, out = tool(srv, "read_repo_file", {"path": "docs/report.md"})
+    assert err and out == (
+        "no such file in this caller's scope: docs/report.md; files with a like name: "
+        "docs/report-1.md, docs/report-2.md, docs/report-3.md, "
+        "docs/report-4.md, docs/report-5.md"
+    )
+    assert tool(srv, "read_repo_file", {"path": "docs/absent.md"}) == (
+        True,
+        "no such file in this caller's scope: docs/absent.md",
+    )
+
+
+def test_missing_file_puts_same_base_name_in_another_folder_first(repo, served):
+    for rel in ("docs/sub/guide.md", "docs/guide.yml", "docs/guides.md"):
+        target = repo / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("g\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "same base")
+    srv = served()
+
+    err, out = tool(srv, "read_repo_file", {"path": "docs/guide.md"})
+    assert err and out == (
+        "no such file in this caller's scope: docs/guide.md; "
+        "files with a like name: docs/sub/guide.md, docs/guide.yml, docs/guides.md"
+    )
+
+
+def test_missing_file_refusal_stays_within_length_cap(repo, served):
+    long_dir = "docs/" + "d" * 140
+    for i in range(1, 6):
+        target = repo / f"{long_dir}/report-{i}.md"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("r\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "long names")
+    srv = served()
+
+    err, out = tool(srv, "read_repo_file", {"path": "docs/report.md"})
+    assert err and len(out) <= 600
+    assert out.startswith(
+        "no such file in this caller's scope: docs/report.md; files with a like name: "
+    )
+    assert f"{long_dir}/report-1.md" in out and f"{long_dir}/report-5.md" not in out
+
+
+def test_outside_grants_is_never_named_and_uses_same_refusal(tmp_path, repo, served):
+    (repo / "private").mkdir()
+    (repo / "private" / "budget.md").write_text("hidden\n")
+    (repo / "docs" / "budgets.md").write_text("shown\n")
+    (repo / "docs" / "link-budget.md").symlink_to("../private/budget.md")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "secrecy")
+    srv = served()
+
+    err_out, out_outside = tool(srv, "read_repo_file", {"path": "private/budget.md"})
+    err_miss, out_missing = tool(srv, "read_repo_file", {"path": "docs/budget.md"})
+    assert err_out and err_miss
+    assert out_outside == (
+        "no such file in this caller's scope: private/budget.md; "
+        "files with a like name: docs/budgets.md"
+    )
+    assert out_missing == (
+        "no such file in this caller's scope: docs/budget.md; "
+        "files with a like name: docs/budgets.md"
+    )
+    assert "link-budget" not in out_outside and "link-budget" not in out_missing
+
+    err, out = tool(srv, "read_repo_file", {"path": "docs/secre.md"})
+    assert err and out == "no such file in this caller's scope: docs/secre.md"
+
+    s = settings_for(tmp_path, repo)
+    narrow = Srv(s, RepoReader(s, lookup=lambda p, loc: 4343, user_of={4343: "reader"}.get))
+    try:
+        for path in ("notes.md", "docs/none.md", "private/budget.md"):
+            assert tool(narrow, "read_repo_file", {"path": path}) == (
+                True,
+                f"no such file in this caller's scope: {path}",
+            )
+    finally:
+        narrow.close()
+
+
+def test_failing_listing_gives_plain_refusal(tmp_path, repo, monkeypatch):
+    s = settings_for(tmp_path, repo)
+    reader = RepoReader(s, lookup=lambda p, loc: ME, user_of=USERS.get)
+    real_git = reader._git
+
+    def fail_list(*args):
+        if args[:2] == ("ls-tree", "-r"):
+            return subprocess.CompletedProcess(args, 1, b"", b"boom")
+        return real_git(*args)
+
+    monkeypatch.setattr(reader, "_git", fail_list)
+    srv = Srv(s, reader)
+    try:
+        for path in ("docs/none.md", "other/notes.md"):
+            err, out = tool(srv, "read_repo_file", {"path": path})
+            assert err and out == f"no such file in this caller's scope: {path}"
+    finally:
+        srv.close()
+
+
+def test_object_without_caller_keeps_nosuchfile_and_plain_text(tmp_path, repo):
+    reader = RepoReader(settings_for(tmp_path, repo))
+    head = reader.head()
+    with pytest.raises(repo_mcp.NoSuchFile) as exc:
+        reader._object(head, "docs/none.md")
+    assert str(exc.value) == "no such file in this caller's scope: docs/none.md"
+    with pytest.raises(repo_mcp.NoSuchFile) as exc:
+        reader._blob(reader.s.callers[0], head, "docs/none.md")
+    assert str(exc.value) == (
+        "no such file in this caller's scope: docs/none.md; files with a like name: notes.md"
     )
