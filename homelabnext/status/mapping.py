@@ -910,7 +910,7 @@ def case_alerts(payload: Any, mapping: Mapping[str, Any], now: float) -> list[Dr
                 Draft(
                     item=clean_item(str(a["id"]), "alert"),
                     state=_CASE_STATES.get(str(a["severity"]), "unknown"),
-                    summary=clean_summary(", ".join(said)),
+                    summary=clean_summary(f"Alert {a['id']}: {', '.join(said)}"),
                     details=details,
                 )
             )

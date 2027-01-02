@@ -110,7 +110,7 @@ def test_one_item_for_each_alert_with_its_id_and_digest():
     assert a.details["title"] == "invented alert 8"
     assert a.details["digest"] == out["alerts"][0]["digest"]
     assert a.details["in_case"] is False and b.details["in_case"] is True
-    assert a.summary == "New, customer example, 0 changes, not in a case"
+    assert a.summary == f"Alert {a.item}: New, customer example, 0 changes, not in a case"
 
 
 @pytest.mark.parametrize("change", [{"schema": "x"}, {"alerts": [{}]}, {"valid_until": "soon"}])
