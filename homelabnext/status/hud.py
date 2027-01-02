@@ -31,6 +31,7 @@ the trains of running jobs (running work is a text list), and "why it matters" l
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import re
 import sys
@@ -316,6 +317,7 @@ class Ctx:
     can_send: bool = False  # the sender is there
     _series: dict[str, list[tuple[int, float]]] = field(default_factory=dict)
     _normals: dict[str, tuple[float, float]] = field(default_factory=dict)
+    _shared_items: set[tuple[str, str]] = field(default_factory=set)
 
     def __post_init__(self) -> None:
         # the hub calls a source without one good read "unknown"; a probe that only ever failed is
@@ -328,6 +330,7 @@ class Ctx:
         self.criteria = self.names.criteria()
         broken = self.names.broken()
         self.seats = self.names.seats()
+        counts: dict[tuple[str, str], int] = {}
         for row in self.obs:
             sid = row.get("source", "")
             if sid not in limits:
@@ -348,6 +351,15 @@ class Ctx:
             if title := (self.details.get(r.key) or {}).get("title"):
                 r = replace(r, name=W.heading(self.names.text(str(title))))  # the item is an id
             self.readings[r.key] = r
+            pair = (r.source, r.item)
+            counts[pair] = counts.get(pair, 0) + 1
+        self._shared_items = {pair for pair, n in counts.items() if n > 1}
+
+    def reading_href(self, r: Reading) -> str:
+        if (r.source, r.item) in self._shared_items:
+            mod = _module_of(r)
+            return f"{LIST}?source={_q(r.source)}&module={_q(mod)}&item={_q(r.item)}"
+        return reading_href(r)
 
     def with_sends(self, rows: Sequence[Item]) -> list[Item]:
         """The cards with what :attr:`sent` says of their agents now."""
@@ -359,10 +371,13 @@ class Ctx:
 
     def agent_of(self, key: str) -> str:
         """The agent named for the source of ``key`` (a reading's key, or a source's id)."""
-        return str(self.source_words(key.split("/", 1)[0]).get("agent") or "")
+        raw = self.source_words(key.split("/", 1)[0]).get("agent")
+        return raw if isinstance(raw, str) else ""
 
     def source_words(self, sid: str) -> Mapping[str, Any]:
-        return (self.words.get("sources") or {}).get(sid) or {}
+        sources = self.words.get("sources") if isinstance(self.words, Mapping) else None
+        entry = sources.get(sid) if isinstance(sources, Mapping) else None
+        return entry if isinstance(entry, Mapping) else {}
 
     def who(self, sid: str, item: str = "") -> str:
         """Who of the lab takes a reading that is not OK: the seat of the check, else of its
@@ -509,6 +524,10 @@ _FACT_ID = {word: key for key, word in FACT_WORDS.items()}
 NOT_REPORTED = "This is no longer reported: it was dealt with, or it has another name now."
 
 
+def _module_of(r: Reading) -> str:
+    return r.key[len(r.source) + 1 : len(r.key) - len(r.item) - 1]
+
+
 def reading_href(r: Reading) -> str:
     """The page of one reading: what, when, where, what to do."""
     return f"{LIST}?source={_q(r.source)}&item={_q(r.item)}"
@@ -535,15 +554,17 @@ def _send_words(sent: Any) -> str:
     return "Send an agent again" if sent.after else "Send an agent"
 
 
-def _step_link(r: Reading, sent: Any) -> str:
+def _step_link(r: Reading, sent: Any, href: str = "") -> str:
     """The way to the confirm step of "Send an agent": opening it sends nothing."""
-    return f'<a class="btn" href="{esc(reading_href(r))}&amp;send=1">{_send_words(sent)}</a>'
+    target = href or reading_href(r)
+    return f'<a class="btn" href="{esc(target)}&amp;send=1">{_send_words(sent)}</a>'
 
 
 def step_link(i: Item, ctx: Ctx, sent: Any) -> str:
     """:func:`_step_link` for a card of any kind."""
     if i.kind == "status":
-        return _step_link(ctx.readings[i.key], sent)
+        r = ctx.readings[i.key]
+        return _step_link(r, sent, ctx.reading_href(r))
     opens = i.of[0] if i.kind == "source" else "1"
     href = f"{LIST}?card={i.id}&send={_q(opens)}"
     return f'<a class="btn" href="{esc(href)}">{_send_words(sent)}</a>'
@@ -919,6 +940,8 @@ def card_send(ctx: Ctx, i: Item) -> tuple[Any, str]:
     sents = [s for s in map(ctx.sent, i.of) if s is not None]
     if unread := next((s for s in sents if s.state == "unreadable"), None):
         return Sent("unreadable", unread.agent, UNREADABLE), ""
+    if held is None and sents and all(s.state == "offer" and s.said and not s.offer for s in sents):
+        return sents[0], ""
     too_many = sum(s.offer for s in sents) > dispatch.MAX_ITEMS
     return held, TOO_MANY if too_many and ctx.can_send else ""
 
@@ -1034,15 +1057,15 @@ def _said_once(ctx: Ctx, rows: list[Item]) -> list[Item]:
     for i in rows:
         spec = ctx.specs.get(i.key.split("/", 1)[0])
         kind = str(spec.mapping.get("builtin") or "") if spec is not None else ""
-        if i.kind == "status" and kind in _THINGS:
-            module = i.key.split("/", 2)[1]
+        if i.kind == "status" and kind in _THINGS and i.key in ctx.readings:
+            module = _module_of(ctx.readings[i.key])
             key = (_THINGS[kind], module, i.lane, i.who, i.state, i.sentence, "" if i.who else i.do)
             buckets.setdefault(key, []).append(i)
         else:
             out.append(i)
     for (things, module, lane, who, state, sentence, do), group in sorted(buckets.items()):
         group = _sorted(group)
-        named = [(i.key.split("/", 2)[0], i.key.split("/", 2)[2]) for i in group]
+        named = [(ctx.readings[i.key].source, ctx.readings[i.key].item) for i in group]
         names = list(dict.fromkeys(ctx.item_title(*n) or n[1] for n in named))
         if len(names) < 2:  # one thing, said by two sources, is still two readings
             out.extend(group)
@@ -1346,6 +1369,10 @@ class HudSite:
         if self.waiting is not None:
             count, notes = self.apart() if self.apart is not None else (self.waiting(), 0)
         now = self.clock()
+        words = self.views.get("words") or {}
+        if self.sender is not None and getattr(self.sender, "_views", None) is not None:
+            with contextlib.suppress(Exception):
+                words = {**words, "sources": self.sender.source_words()}
         return Ctx(
             [dict(o) for o in doc.get("observations", [])],
             [dict(s) for s in doc.get("sources", [])],
@@ -1354,7 +1381,7 @@ class HudSite:
             now,
             sources_href=listing,
             history=self.history,
-            words=self.views.get("words") or {},
+            words=words,
             names=self.names,
             details=self.details() if self.details is not None else {},
             waiting=W.waiting_words(count, notes) if self.waiting is not None else None,
@@ -1708,7 +1735,7 @@ class HudSite:
         r = ctx.readings.get(i.key) if i.kind == "status" else None
         if r is not None:
             when = " \u00b7 ".join(x for x in (ctx.when(r), ctx.where(r)) if x)
-            links.append(("details", reading_href(r)))
+            links.append(("details", ctx.reading_href(r)))
         red = i.lane == "now"
         return CardWords(
             when,
@@ -2002,15 +2029,26 @@ class HudSite:
         return "".join(out)
 
     def told(
-        self, doc: Mapping[str, Any], sid: str, item: str, user: str = ""
+        self,
+        doc: Mapping[str, Any],
+        sid: str,
+        item: str,
+        user: str = "",
+        module: str | None = None,
     ) -> tuple[Ctx, list[Told]]:
         """What the page of one reading says, for the phone app
         (:mod:`homelabnext.status.app`).  ``user``: who looks."""
         ctx = self._context(doc, user)
-        return ctx, self._told(ctx, self._menu(doc), sid, item)
+        return ctx, self._told(ctx, self._menu(doc), sid, item, module)
 
-    def _told(self, ctx: Ctx, menu, sid: str, item: str) -> list[Told]:
-        rows = [o for o in ctx.obs if o.get("source") == sid and o.get("item") == item]
+    def _told(self, ctx: Ctx, menu, sid: str, item: str, module: str | None = None) -> list[Told]:
+        rows = [
+            o
+            for o in ctx.obs
+            if o.get("source") == sid
+            and o.get("item") == item
+            and (module is None or str(o.get("module")) == module)
+        ]
         said = ctx.source_words(sid)
         out = []
         ctx.load_history([ctx.of(o).key for o in rows])
@@ -2051,7 +2089,7 @@ class HudSite:
             return ""
         out = self._sent_html(ctx, sent)
         if sent.offer and sender_of:
-            here = reading_href(r)
+            here = ctx.reading_href(r)
             opened = q.get("send") == "1"
             out += self._send_box(sent, r.key, sender_of, opened, here, f"{here}&send=1")
         return out
@@ -2070,8 +2108,13 @@ class HudSite:
         the form names, a reading, a source that cannot be read, or a card of several."""
         if not opened:
             return f'<p><a class="btn" href="{esc(opens)}">{_send_words(sent)}</a></p>'
-        token = self.sender.token(item, sent.occurrence, sender_of, sent.after)
-        carried = [("token", token), ("item", item), ("occurrence", sent.occurrence)]
+        token = self.sender.token(item, sent.occurrence, sender_of, sent.after, sent.goes)
+        carried = [
+            ("token", token),
+            ("item", item),
+            ("occurrence", sent.occurrence),
+            ("agent", sent.goes),
+        ]
         carried += [("after", sent.after)] if sent.after else []
         hidden = "".join(f'<input type="hidden" name="{n}" value="{esc(v)}">' for n, v in carried)
         before = f"<p>{esc(sent.said)}</p>" if sent.after else ""
@@ -2137,6 +2180,8 @@ class HudSite:
                     out.append(self._source_send(ctx, sid, q, sender_of, here))
         else:
             sent, why = card_send(ctx, card)
+            if sent is not None and sent.said and card.send is None:
+                out.append(f'<p role="status"><b>{esc(sent.said)}</b></p>')
             if sent is not None and card.kind == "group":
                 out.append(_found_html(self.sender.found(sent, ctx.now), ctx.now))
             if sender_of and sent is not None and sent.offer:
@@ -2186,9 +2231,16 @@ class HudSite:
         flash = self._flash(ctx, q)
         title = ctx.source_title(sid)
         back = f'<p><a href="{LIST}?source={_q(sid)}">everything from {esc(title)}</a></p>'
-        told = self._told(ctx, menu, sid, item)
+        told = self._told(ctx, menu, sid, item, q.get("module"))
         if not told:
-            gone = ctx.sent(f"{sid}/*/{item}") if ctx.sent else None
+            if ctx.sent:
+                gone = (
+                    ctx.sent(f"{sid}/{q['module']}/{item}")
+                    if "module" in q
+                    else ctx.sent(f"{sid}/{item}", gone=True)
+                )
+            else:
+                gone = None
             if gone is not None and gone.said:
                 flash += f'<p role="status"><b>{esc(gone.said)}</b></p>'
             return (
@@ -2264,7 +2316,7 @@ class HudSite:
             f'<details class="row"><summary><span class="rt">{esc(r.name)}</span> '
             f'{state_html(r.state)} <span class="rs">{esc(r.sentence)}</span>{head}</summary>'
             f'<div class="body">{limit}{normal}{trend}{body}'
-            f'<div><a href="{esc(reading_href(r))}">details</a></div>'
+            f'<div><a href="{esc(ctx.reading_href(r))}">details</a></div>'
             f"{self.closer.link(r.key) if self.closer else ''}"
             f"<div>Last read {esc(W.ago(now, r.observed_at))} ago</div>{about}"
             f"<div>Source <code>{esc(r.source)}</code></div></div></details>"

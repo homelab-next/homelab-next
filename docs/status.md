@@ -2479,8 +2479,9 @@ card and the page say so, to a person who may send.
 | several sources that cannot be read | the same, with each source | each source has its own button on that page; the card has none, because each may name another agent |
 
 No button, though something is wrong: the sender is off or its socket is missing; the sender's ledger
-or the item store cannot be read (said); an agent is on it; a request of the agent that was sent waits
-for an approval (that request is decided first); what became of the agent cannot be read.
+or the item store cannot be read (said); an agent is on it; an agent was sent to it within the hold
+time (the card says when another can be sent); a request of the agent that was sent waits for an
+approval (that request is decided first); what became of the agent cannot be read.
 
 **A second send.** When the job for this occurrence has ended and left the item with you (it needs
 your hands, or the agent gave up or failed), the button says **Send an agent again**, on a reading, a
@@ -2490,8 +2491,9 @@ for a person to press. An agent that no report was heard of for six hours reads 
 be followed too.
 
 **`POST /item/dispatch`** passes the door of every write ([ADR-0065](adr/0065-the-hub-gains-four-guarded-writes.md),
-`homelabnext.status.door`): the fields are `token`, `item`, `occurrence`, `note` and, for a second
-send, `after` (the run it follows, bound into the token like the others), and the person is the
+`homelabnext.status.door`): the fields are `token`, `item`, `occurrence`, `note` and, where the form
+names them, `agent` (who the confirm step showed) and `after` (the run a second send follows), bound
+into the token like the others, and the person is the
 signed-in name. The hub checks `after` against its own reading at the time of the press: a different
 or missing run id, or a job that has not ended, answers `changed` and sends nothing. The same form a
 second time goes on to the sender, which answers `already-sent`. For a card of several readings `item` is the card's id and `occurrence` a
@@ -2505,12 +2507,16 @@ script answers `303` to the reading, the source or the card with the sender's se
 sender's group (the file is `0640`) and never writes; the hub keeps nothing of its own, and shows a
 person's note nowhere. Who sent the agent is named; to that person it says "Sent by you". While the agent works the item stands under "The lab is on it". When it asks
 for an approval, needs your hands, or gave up or failed, it is back under "Needs you now". After a
-second send all of this, "What it found" too, speaks of the new run. "Solved"
-is said for a day, only when the reading itself is OK. A ledger that cannot be read is said so, and
+second send all of this, "What it found" too, speaks of the new run once confirmed. "Solved"
+is said for a day, only when the source was read after the send without an error and the reading
+itself is OK for the failure that agent was sent for. A ledger that cannot be read is said so on
+every card that could send, also while the sender is down, and
 no button is drawn. The ledger of a stopped sender is still read. When the waiting requests or the
-agent reports cannot be read, the page says so and the item is with you. A request that is approved
-and not yet run keeps the item with the lab. A request the agent filed after its job ended is not
-taken for this item; which job filed an earlier one is not known.
+agent reports cannot be read, or no source of reports is given, the page says so and the item is with
+you. A request that is approved and not yet run keeps the item with the lab until six hours pass
+without any sign of life from the run, its retries or its session. A request that names its run is
+matched by that run across retries; one that names none is matched by agent and time until the last
+run of the chain has ended.
 
 **What it found** (off by default: `status_hub_agent_answers_dir`, `--agent-answers DIR`). Under that
 sentence the page of the item, on the website and in the phone app, shows what the agent wrote down in
@@ -2571,9 +2577,11 @@ exists, `agent`, `run_id`, `sent_by`, `sent_at`. `homelabnext.status.dispatch.se
 | `cap`, `queue-full`, `refused`, `broker-down` | false | nothing was queued |
 | `sender-away` | false | the sender's socket could not be connected to: nothing left the hub |
 | `unconfirmed`, `sender-down` | false | not known; trying again makes no second job |
+| `unrecorded` | false | the job was given to the agent, but could not be written down; trying again makes no second job |
 | `bad-request`, `not-allowed`, `state-unreadable` | false | nothing was sent |
 
-**The job.** The agent is `words.sources.<source>.agent` of `views.yml`; no request can name one.
+**The job.** The agent is `words.sources.<source>.agent` of `views.yml`; a request that names another
+one is answered `changed` and sends nothing.
 The task holds the item's facts; everything a reading carried from outside stands inside the
 untrusted-data envelope (`homelabnext.agent.envelope`), the person's note outside it, marked as
 theirs. One job per item and occurrence (the idempotency key is their hash, and the sender keeps a
@@ -2614,8 +2622,9 @@ same steps. Nothing the earlier agent wrote goes into the task.
 `run_id` (null while unsure) and, where they apply, `job` (the job's key when it is not the row's),
 `after` and `after_at` (the run a second send followed and when that one was sent) and `earlier`
 (`[job key, time]` of the last hour's jobs whose rows later ones replaced, so that the hourly limit
-still counts them). A second send's row takes the place of the first. A send that is surely refused
-puts the earlier row back.
+still counts them). A second send keeps the earlier run id in the row until the new run is confirmed,
+and then takes the place of the first. A send that is surely refused puts the earlier row back, or
+clears an unconfirmed row for the same job. Rows older than 90 days are dropped at the next write.
 
 **One job for several readings.** The task holds each source's facts once, then one line per reading
 (name, state, since, summary) inside the untrusted-data envelope, as many as 4000 characters hold,
@@ -2648,8 +2657,10 @@ than `status_hub_sender_hold_s` (3600) ago gets no second agent, whatever its oc
 Set it longer than a job of these agents takes; where your controller limits one agent's run time, take that limit.
 
 **Coming back** (`homelabnext.status.dispatch.job_end`): from the agent
-reports, one of working, has asked for an approval since then (a waiting request of that agent;
-nothing ties a request to an item), needs your hands, gave up or failed. Solved only
+reports, one of working, has asked for an approval since then (a waiting request that names the run
+or one of its retries, or, when a request names none, one of that agent while the chain runs), needs
+your hands, gave up or failed; after six hours without any sign of life from the run, its retries or
+its session, it is no longer working. Solved only
 when the item's own reading is OK, or when a list-only source (`dispatch.lists_only`) no longer lists
 it (`reading_state="gone"`).
 

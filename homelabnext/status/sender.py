@@ -40,7 +40,7 @@ import re
 import socket
 import stat
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -53,12 +53,14 @@ from homelabnext.state import StateError, StateStore
 
 from .dispatch import (
     AFTER_KEY,
+    AGENT_KEY,
     GROUP_KEYS,
     MAX_ITEMS,
     MAX_NOTE,
     NEVER,
     REQUEST_KEYS,
     group_key,
+    in_window,
     occurrence_of,
     sent_key,
     source_occurrence,
@@ -81,6 +83,8 @@ DEFAULT_ACTION = "agent.job.submit"
 DEFAULT_MAX_PER_HOUR = 6
 #: an hour; a site sets it longer than a job of its agents takes
 DEFAULT_HOLD_S = 3600
+#: rows older than this are dropped from the ledger at the next write
+LEDGER_KEEP_S = 90 * 86400
 MAX_REQUEST_BYTES = 8192
 #: of a request for several readings
 MAX_GROUP_BYTES = 1 << 20
@@ -123,6 +127,8 @@ SAID = {
     "broker-down": "The service that takes jobs cannot be reached, nothing was sent.",
     "unconfirmed": "No clear answer came back, so it is not known whether the job was queued. "
     "Trying again will not make a second one.",
+    "unrecorded": "The job was given to the agent, but could not be written down. "
+    "Trying again will not make a second one.",
     "state-unreadable": "The hub's readings could not be read, nothing was sent.",
 }
 
@@ -142,6 +148,38 @@ def _log_safe(value: Any) -> str:
 def _job(key: str, row: Mapping[str, Any]) -> str:
     """The job of a ledger row.  A row of its own job, and one of an older release, names none."""
     return str(row.get("job") or key)
+
+
+def _prune(ledger: dict[str, Any], now: float, keep: Iterable[str] = ()) -> None:
+    """Drop rows older than :data:`LEDGER_KEEP_S`."""
+    protected = set(keep)
+    stale = [
+        k
+        for k, r in ledger.items()
+        if k not in protected
+        and isinstance(r, Mapping)
+        and isinstance(at := r.get("at"), int | float)
+        and not isinstance(at, bool)
+        and now - float(at) > LEDGER_KEEP_S
+    ]
+    for k in stale:
+        del ledger[k]
+
+
+def _restore_confirmed(old_row: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """The confirmed row that stood before an unconfirmed second send, or None."""
+    if old_row.get("run_id"):
+        return old_row
+    if isinstance(prev := old_row.get("prev"), Mapping) and prev.get("run_id"):
+        return prev
+    if prev_id := old_row.get("prev_run_id"):
+        clean = {
+            k: v
+            for k, v in old_row.items()
+            if k not in ("prev_run_id", "prev", "after", "after_at", "job")
+        }
+        return {**clean, "run_id": prev_id, "at": old_row.get("after_at", old_row["at"])}
+    return None
 
 
 def _answer(code: str, **more: Any) -> dict[str, Any]:
@@ -293,9 +331,9 @@ def _no_doubles(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return out
 
 
-def _request(raw: bytes) -> tuple[list[tuple[str, str]], str, str, str] | None:
-    """``([(item, occurrence), ...], person, note, after)`` of one request, or None for anything
-    else.  ``after`` is empty when the request has none."""
+def _request(raw: bytes) -> tuple[list[tuple[str, str]], str, str, str, str] | None:
+    """``([(item, occurrence), ...], person, note, after, agent)`` of one request, or None for
+    anything else.  ``after`` and ``agent`` are empty when the request has none."""
     if len(raw) > MAX_GROUP_BYTES:
         return None
     try:
@@ -308,6 +346,11 @@ def _request(raw: bytes) -> tuple[list[tuple[str, str]], str, str, str] | None:
     if AFTER_KEY in doc:
         after = doc.pop(AFTER_KEY)
         if not (isinstance(after, str) and _ITEM.fullmatch(after)):
+            return None
+    agent = ""
+    if AGENT_KEY in doc:
+        agent = doc.pop(AGENT_KEY)
+        if not (isinstance(agent, str) and _AGENT.fullmatch(agent)):
             return None
     if set(doc) == set(REQUEST_KEYS):
         if len(raw) > MAX_REQUEST_BYTES:
@@ -338,7 +381,7 @@ def _request(raw: bytes) -> tuple[list[tuple[str, str]], str, str, str] | None:
         out.append((item, occurrence))
     if len({item for item, _ in out}) != len(out):
         return None
-    return out, person, note, after
+    return out, person, note, after, agent
 
 
 def _is_source(item: str) -> bool:
@@ -521,21 +564,29 @@ class Sender:
             return _answer("bad-request")
         try:
             return self._send(*request)
-        except (StateError, OSError) as exc:
+        except (StateError, OSError, KeyError, TypeError, ValueError, AttributeError) as exc:
             _log.error("the sender could not read or write its own files: %s", _log_safe(exc))
             return _answer("state-unreadable")
 
     def _words(self) -> Mapping[str, Any]:
         """The site's words, read anew for each request."""
         doc = safe_load(self.views.read_text(encoding="utf-8"))
-        return doc.get("words") or {}
+        if doc is None:
+            return {}
+        if not isinstance(doc, Mapping):
+            raise TypeError("views is not a mapping")
+        words = doc.get("words") or {}
+        if not isinstance(words, Mapping):
+            raise TypeError("words is not a mapping")
+        return words
 
     def _read(
         self, pairs: Sequence[tuple[str, str]], now: float
-    ) -> tuple[list[_Read], Mapping[str, Any]] | str:
-        """The items of ``pairs`` that are not OK now and the site's text for sent agents, or the
-        code that refuses the request."""
+    ) -> tuple[list[_Read], Mapping[str, Any], list[Mapping[str, Any]]] | str:
+        """The items of ``pairs`` that are not OK now, the site's text for sent agents and every
+        requested item's source words, or the code that refuses the request."""
         out: list[_Read] = []
+        all_words: list[Mapping[str, Any]] = []
         data: Mapping[str, Any] | None = None
         said: Mapping[str, Any] = {}
         sent_agents: Mapping[str, Any] = {}
@@ -550,24 +601,40 @@ class Sender:
                         raise StateError(f"{self.state} is not there")
                     data = StateStore(self.state, read_only=True).items()
                     words_of_site = self._words()
-                    said = words_of_site.get("sources") or {}
-                    sent_agents = words_of_site.get("sent_agents") or {}
+                    raw_said = words_of_site.get("sources") or {}
+                    raw_sent = words_of_site.get("sent_agents") or {}
+                    if not isinstance(raw_said, Mapping) or not isinstance(raw_sent, Mapping):
+                        raise TypeError("words block is not a mapping")
+                    agents_text = raw_sent.get("agents")
+                    if agents_text is not None and not isinstance(agents_text, Mapping):
+                        raise TypeError("sent_agents.agents is not a mapping")
+                    said, sent_agents = raw_said, raw_sent
                 src = data.get(f"{PREFIX}/src/{source}") or {}
+                if not isinstance(src, Mapping):
+                    raise TypeError("source record is not a mapping")
                 if _is_source(item):
                     record: Mapping[str, Any] = {}
                     since = source_occurrence(spec, src, now)
                 else:
-                    record = data.get(f"{PREFIX}/obs/{item}") or {}
-                    if not record:
+                    raw_rec = data.get(f"{PREFIX}/obs/{item}")
+                    if not raw_rec:
                         return "unknown-item"
+                    if not isinstance(raw_rec, Mapping) or not isinstance(
+                        raw_rec.get("latest"), Mapping
+                    ):
+                        raise TypeError("observation record is not a mapping")
+                    record = raw_rec
                     since = occurrence_of(record, spec.interval_s, now)
                 words = said.get(source) or {}
+                if not isinstance(words, Mapping):
+                    raise TypeError("source words is not a mapping")
             except (StateError, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
                 _log.error("the sender could not read the hub's state or views: %s", _log_safe(exc))
                 return "state-unreadable"
             except Exception as exc:  # yaml's own errors: still nothing sent, and said so
                 _log.error("the sender could not read the views: %s", type(exc).__name__)
                 return "state-unreadable"
+            all_words.append(words)
             if since is None:
                 continue  # OK again: not part of the job
             # An episode is the hub's word: its item store says it, and this user cannot read
@@ -578,23 +645,33 @@ class Sender:
             elif since != occurrence:
                 return "changed"
             out.append(_Read(item, occurrence, spec, words, record, src, since))
-        return (out, sent_agents) if out else "not-needed"
+        return (out, sent_agents, all_words) if out else "not-needed"
 
     def _send(
-        self, pairs: list[tuple[str, str]], person: str, note: str, after: str = ""
+        self,
+        pairs: list[tuple[str, str]],
+        person: str,
+        note: str,
+        after: str = "",
+        expected_agent: str = "",
     ) -> dict[str, Any]:
         now = self.clock()
         read = self._read(pairs, now)
         if isinstance(read, str):
             return _answer(read)
-        reads, sent_agents = read
-        agents = [r.words.get("agent") for r in reads]
+        reads, sent_agents, all_words = read
+        agents = [w.get("agent") for w in all_words]
         if not all(isinstance(a, str) and _AGENT.fullmatch(a) for a in agents):
             return _answer("no-agent")
         if len(set(agents)) != 1:
             return _answer("mixed-agents")
         agent = str(agents[0])
+        if expected_agent and agent != expected_agent:
+            return _answer("changed")
         sent = self._ledger().items()
+        for r in sent.values():
+            if not isinstance(r, Mapping):
+                raise TypeError("ledger row is not a mapping")
 
         follows = False  # a new job after the one that ``after`` names
         if after:
@@ -602,7 +679,7 @@ class Sender:
             if all(o and o.get("after") == after for o in old):  # asked for already
                 if len({o.get("job") for o in old}) != 1:
                     return _answer("changed")
-            elif all(o and o["run_id"] == after for o in old):
+            elif all(o and (o["run_id"] or o.get("prev_run_id")) == after for o in old):
                 follows = True
             else:
                 return _answer("changed")
@@ -625,10 +702,12 @@ class Sender:
             others = [
                 r
                 for k, r in sent.items()
-                if k != key and r["item"] == one.item and r["at"] > now - self.hold_s
+                if k != key
+                and r["item"] == one.item
+                and in_window(float(r["at"]), now, self.hold_s)
             ]
             if others:
-                held.append(max(others, key=lambda r: r["at"]))
+                held.append(max(others, key=lambda r: float(r["at"])))
                 continue
             fresh.append(one)
             if row:
@@ -637,18 +716,38 @@ class Sender:
         follow, followed_at = "", now
         if follows:
             follow = after
-            followed_at = min(sent[sent_key(r.item, r.occurrence)]["at"] for r in fresh)
+            followed_at = min(
+                float(
+                    row["at"]
+                    if (row := sent[sent_key(r.item, r.occurrence)])["run_id"]
+                    else row.get("after_at", row["at"])
+                )
+                for r in fresh
+            )
         if unsure:
-            jobs = {r.get("job") or k for k, r in unsure.items()}
-            if len(unsure) == len(fresh) and len(jobs) == 1:
-                job = jobs.pop()  # the same job asked for again: no second one is made
+            jobs = {_job(k, r) for k, r in unsure.items()}
+            wanted = {sent_key(r.item, r.occurrence) for r in fresh}
+            candidate = next(iter(jobs)) if len(jobs) == 1 else ""
+            whole = {k for k, r in sent.items() if _job(k, r) == candidate} if candidate else set()
+            if len(unsure) == len(fresh) and candidate and whole == wanted:
+                job = candidate  # the exact same job asked for again: no second one is made
                 row = next(iter(unsure.values()))  # one job's rows follow the same run
                 follow = str(row.get("after") or "")
-                followed_at = row.get("after_at", now)
+                followed_at = float(row.get("after_at", now))
             else:  # a new job takes no item that another, unsure one may be on
-                on = {r["item"] for r in unsure.values() if r["at"] > now - self.hold_s}
+                on = {
+                    r["item"]
+                    for r in unsure.values()
+                    if in_window(float(r["at"]), now, self.hold_s)
+                }
                 held += [r for r in unsure.values() if r["item"] in on]
                 fresh = [one for one in fresh if one.item not in on]
+                if after and fresh:
+                    follow = after
+                    followed_at = min(
+                        float(sent[sent_key(r.item, r.occurrence)].get("after_at", now))
+                        for r in fresh
+                    )
         if not fresh:
             if not held and len({r["run_id"] for r in done}) == 1:
                 first = done[0]
@@ -659,7 +758,7 @@ class Sender:
                     sent_by=first["person"],
                     sent_at=iso(first["at"]),
                 )
-            last = max([*held, *done], key=lambda r: r["at"])
+            last = max([*held, *done], key=lambda r: float(r["at"]))
             return _answer(
                 "recent",
                 agent=last["agent"],
@@ -674,11 +773,17 @@ class Sender:
             else:
                 job = group_key(((r.item, r.occurrence) for r in fresh), follow)
         # an unsure send of the last hour is counted already; an older one counts anew
-        counted = any(k in sent and _job(k, sent[k]) == job and sent[k]["at"] > now - 3600
-                      for k in mine)  # fmt: skip
-        jobs_of_the_hour = {_job(k, r) for k, r in sent.items() if r["at"] > now - 3600}
+        counted = any(
+            k in sent and _job(k, sent[k]) == job and in_window(float(sent[k]["at"]), now, 3600)
+            for k in mine
+        )
+        jobs_of_the_hour = {
+            _job(k, r) for k, r in sent.items() if in_window(float(r["at"]), now, 3600)
+        }
         for r in sent.values():  # and those whose rows a later job replaced
-            jobs_of_the_hour.update(j for j, at in r.get("earlier", ()) if at > now - 3600)
+            jobs_of_the_hour.update(
+                j for j, at in r.get("earlier", ()) if in_window(float(at), now, 3600)
+            )
         if not counted and len(jobs_of_the_hour) >= self.max_per_hour:
             return _answer("cap")
         try:
@@ -703,28 +808,42 @@ class Sender:
         before = {k: sent.get(k) for k in mine}
         # a row that is replaced takes its job out of the count, so the new row keeps it
         replaced: dict[str, float] = {}
-        for k, old in before.items():
-            if old:
-                replaced.update(dict(old.get("earlier", ())))
-                replaced[_job(k, old)] = old["at"]
-        earlier = sorted([j, at] for j, at in replaced.items() if j != job and at > now - 3600)
-        rows = {
-            key: {
+        for k, old_row in before.items():
+            if old_row:
+                replaced.update(dict(old_row.get("earlier", ())))
+                replaced[_job(k, old_row)] = float(old_row["at"])
+        earlier = sorted(
+            [j, at] for j, at in replaced.items() if j != job and in_window(at, now, 3600)
+        )
+        rows = {}
+        for key, r in mine.items():
+            old_row = before[key]
+            prior = (old_row["run_id"] or old_row.get("prev_run_id")) if old_row else ""
+            prev_run = str(prior or "")
+            prev_snap = (
+                {k: v for k, v in old_row.items() if k not in ("prev_run_id", "prev")}
+                if old_row and old_row.get("run_id")
+                else (old_row.get("prev") if old_row else None)
+            )
+            mod = str(r.record["latest"].get("module", "")) if r.record else ""
+            rows[key] = {
                 "item": r.item,
                 "occurrence": r.occurrence,
                 "person": person,
                 "agent": agent,
                 "at": now,
                 "run_id": None,
+                **({"module": mod} if "/" in mod else {}),
                 **({"job": job} if job != key else {}),
                 **({"after": follow, "after_at": followed_at} if follow else {}),
                 **({"earlier": earlier} if earlier else {}),
+                **({"prev_run_id": prev_run} if prev_run else {}),
+                **({"prev": prev_snap} if isinstance(prev_snap, Mapping) else {}),
             }
-            for key, r in mine.items()
-        }
         if not counted:  # written before the broker is asked, all of them in one step
 
             def write(ledger: dict[str, Any]) -> bool:
+                _prune(ledger, now, mine)
                 ledger.update(rows)
                 return True
 
@@ -739,22 +858,35 @@ class Sender:
         )
 
         def note_down(ledger: dict[str, Any]) -> bool:
+            _prune(ledger, now, mine)
             if run_id:
-                for key, row in ledger.items():
-                    if key in mine or (_job(key, row) == job and not row["run_id"]):
-                        ledger[key] = {**row, "run_id": run_id}
+                for key, row in list(ledger.items()):
+                    if isinstance(row, Mapping) and (
+                        key in mine or (_job(key, row) == job and not row.get("run_id"))
+                    ):
+                        clean = {k: v for k, v in row.items() if k not in ("prev_run_id", "prev")}
+                        ledger[key] = {**clean, "run_id": run_id}
                 return True
-            for key, old in before.items():  # surely not queued: only what this send wrote goes
-                if old is None:
+            clear_unsure = code in ("refused", "queue-full")
+            for key, old_row in before.items():
+                if old_row is None:
                     ledger.pop(key, None)
+                elif clear_unsure and not old_row.get("run_id") and _job(key, old_row) == job:
+                    restored = _restore_confirmed(old_row)
+                    if restored is None:
+                        ledger.pop(key, None)
+                    else:
+                        ledger[key] = restored
                 else:
-                    ledger[key] = old
+                    ledger[key] = old_row
             return True
 
-        try:  # the broker has answered: a ledger that fails now changes nothing about that
+        wrote = False
+        try:  # the broker has answered: a ledger that fails now must not be reported as plain sent
             if run_id or code != "unconfirmed":
                 self._ledger().rewrite(note_down)
-        except (StateError, OSError, TypeError) as exc:
+            wrote = True
+        except (StateError, OSError, TypeError, KeyError, ValueError, AttributeError) as exc:
             _log.error(
                 "the sender could not note run %s in its ledger: %s",
                 _log_safe(run_id or "-"),
@@ -762,6 +894,10 @@ class Sender:
             )
         if not run_id:
             return _answer(code)
+        if not wrote:
+            return _answer(
+                "unrecorded", agent=agent, run_id=run_id, sent_by=person, sent_at=iso(now)
+            )
         return _answer(code, agent=agent, run_id=run_id, sent_by=person, sent_at=iso(now))
 
     def _task(

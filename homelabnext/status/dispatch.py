@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -29,19 +30,28 @@ from .products import reads_alerts
 
 __all__ = [
     "AFTER_KEY",
+    "AGENT_KEY",
+    "FUTURE_SKEW_S",
     "GROUP_KEYS",
     "MAX_ITEMS",
     "MAX_NOTE",
     "NEVER",
+    "REQUEST_EARLY_S",
     "REQUEST_KEYS",
     "SENT_KEY",
     "UNREACHABLE",
     "UNSENT",
+    "between",
+    "chain_stale",
+    "chain_until",
     "group_key",
     "group_occurrence",
+    "in_window",
     "job_end",
     "lists_only",
     "occurrence_of",
+    "request_of_run",
+    "run_chain",
     "send",
     "send_many",
     "sent_key",
@@ -52,10 +62,15 @@ __all__ = [
 REQUEST_KEYS = ("item", "occurrence", "person", "note")
 #: the request for several readings; ``items`` is ``[[item, occurrence], ...]``
 GROUP_KEYS = ("items", "person", "note")
-#: the one key either of them may have besides, for a second send
+#: the optional keys either of them may have besides
 AFTER_KEY = "after"
+AGENT_KEY = "agent"
 MAX_ITEMS = 300
 MAX_NOTE = 500
+#: rows dated further ahead than this are ignored by rolling windows after a backward clock step
+FUTURE_SKEW_S = 60
+#: a request filed slightly before the send's own wall timestamp still counts for it
+REQUEST_EARLY_S = 5
 #: the occurrence of a source that was never read
 NEVER = "never"
 #: the idempotency key of every job the sender asks for (:func:`sent_key`): it tells a run that a
@@ -162,6 +177,24 @@ def last_was(
     return began is None or parse_iso(str(began)) <= sent_at
 
 
+def in_window(at: float, now: float, window_s: float) -> bool:
+    """Whether ``at`` falls in the rolling ``window_s`` ending at ``now`` (with 1m future skew)."""
+    return now - window_s < at <= now + FUTURE_SKEW_S
+
+
+def between(created: Any, since: float, until: float | None) -> bool:
+    """Whether ``created`` is at least ``int(since) - 5`` and not past ``until``."""
+    try:
+        at = parse_iso(str(created))
+    except (ValueError, TypeError):
+        return False
+    if at < int(since) - REQUEST_EARLY_S:
+        return False
+    if until is None:
+        return True
+    return (int(at) <= until) if until == int(until) else (at <= until)
+
+
 def send(
     socket_path: str | os.PathLike[str],
     item: str,
@@ -170,13 +203,14 @@ def send(
     note: str = "",
     *,
     after: str = "",
+    agent: str = "",
     timeout_s: float = 60.0,
 ) -> dict[str, Any]:
     """The sender's answer ``{ok, code, message, ...}``; :data:`UNSENT` when it cannot be
     connected to, :data:`UNREACHABLE` when a request left and no answer came.  ``after``: of a
-    second send, the run it follows."""
+    second send, the run it follows; ``agent``: who the confirm step showed."""
     body = {"item": item, "occurrence": occurrence, "person": person, "note": note}
-    return _ask(socket_path, _following(body, after), timeout_s)
+    return _ask(socket_path, _optional(body, after=after, agent=agent), timeout_s)
 
 
 def send_many(
@@ -186,20 +220,27 @@ def send_many(
     note: str = "",
     *,
     after: str = "",
+    agent: str = "",
     timeout_s: float = 60.0,
 ) -> dict[str, Any]:
     """:func:`send` for ``[(item, occurrence), ...]``: one job for all of them.  One pair is sent
     in :func:`send`'s own shape, which a sender of an older release reads too."""
     if len(pairs) == 1:
-        return send(socket_path, *pairs[0], person, note, after=after, timeout_s=timeout_s)
+        return send(
+            socket_path, *pairs[0], person, note, after=after, agent=agent, timeout_s=timeout_s
+        )
     body = {"items": [list(p) for p in pairs], "person": person, "note": note}
-    return _ask(socket_path, _following(body, after), timeout_s)
+    return _ask(socket_path, _optional(body, after=after, agent=agent), timeout_s)
 
 
-def _following(body: dict[str, Any], after: str) -> dict[str, Any]:
-    """``body`` with the run a second send follows.  The key is absent otherwise: an older sender
-    refuses one it does not know."""
-    return {**body, AFTER_KEY: after} if after else body
+def _optional(body: dict[str, Any], *, after: str = "", agent: str = "") -> dict[str, Any]:
+    """``body`` with optional keys present only when non-empty."""
+    out = dict(body)
+    if after:
+        out[AFTER_KEY] = after
+    if agent:
+        out[AGENT_KEY] = agent
+    return out
 
 
 def listening(socket_path: str | os.PathLike[str]) -> bool:
@@ -221,7 +262,7 @@ def _ask(
             except OSError:
                 return dict(UNSENT)
             try:
-                sock.sendall(json.dumps(body).encode("ascii") + b"\n")
+                sock.sendall(json.dumps(body, ensure_ascii=False).encode("utf-8") + b"\n")
                 sock.shutdown(socket.SHUT_WR)
             except (BrokenPipeError, ConnectionResetError):
                 pass  # refused before the request was read: the answer says why
@@ -237,6 +278,97 @@ def _ask(
     if not isinstance(answer, dict) or not isinstance(answer.get("ok"), bool):
         return dict(UNREACHABLE)
     return answer
+
+
+def run_chain(
+    run_id: str, jobs: Iterable[Mapping[str, Any]]
+) -> tuple[set[str], str, Mapping[str, Any] | None]:
+    """``(every run id in the retry chain, the last run id, its job report or None)``."""
+    finished = [j for j in jobs if isinstance(j, Mapping)]
+    chain = {run_id}
+    queue = [run_id]
+    run = run_id
+    while queue:
+        current = queue.pop(0)
+        run = current
+        for j in finished:
+            rid = j.get("run_id")
+            if (
+                j.get("retry_of_run_id") == current
+                and isinstance(rid, str)
+                and rid
+                and rid not in chain
+            ):
+                chain.add(rid)
+                queue.append(rid)
+    job = next((j for j in finished if j.get("run_id") == run), None)
+    return chain, run, job
+
+
+def chain_until(
+    run: str,
+    job: Mapping[str, Any] | None,
+    sessions: Sequence[Mapping[str, Any]],
+) -> float | None:
+    """When the last run of a chain ended, or None while it or a scheduled retry still runs."""
+    if job is not None and job.get("auto_retry_scheduled"):
+        return None
+    ends: list[float] = []
+    if job is not None and job.get("finished_at"):
+        with contextlib.suppress(ValueError, TypeError):
+            ends.append(parse_iso(str(job["finished_at"])))
+    for s in sessions:
+        if (
+            isinstance(s, Mapping)
+            and s.get("session_id") == run
+            and s.get("state") == "done"
+            and s.get("last_seen")
+        ):
+            with contextlib.suppress(ValueError, TypeError):
+                ends.append(parse_iso(str(s["last_seen"])))
+    return max(ends, default=None)
+
+
+def request_of_run(
+    r: Mapping[str, Any],
+    chain: set[str],
+    agent: str,
+    since: float,
+    until: float | None,
+) -> bool:
+    """Whether request ``r`` belongs to ``chain``: by ``run_id`` when ``r`` names one, else by
+    ``agent`` and ``created``."""
+    named = r.get("run_id")
+    if named is not None and named != "":
+        return str(named) in chain
+    return r.get("actor") == f"profile:{agent}" and between(r.get("created"), since, until)
+
+
+def chain_stale(
+    chain: set[str],
+    since: float,
+    now: float,
+    jobs: Sequence[Mapping[str, Any]],
+    sessions: Sequence[Mapping[str, Any]],
+) -> bool:
+    """Whether :data:`NO_REPORT_S` passed without any sign of life from the run, its retries or
+    its session."""
+    last = since
+    for j in jobs:
+        if isinstance(j, Mapping) and j.get("run_id") in chain:
+            for field in ("finished_at", "updated_at", "started_at", "created_at"):
+                if val := j.get(field):
+                    with contextlib.suppress(ValueError, TypeError):
+                        if (at := parse_iso(str(val))) <= now + FUTURE_SKEW_S:
+                            last = max(last, at)
+    for s in sessions:
+        if isinstance(s, Mapping) and s.get("session_id") in chain:
+            for field in ("last_seen", "updated_at", "started_at"):
+                if val := s.get(field):
+                    with contextlib.suppress(ValueError, TypeError):
+                        if (at := parse_iso(str(val))) <= now + FUTURE_SKEW_S:
+                            last = max(last, at)
+    return now - last >= NO_REPORT_S
 
 
 def job_end(
@@ -255,33 +387,33 @@ def job_end(
     or ``failed``.
 
     ``reading_state``: the item's effective state now, or ``gone`` when the state file holds no
-    record of it any more.  ``list_only``: :func:`lists_only` of its source.  ``jobs``: ``agent.job.finished`` data (the
-    orchestration status source).  ``sessions``: rows of
+    record of it any more.  ``list_only``: :func:`lists_only` of its source.  ``jobs``:
+    ``agent.job.finished`` data (the orchestration status source).  ``sessions``: rows of
     :func:`.agents.model.derive_sessions` (a job's session id is its run id).  ``requests``: the
-    broker's requests that wait for an approver (``actor``, ``created``).
+    broker's requests that wait for an approver (``actor``, ``created``, ``run_id``).
 
-    ``solved`` comes from the reading alone: it reads OK, or a list-only source dropped it.  ``needs-hands``: the job finished, nothing of this
-    agent waits for approval and the reading is still not OK."""
+    ``solved`` comes from the reading alone: it reads OK, or a list-only source dropped it.
+    ``needs-hands``: the job finished, nothing waits for approval and the reading is not OK."""
     if reading_state == "ok" or (reading_state == "gone" and list_only):
         return "solved"
     since = parse_iso(sent_at)
+    job_rows = [j for j in jobs if isinstance(j, Mapping)]
+    session_rows = [s for s in sessions if isinstance(s, Mapping)]
+    chain, run, job = run_chain(run_id, job_rows)
+    until = chain_until(run, job, session_rows)
     if any(
-        r.get("actor") == f"profile:{agent}" and parse_iso(r["created"]) >= since for r in requests
+        isinstance(r, Mapping) and request_of_run(r, chain, agent, since, until) for r in requests
     ):
         return "asks-approval"
-    finished = list(jobs)
-    run = run_id
-    for _ in range(len(finished)):  # follow the controller's own retries of this run
-        retry = next((j for j in finished if j.get("retry_of_run_id") == run), None)
-        if retry is None:
-            break
-        run = retry["run_id"]
-    job = next((j for j in finished if j.get("run_id") == run), None)
+    stale = chain_stale(chain, since, now, job_rows, session_rows)
     if job is not None:
         if job.get("auto_retry_scheduled"):
-            return "working"
+            return "failed" if stale else "working"
         return "needs-hands" if job.get("outcome") == "completed" else "failed"
-    session = next((s for s in sessions if s.get("session_id") == run), None)
+    session = next((s for s in session_rows if s.get("session_id") == run), None)
     if session is not None:
-        return {"done": "needs-hands", "errored": "failed"}.get(session["state"], "working")
-    return "failed" if now - since >= NO_REPORT_S else "working"
+        state = {"done": "needs-hands", "errored": "failed"}.get(str(session.get("state")))
+        if state is not None:
+            return state
+        return "failed" if stale else "working"
+    return "failed" if stale else "working"
