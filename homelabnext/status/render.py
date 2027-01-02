@@ -18,6 +18,7 @@ import base64
 import hashlib
 import html
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -329,6 +330,18 @@ border-radius:.4rem}.at-rules li{padding:.45rem 0;border-top:1px solid var(--lin
 .at-item{grid-template-columns:minmax(0,1fr) auto;gap:.4rem .6rem;padding:.7rem 0}.at-what{grid-column:1/3}
 .at-secs{text-align:left;padding-left:1.4rem}.at-when{text-align:right}.at-when small{display:inline;margin-left:.4rem}
 .at-when small.at-old{display:block;margin:0}.at-item .at-hist{grid-column:1/3;padding-left:1.4rem}}
+.pglist{columns:14rem;column-gap:1.25rem;margin:.75rem 0}
+.pggroup{margin:0 0 .9rem}
+.pggroup h4{margin:0 0 .25rem;font-size:.75rem;text-transform:uppercase;letter-spacing:.04em;
+color:var(--mute);break-after:avoid}
+.pglist ul{list-style:none;margin:0;padding:0}.pglist li{break-inside:avoid}
+.pglist a,.pglist .off{display:block;padding:.35rem .5rem;border-radius:.3rem;text-decoration:none;
+overflow-wrap:anywhere}
+.pglist a:hover{background:var(--panel)}.pglist .ext::after{content:" \\2197";color:var(--mute)}
+.pglist .off{color:var(--mute)}
+@media (max-width:40rem){.pglist{columns:1}}
+@media (pointer:coarse),(max-width:40rem){
+.pglist a,.pglist .off{display:flex;align-items:center;min-height:44px;padding:.5rem}}
 """
 
 
@@ -455,6 +468,104 @@ def _sources(p: Mapping[str, Any], docs_base: str) -> str:
 _PANELS = {"exceptions": _exceptions, "grid": _grid, "sources": _sources}
 
 
+@dataclass(frozen=True)
+class MenuEntry:
+    """One resolved entry of ``doc["menu"]``: a link, or unavailable with a reason."""
+
+    id: str
+    title: str
+    kind: str
+    panel: str = ""
+    href: str = ""
+    external: bool = False
+    why: str = ""
+
+
+def menu_groups(
+    doc: Mapping[str, Any],
+    *,
+    live: bool = False,
+    private: bool = False,
+    home: str | None = None,
+    panels: str | None = None,
+) -> list[tuple[str, list[MenuEntry]]]:
+    """``[(group, entries)]`` of ``doc["menu"]`` in order, with each address resolved once for
+    :func:`nav_html`, the start page and ``/hud/pages``.  Leading ungrouped entries sit under
+    ``""``."""
+    prefix = (panels or "/index.html") if (live and private) else ("/" if live else (home or ""))
+    groups: list[tuple[str, list[MenuEntry]]] = []
+    current: str | None = None
+    for m in doc.get("menu") or ():
+        grp = str(m.get("group") or "")
+        if grp == "private" and not (private and m.get("available", True)):
+            continue
+        kind = str(m.get("kind") or "")
+        panel = str(m.get("panel") or "")
+        avail = bool(m.get("available", True))
+        href, ext, why = "", False, ""
+        if kind == "panel":
+            href = f"{prefix}#view-{m['id']}"
+        elif kind == "page":
+            if live and avail:  # the public view withdraws href: the path is the code's
+                href = str(m.get("href") or PAGE_PANELS[panel])
+            elif avail and panel in GENERATED_PANELS:  # in --private-out
+                href = f"{panel}.html"
+            else:
+                why = "served live by hnx status serve" if not live else "no activity store"
+        elif avail and m.get("href"):
+            href, ext = str(m["href"]), True
+        elif avail:  # the public view withdraws a lab service's address
+            why = "lab only"
+        else:
+            why = "not registered"
+        if grp != current:
+            current = grp
+            groups.append((grp, []))
+        groups[-1][1].append(
+            MenuEntry(
+                str(m.get("id") or ""),
+                str(m.get("title") or ""),
+                kind,
+                panel,
+                href,
+                ext,
+                why,
+            )
+        )
+    return groups
+
+
+def _menu_item_html(entry: MenuEntry) -> str:
+    if entry.href and entry.external:
+        return (
+            f'<a class="ext" href="{_e(entry.href)}" rel="noopener noreferrer">'
+            f"{_e(entry.title)}</a>"
+        )
+    if entry.href:
+        return f'<a href="{_e(entry.href)}">{_e(entry.title)}</a>'
+    return f'<span class="off" title="{_e(entry.why)}">{_e(entry.title)}</span>'
+
+
+def menu_list_html(
+    doc: Mapping[str, Any],
+    *,
+    live: bool = True,
+    private: bool = True,
+    panels: str | None = None,
+) -> str:
+    """Every entry of ``doc["menu"]`` in its groups as a list of links, for the start page's fold
+    and ``/hud/pages``."""
+    parts = []
+    for grp, entries in menu_groups(doc, live=live, private=private, panels=panels):
+        head = f"<h4>{_e(grp)}</h4>" if grp else ""
+        rows = "".join(f"<li>{_menu_item_html(e)}</li>" for e in entries)
+        parts.append(f'<div class="pggroup">{head}<ul>{rows}</ul></div>')
+    if doc.get("act_via"):
+        link = f'<a class="ext" href="{_e(doc["act_via"])}">Make a change</a>'
+        parts.append(f'<div class="pggroup"><ul><li>{link}</li></ul></div>')
+    return f'<div class="pglist">{"".join(parts)}</div>'
+
+
 def nav_html(
     doc: Mapping[str, Any],
     *,
@@ -473,40 +584,16 @@ def nav_html(
     the panel anchors live on, for a static page other than ``index.html``.  A live ``private``
     menu links its panels to ``/index.html#view-<id>`` (or ``panels``) and starts with a Home link to ``/``.
     ``note``: words added behind the count in its heading."""
-    prefix = "/" if live else (home or "")
-    nav, group = [], None
+    nav: list[str] = []
     if live and private:
         # a signed-in reader's ``/`` may be the HUD (:mod:`homelabnext.status.hud`): the panels
         # live on /index.html, the public page (or ``panels``, the HUD's named view of the full
         # document, LL-633), and Home goes to the root
-        prefix = panels or "/index.html"
         nav.append('<a href="/">Home</a>')
-    for m in doc["menu"]:
-        if m.get("group") == "private" and not (private and m.get("available", True)):
-            continue
-        if m.get("group") != group:
-            group = m.get("group")
-            if group:
-                nav.append(f'<div class="grp">{_e(group)}</div>')
-        if m["kind"] == "panel":
-            nav.append(f'<a href="{prefix}#view-{_e(m["id"])}">{_e(m["title"])}</a>')
-        elif m["kind"] == "page":
-            if live and m["available"]:  # the public view withdraws href: the path is the code's
-                href = m.get("href") or PAGE_PANELS[m["panel"]]
-                nav.append(f'<a href="{_e(href)}">{_e(m["title"])}</a>')
-            elif m["available"] and m.get("panel") in GENERATED_PANELS:  # in --private-out
-                nav.append(f'<a href="{_e(m["panel"])}.html">{_e(m["title"])}</a>')
-            else:
-                why = "served live by hnx status serve" if not live else "no activity store"
-                nav.append(f'<span class="off" title="{why}">{_e(m["title"])}</span>')
-        elif m["available"] and m.get("href"):
-            nav.append(
-                f'<a class="ext" href="{_e(m["href"])}" rel="noopener noreferrer">{_e(m["title"])}</a>'
-            )
-        elif m["available"]:  # the public view withdraws a lab service's address
-            nav.append(f'<span class="off" title="lab only">{_e(m["title"])}</span>')
-        else:
-            nav.append(f'<span class="off" title="not registered">{_e(m["title"])}</span>')
+    for grp, entries in menu_groups(doc, live=live, private=private, home=home, panels=panels):
+        if grp:
+            nav.append(f'<div class="grp">{_e(grp)}</div>')
+        nav.extend(_menu_item_html(e) for e in entries)
     if doc.get("act_via"):
         nav.append(f'<a class="ext" href="{_e(doc["act_via"])}">Make a change</a>')
     s = doc["summary"]

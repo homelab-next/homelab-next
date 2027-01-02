@@ -36,7 +36,7 @@ from homelabnext.status.hud_store import HudStore
 from homelabnext.status.model import iso
 from homelabnext.status.send_site import Sent
 from homelabnext.status.serve import LOOPBACK, make_server
-from homelabnext.status.start_page import _CSS, ROWS, StartPage, _full, _unreadable, steps_of
+from homelabnext.status.start_page import _CSS, PAGES, ROWS, StartPage, _full, _unreadable, steps_of
 
 ME = "operator"
 FORM = "application/x-www-form-urlencoded"
@@ -155,7 +155,7 @@ def test_what_is_wrong_is_a_card_red_first_and_the_map_is_under_it(world):
     assert 'class="map"' in page and "<script" not in page and " style=" not in page
     assert "form-action 'self'" in world.headers["Content-Security-Policy"]
     assert world.headers["Referrer-Policy"] == "same-origin"
-    assert f'href="{H.ALL_PAGES}"' in page and 'href="/approvals">Approvals (3)</a>' in page
+    assert 'class="pages"' in page and 'href="/approvals">Approvals (3)</a>' in page
 
 
 def test_what_has_no_reading_is_no_card_only_a_count_with_a_list(world):
@@ -892,3 +892,226 @@ def test_in_a_zone_the_pages_show_no_utc_time(tmp_path, registry):
     for query in ("", "readings=all", "readings=silent"):
         body = world.site.handle("/lab-map", query, world.doc())[2].decode("utf-8")
         assert re.search(r"As of \d{1,2}:\d\d [AP]M C[SD]T<", body) and " UTC<" not in body
+
+
+# ---------------------------------------------------------------- the top row and All pages fold
+MENU = [
+    {
+        "id": "overview",
+        "title": "Overview",
+        "kind": "panel",
+        "panel": "exceptions",
+        "available": True,
+    },
+    {"id": "modules", "title": "All modules", "kind": "panel", "panel": "grid", "available": True},
+    {"id": "governance", "title": "Proposals", "kind": "panel", "panel": "grid", "available": True},
+    {"id": "sources", "title": "Sources", "kind": "panel", "panel": "sources", "available": True},
+    {
+        "id": "dash",
+        "title": "Dashboards",
+        "kind": "external",
+        "href": "https://dash.example.test",
+        "available": True,
+    },
+    {"id": "missing", "title": "Optional tool", "kind": "external", "available": False},
+    {
+        "id": "topo",
+        "title": "Topology",
+        "kind": "page",
+        "panel": "topology",
+        "href": "/topology",
+        "group": "maps",
+        "available": True,
+    },
+    {
+        "id": "approvals",
+        "title": "Approvals",
+        "kind": "page",
+        "panel": "approvals",
+        "href": "/approvals",
+        "group": "private",
+        "available": True,
+    },
+    {
+        "id": "off-priv",
+        "title": "Hidden private",
+        "kind": "page",
+        "panel": "baselines",
+        "href": "/baselines",
+        "group": "private",
+        "available": False,
+    },
+]
+
+
+def header_of(page):
+    return re.search(r"<header>(.*?)</header>", page, re.S)[1]
+
+
+def fold_of(page):
+    return re.search(r'<details class="pages"[^>]*>(.*?)</details>', page, re.S)[1]
+
+
+def render_doc(world, doc, query=""):
+    code, ctype, body, _head = world.hud.root(query, doc, ME, actor=ME, may_send=True)
+    assert (code, ctype) == (200, H.HTML)
+    return body.decode("utf-8")
+
+
+def test_top_row_links_and_all_pages_fold_cover_the_menu(world):
+    doc = {**world.doc(), "menu": MENU, "main": "overview"}
+    world.views["menu"] = [
+        {"id": "overview", "panel": "exceptions"},
+        {"id": "modules", "panel": "grid"},
+        {"id": "governance", "panel": "grid", "select": {"sources": ["jobs"]}},
+    ]
+    page = render_doc(world, doc)
+    top = header_of(page)
+    before_fold = top.split("<details")[0]
+    assert f'<a class="home" href="{H.PANELS}#view-overview">Overview</a>' in before_fold
+    assert f'<a class="home" href="{H.PANELS}#view-modules">All modules</a>' in before_fold
+    assert "Proposals" not in before_fold
+    assert f'href="/?open={PAGES}"' in top and '<details class="pages">' in top
+    fold = fold_of(page)
+    for href, label in (
+        (f"{H.PANELS}#view-overview", "Overview"),
+        (f"{H.PANELS}#view-modules", "All modules"),
+        (f"{H.PANELS}#view-governance", "Proposals"),
+        (f"{H.PANELS}#view-sources", "Sources"),
+        ("https://dash.example.test", "Dashboards"),
+        ("/topology", "Topology"),
+        ("/approvals", "Approvals"),
+        (H.CLASSIC, "The old start page"),
+    ):
+        assert f'href="{href}"' in fold and f">{label}</a>" in fold
+    assert "<h4>maps</h4>" in fold and "<h4>private</h4>" in fold
+    assert '<span class="off" title="not registered">Optional tool</span>' in fold
+    assert "Hidden private" not in fold
+
+    opened = render_doc(world, doc, f"open={PAGES}")
+    assert '<details class="pages" open>' in opened
+    assert f'content="30;url=/?open={PAGES}"' in opened
+    assert '<summary><a class="home" href="/">All pages \u25b4</a></summary>' in opened
+
+
+def test_missing_modules_or_alert_source_shows_no_such_link(world):
+    base = world.doc()
+    world.views["menu"] = [
+        {"id": "overview", "panel": "exceptions"},
+        {"id": "governance", "panel": "grid", "select": {"sources": ["jobs"]}},
+    ]
+    world.views["sources"] = {
+        sid: {"category": "alarms", "security": False} for sid in world.hud.specs
+    }
+    no_modules = [m for m in MENU if m["id"] != "modules"]
+    page = render_doc(world, {**base, "menu": no_modules, "main": "overview"})
+    before_fold = header_of(page).split("<details")[0]
+    assert f'href="{H.PANELS}#view-overview"' in before_fold
+    assert "All modules" not in before_fold and "Proposals" not in before_fold
+    assert "Open alerts" not in before_fold
+
+    no_overview = [m for m in no_modules if m["id"] != "overview"]
+    page = render_doc(world, {**base, "menu": no_overview, "main": ""})
+    assert f"{H.PANELS}#view-" not in header_of(page).split("<details")[0]
+
+
+def test_open_alerts_link_counts_present_readings_of_security_source(world):
+    world.views["sources"] = {
+        sid: {"category": "alarms", "security": sid == "named-alerts"} for sid in world.hud.specs
+    }
+    world.rec(
+        "named-alerts",
+        d("a-high", "fail", "suspicious login"),
+        d("a-low", "ok", "informational sighting"),
+    )
+    page = world.root()
+    before_fold = header_of(page).split("<details")[0]
+    assert f'<a class="home" href="{H.LIST}?source=named-alerts">Open alerts (2)</a>' in before_fold
+
+    world.rec("named-alerts", d("a-high", "fail", "suspicious login"))
+    before_fold = header_of(world.root()).split("<details")[0]
+    assert f'<a class="home" href="{H.LIST}?source=named-alerts">Open alerts (1)</a>' in before_fold
+
+    base = world.doc()
+    doc = {
+        **base,
+        "observations": [o for o in base["observations"] if o.get("source") != "named-alerts"],
+    }
+    before_fold = header_of(render_doc(world, doc)).split("<details")[0]
+    assert f'<a class="home" href="{H.LIST}?source=named-alerts">Open alerts (0)</a>' in before_fold
+
+
+def test_hostile_menu_titles_are_escaped_everywhere(world):
+    evil = '<script>alert(1)</script>" onclick="x'
+    hostile_menu = [
+        {
+            "id": "overview",
+            "title": evil,
+            "kind": "panel",
+            "panel": "exceptions",
+            "available": True,
+        },
+        {
+            "id": "modules",
+            "title": "<b>Mods</b>",
+            "kind": "panel",
+            "panel": "grid",
+            "available": True,
+        },
+        {
+            "id": "topo",
+            "title": evil,
+            "kind": "page",
+            "panel": "topology",
+            "href": "/topology",
+            "group": "<img>grp",
+            "available": True,
+        },
+    ]
+    doc = {**world.doc(), "menu": hostile_menu, "main": "overview"}
+    page = render_doc(world, doc)
+    for text in (page, world.hud.handle(H.ALL_PAGES, "", doc, user=ME)[2].decode("utf-8")):
+        assert "<script>" not in text and '" onclick="x' not in text
+        assert "<b>Mods</b>" not in text and "<img>grp" not in text
+        assert html.escape(evil, quote=True) in text
+        assert "&lt;b&gt;Mods&lt;/b&gt;" in text
+        assert "&lt;img&gt;grp" in text
+
+
+def test_all_pages_route_lists_the_menu_in_its_middle(world):
+    doc = {**world.doc(), "menu": MENU, "main": "overview"}
+    code, ctype, body, _head = world.hud.handle(H.ALL_PAGES, "", doc, user=ME)
+    assert (code, ctype) == (200, H.HTML)
+    text = body.decode("utf-8")
+    main = re.search(r"<main>(.*?)</main>", text, re.S)[1]
+    assert "Every other page is in the menu." not in main
+    assert f'href="{H.CLASSIC}"' in main and 'href="/">The start page</a>' in main
+    for href, label in (
+        (f"{H.PANELS}#view-overview", "Overview"),
+        (f"{H.PANELS}#view-modules", "All modules"),
+        (f"{H.PANELS}#view-governance", "Proposals"),
+        (f"{H.PANELS}#view-sources", "Sources"),
+        ("https://dash.example.test", "Dashboards"),
+        ("/topology", "Topology"),
+        ("/approvals", "Approvals"),
+    ):
+        assert f'href="{href}"' in main and f">{label}</a>" in main
+    assert "<h4>maps</h4>" in main and "<h4>private</h4>" in main
+    assert "Hidden private" not in main
+
+
+def test_signed_out_visitor_sees_none_of_the_start_page_menu(world):
+    broken(world)
+    srv, base = serve(world)
+    try:
+        code, _head, raw = request(base, "/", headers={})
+        assert code == 200
+        pub = raw.decode("utf-8")
+        assert 'class="pages"' not in pub and "Open alerts" not in pub
+        assert f"{H.PANELS}#view-" not in pub and "Approvals (" not in pub
+        assert request(base, H.ALL_PAGES, headers={})[0] == 403
+        code, _head, raw = request(base, "/", headers=AUTHORIZED)
+        assert code == 200 and 'class="pages"' in raw.decode("utf-8")
+    finally:
+        srv.shutdown()
+        srv.server_close()

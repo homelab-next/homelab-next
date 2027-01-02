@@ -1470,9 +1470,12 @@ hub first.
 
 With `hnx status serve --lab-map FILE --lab-map-start` (role: `status_hub_lab_map_start`, off by
 default) `GET /` shows a signed-in viewer what is wrong, who is working and the map. Without the
-setting `/` is as before. With it the home page it replaces is at `/hud/home`, and "All pages"
-(`/hud/pages`) links it beside the menu. A signed-out visitor gets the public page, as before. If the
-start page cannot be built, `/` shows the old page and says so.
+setting `/` is as before. With it the home page it replaces is at `/hud/home`, and `/hud/pages`
+lists every page beside it. The top row links directly to the site's Overview, All modules and open
+security alerts when present, and folds the whole menu under "All pages" over the page without
+moving the map. Because the fold state lives in the address, it stays open across refreshes with no
+script. A signed-out visitor gets the public page, as before. If the start page cannot be built,
+`/` shows the old page and says so.
 
 - **Problem cards**, red first, then yellow. They are the home page's own cards (a source that
   cannot be read, a reading, or several folded into one), with the machine, how long, one plain

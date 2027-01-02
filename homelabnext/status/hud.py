@@ -53,7 +53,7 @@ from .hud_words import (
 )
 from .model import SEVERITY, SourceSpec, parse_iso
 from .names import Names
-from .render import nav_html, render_html, shell_html, style_hash
+from .render import menu_list_html, nav_html, render_html, shell_html, style_hash
 from .send_site import BACK_WITH_YOU, UNREADABLE, Sent, confirm_words, said_of
 from .views import HUD_SECTIONS, PAGE_PANELS, _selected
 
@@ -1829,7 +1829,7 @@ class HudSite:
         main = (
             '<div class="hlist"><h2>All pages</h2><p><a href="/">The start page</a></p>'
             f'<p><a href="{CLASSIC}">The old start page</a></p>'
-            "<p>Every other page is in the menu.</p></div>"
+            f"{menu_list_html(doc, live=True, private=True, panels=PANELS)}</div>"
         )
         nav = self._nav(doc, "every page")
         html = shell_html(doc, "All pages", main, nav=nav, body_class="hudp")
