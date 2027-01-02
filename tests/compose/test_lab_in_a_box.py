@@ -23,6 +23,7 @@ from typing import ClassVar
 import pytest
 import yaml
 
+from homelabnext.conform.ports import free_port
 from tests.suite_policy import require_tool
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -2428,30 +2429,21 @@ def test_preflight_refuses_a_busy_published_port_and_names_it(lab_copy, tmp_path
     import socket
 
     _one_port_lab(lab_copy)
-    with socket.socket() as listener, socket.socket() as spare:
+    with socket.socket() as listener:
         listener.bind((LOOPBACK, 0))
         listener.listen(1)
-        spare.bind((LOOPBACK, 0))
-        busy, free = listener.getsockname()[1], spare.getsockname()[1]
-        spare.close()  # a port nothing listens on
+        busy, free = listener.getsockname()[1], free_port(LOOPBACK)
         r = _preflight(lab_copy, tmp_path, LAB_PORT_CASES=str(busy), LAB_PORT_QUERY=str(free))
     assert r.returncode == 5, r.stderr
     assert f"LAB_PORT_CASES={busy}" in r.stderr and "LAB_PORT_QUERY" not in r.stderr
 
 
 def test_preflight_passes_when_every_published_port_is_free(lab_copy, tmp_path):
-    import socket
-
     _one_port_lab(lab_copy)
-    with socket.socket() as a, socket.socket() as b:
-        a.bind((LOOPBACK, 0))
-        b.bind((LOOPBACK, 0))
-        ports = (a.getsockname()[1], b.getsockname()[1])
-        a.close()
-        b.close()
-        r = _preflight(
-            lab_copy, tmp_path, LAB_PORT_CASES=str(ports[0]), LAB_PORT_QUERY=str(ports[1])
-        )
+    one = two = free_port(LOOPBACK)
+    while two == one:
+        two = free_port(LOOPBACK)
+    r = _preflight(lab_copy, tmp_path, LAB_PORT_CASES=str(one), LAB_PORT_QUERY=str(two))
     assert r.returncode == 0, r.stderr
 
 

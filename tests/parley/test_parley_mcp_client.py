@@ -13,6 +13,7 @@ import pytest
 from parley_fakes import LOOP
 
 from homelabnext import cases_mcp, orchestration_mcp
+from homelabnext.conform import ports
 from homelabnext.parley.mcp_client import HttpMcpClient, McpError, McpTimeout
 
 
@@ -147,11 +148,7 @@ def test_a_tool_the_server_does_not_know_or_arguments_it_refuses_are_a_short_err
 
 
 def test_an_address_that_nothing_listens_on_is_a_short_error():
-    import socket
-
-    with socket.socket() as s:
-        s.bind((LOOP, 0))
-        port = s.getsockname()[1]
+    port = ports.free_port(LOOP)
     with pytest.raises(McpError, match="could not be reached") as e:
         HttpMcpClient(f"http://{LOOP}:{port}/mcp").list_tools()
     assert not isinstance(e.value, McpTimeout)

@@ -28,6 +28,7 @@ import jinja2
 import pytest
 import yaml
 
+from homelabnext.conform import ports
 from tests.suite_policy import require_tool, required_tools
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -121,9 +122,7 @@ def wait_versioned(sock: str, mount: str, token: str) -> None:
 
 
 def free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("localhost", 0))
-        return s.getsockname()[1]
+    return ports.free_port("localhost")
 
 
 def xor_decode(encoded: str, otp: str) -> str:

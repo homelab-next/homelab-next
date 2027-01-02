@@ -35,6 +35,8 @@ import pytest
 import yaml
 from rolerun import fake, first_run, run_role, tree
 
+from homelabnext.conform import ports
+
 ROOT = Path(__file__).resolve().parents[2]
 ROLE = str(ROOT / "modules" / "lakekeeper" / "roles" / "lakekeeper")
 USER = pwd.getpwuid(os.getuid()).pw_name
@@ -356,9 +358,7 @@ def test_a_warehouse_with_a_key_prefix_is_refused_and_left_as_it_is(tmp_path):
 
 def _dry_run(tmp_path, api=None):
     """The whole role under --check, against ``api`` or (None) a port nothing listens on."""
-    with socket.socket() as free:
-        free.bind((LOOPBACK, 0))
-        port = free.getsockname()[1]
+    port = ports.free_port(LOOPBACK)
     if api:
         threading.Thread(target=api.serve_forever, daemon=True).start()
         port = api.server_address[1]
@@ -711,9 +711,7 @@ def test_health_asks_over_https_with_the_ca_and_over_the_plain_port_while_it_is_
 
 
 def test_a_dry_run_of_a_first_install_with_https_ends(tmp_path, pki):
-    with socket.socket() as free:
-        free.bind((LOOPBACK, 0))
-        port = free.getsockname()[1]
+    port = ports.free_port(LOOPBACK)
     v = role_vars(tmp_path, lakekeeper_start=True, lakekeeper_bind=LOOPBACK,
                   **_https(lakekeeper_tls_port=port, lakekeeper_plain_published=False))  # fmt: skip
     env = {**SECRETS, **_tls_env(pki), **_docker(tmp_path, True)}
@@ -749,9 +747,7 @@ def test_the_rendered_front_passes_method_path_body_and_headers_and_logs_no_toke
     assert r.returncode == 0, r.stdout + r.stderr
     echo = http.server.ThreadingHTTPServer((LOOPBACK, 0), _Echo)
     upstream = _serve(echo)
-    with socket.socket() as free:
-        free.bind((LOOPBACK, 0))
-        port = free.getsockname()[1]
+    port = ports.free_port(LOOPBACK)
     conf = (tmp_path / "app" / "tls-front.conf").read_text()
     for old, new in (
         ("listen 8443 ssl;", f"listen {LOOPBACK}:{port} ssl;"),

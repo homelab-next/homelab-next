@@ -25,6 +25,7 @@ from conformance.protocols.codemode_executor import (
     UnencodableProgram,
 )
 from conformance.suites import codemode_executor as suite
+from homelabnext.conform import ports
 from homelabnext.conform.core import run_checks
 
 LOOPBACK = "127.0.0.1"  # no-raw-endpoint: allow the tests bind loopback only
@@ -49,9 +50,7 @@ def test_a_declared_language_without_programs_is_untested_never_a_pass():
 
 
 def test_the_broker_is_served_where_the_executor_declares():
-    with socket.socket() as s:
-        s.bind((LOOPBACK, 0))
-        port = s.getsockname()[1]
+    port = ports.free_port(LOOPBACK)
     seen = []
 
     class Declared(fake.ForkingExecutor):
@@ -119,9 +118,7 @@ result.append(broker.call('echo', {}))
 
 
 def test_the_unreachable_broker_check_passes_while_the_declared_port_is_still_held(monkeypatch):
-    with socket.socket() as s:
-        s.bind((LOOPBACK, 0))
-        port = s.getsockname()[1]
+    port = ports.free_port(LOOPBACK)
     held, real_close = [], suite._Broker.close
 
     def close(broker):

@@ -10,6 +10,7 @@ import subprocess
 
 import pytest
 
+from homelabnext.conform import ports
 from homelabnext.conform.adapters import siem
 from homelabnext.conform.adapters._env import AdapterConfigError
 
@@ -53,9 +54,7 @@ def test_there_is_no_default_endpoint(monkeypatch, ca_file):
 def test_the_index_probe_is_https_only_and_unreachable_is_not_healthy(monkeypatch, ca_file):
     with pytest.raises(ValueError, match="https"):
         siem.HotIndexProbe(f"http://{LOOPBACK}:9", ca_file)
-    with socket.socket() as s:
-        s.bind((LOOPBACK, 0))
-        dead = s.getsockname()[1]
+    dead = ports.free_port(LOOPBACK)
     monkeypatch.setenv("HNX_ENDPOINT_HOT_INDEX", f"https://{LOOPBACK}:{dead}")
     probe = siem.make_hot_index({"ca_file": ca_file, "timeout": 2})
     assert probe.health() is False

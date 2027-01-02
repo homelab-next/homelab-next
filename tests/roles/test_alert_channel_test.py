@@ -15,7 +15,6 @@ import http.server
 import importlib.util
 import json
 import os
-import socket
 import socketserver
 import subprocess
 import sys
@@ -25,6 +24,8 @@ from pathlib import Path
 
 import pytest
 from rolerun import run_role
+
+from homelabnext.conform import ports
 
 jinja2 = pytest.importorskip("jinja2")
 
@@ -183,9 +184,7 @@ def test_test_mode_fails_on_a_non_2xx_answer_and_never_prints_the_token(
 
 @pytest.mark.parametrize("key", sorted(TEMPLATES))
 def test_test_mode_fails_when_nothing_listens(tmp_path, key):
-    with socket.socket() as s:
-        s.bind((LOOPBACK, 0))
-        port = s.getsockname()[1]
+    port = ports.free_port(LOOPBACK)
     script, state = render(tmp_path, key, f"http://{LOOPBACK}:{port}")
     r = run_test_mode(script)
     assert r.returncode == 1 and "channel test failed" in r.stderr

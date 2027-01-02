@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from homelabnext.conform import ports
 from homelabnext.tts_service import gates, server
 from homelabnext.tts_service.contract import MAX_BODY_BYTES, SAMPLE_RATE
 from homelabnext.tts_service.engine import EngineHost, Unavailable
@@ -393,11 +394,7 @@ def test_the_self_check_passes_on_a_good_answer_and_fails_on_a_wrong_one(tmp_pat
         assert server.check(env, ["--min-seconds", "2", "--max-seconds", "9"]) == 1
         assert json.loads(capsys.readouterr().out)["ok"] is False
     # nothing listening: a failure with a reason, not a traceback
-    import socket
-
-    with socket.socket() as sock:  # a port nothing listens on: bound, then released
-        sock.bind(("localhost", 0))
-        closed = sock.getsockname()[1]
+    closed = ports.free_port("localhost")
     assert server.check({"TTS_CHECK_URL": f"http://localhost:{closed}"}, ["--timeout", "2"]) == 1
     assert "error" in json.loads(capsys.readouterr().out)
 

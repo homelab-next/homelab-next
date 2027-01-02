@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import ipaddress
 import json
-import socket
 import threading
 import urllib.error
 import urllib.request
@@ -18,6 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from homelabnext import orchestration_mcp
+from homelabnext.conform import ports
 from homelabnext.orchestration import cli as orch_cli
 from homelabnext.orchestration_mcp import (
     OrchestrationStore,
@@ -156,9 +156,7 @@ def ctl():
 
 
 def closed_port() -> int:
-    with socket.socket() as s:
-        s.bind((LOOP, 0))
-        return s.getsockname()[1]
+    return ports.free_port(LOOP)
 
 
 def token_file(tmp_path, value=TOK, name="t.token"):

@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import json
 import re
-import socket
 from pathlib import Path
 
 import pytest
@@ -31,6 +30,7 @@ from parley_fakes import (
 )
 
 from homelabnext.agent.envelope import wrap_untrusted
+from homelabnext.conform import ports
 from homelabnext.parley.agent import ANSWER_CAP, LAST_ROUND, Answer
 from homelabnext.parley.dispatch import StartError
 from homelabnext.parley.llm import ModelClient, ModelUnavailable, resolve_model_url
@@ -408,9 +408,7 @@ def test_a_model_server_that_errors_gives_the_fixed_sentence_and_never_its_words
 def test_a_model_server_that_is_down_gives_the_fixed_sentence(world):
     mcp, _, tmp = world
     msrv, _ = mcp()
-    with socket.socket() as s:
-        s.bind((LOOP, 0))
-        dead = s.getsockname()[1]
+    dead = ports.free_port(LOOP)
     st = settings(tmp, {"orch": (f"{msrv.url}/mcp", ("orch_queue_now",))})
     p = build(
         st,

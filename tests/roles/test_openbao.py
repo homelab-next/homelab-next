@@ -31,6 +31,8 @@ from pathlib import Path
 import pytest
 from rolerun import _invocation, calls, fake, first_run, run_cases, run_role
 
+from homelabnext.conform import ports
+
 pytestmark = pytest.mark.requires_tool("ansible-playbook", "openssl")
 
 ROLE = "openbao"
@@ -620,9 +622,7 @@ def test_main_refuses_a_pin_older_than_the_running_release(tmp_path, pki, runnin
 
 def closed_port() -> int:
     """A loopback port nothing listens on: a request to it is refused at once."""
-    with socket.socket() as sock:
-        sock.bind((LOOPBACK, 0))
-        return sock.getsockname()[1]
+    return ports.free_port(LOOPBACK)
 
 
 OLDER = "the pin is 2.7.4, older than what this host has run ("
@@ -1504,9 +1504,7 @@ def test_upgrade_refuses_a_downgrade_a_no_op_or_a_bad_checksum(tmp_path, pki, ta
 
 
 def free_port() -> int:
-    with socket.socket() as s:
-        s.bind((LOOPBACK, 0))
-        return s.getsockname()[1]
+    return ports.free_port(LOOPBACK)
 
 
 @pytest.mark.requires_tool("bao")

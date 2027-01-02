@@ -22,6 +22,8 @@ from pathlib import Path
 import yaml
 from rolerun import fake
 
+from homelabnext.conform import ports
+
 LOOPBACK = socket.gethostbyname("localhost")
 
 NAME = "git.example.internal"
@@ -44,11 +46,7 @@ MID = _module_id()
 
 def free_port() -> int:
     """A port nothing listens on."""
-    s = socket.socket()
-    s.bind((LOOPBACK, 0))
-    port = s.getsockname()[1]
-    s.close()
-    return port
+    return ports.free_port(LOOPBACK)
 
 
 def pem(kind: str, body: str = "x" * 20) -> str:

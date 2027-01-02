@@ -25,6 +25,8 @@ from typing import ClassVar
 import pytest
 from rolerun import last_run_vars, logging_fake, run_role
 
+from homelabnext.conform import ports
+
 ROOT = Path(__file__).resolve().parents[2]
 ROLE = ROOT / "ansible" / "roles" / "trivy"
 SENDER = ROLE / "files" / "trivy-intake-send.py"
@@ -304,9 +306,7 @@ def test_an_unreachable_receiver_a_bad_address_and_a_garbled_config_never_fail_t
     tmp_path, capsys
 ):
     write_scan(tmp_path / "state", rootfs=[vuln("CVE-2099-0001", "p", "1")])
-    with socket.socket() as s:
-        s.bind((LOOPBACK, 0))
-        dead = f"http://{LOOPBACK}:{s.getsockname()[1]}/x"
+    dead = f"http://{LOOPBACK}:{ports.free_port(LOOPBACK)}/x"
     assert run_sender(tmp_path, config(tmp_path, dead)) == 0
     assert "failed" in capsys.readouterr().err
     assert run_sender(tmp_path, config(tmp_path, "http://intake.example.com/x")) == 0  # not https

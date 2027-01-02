@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from homelabnext.conform import ports
 from homelabnext.generators.llm_gateway import main as gateway_main
 from homelabnext.secretseed.cli import main
 from tests.conform.controller_rig import ROOT, build_gateway
@@ -145,9 +146,7 @@ class Gateway:
 
 @pytest.fixture
 def port() -> int:
-    with socket.socket() as s:
-        s.bind((LOOPBACK, 0))
-        return s.getsockname()[1]
+    return ports.free_port(LOOPBACK)
 
 
 def test_a_gateway_client_key_is_drilled_against_the_gateway(tmp_path, monkeypatch, port, capsys):

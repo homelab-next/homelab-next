@@ -26,6 +26,8 @@ import pytest
 import yaml
 from rolerun import fake, first_run, run_role
 
+from homelabnext.conform import ports
+
 ROOT = Path(__file__).resolve().parents[2]
 pytestmark = pytest.mark.requires_tool("ansible-playbook")
 # the role under test is the one that ships the decision-model probe (named by what it does, not by product)
@@ -370,8 +372,6 @@ def test_long_state_check_refuses_a_reply_with_no_probability(tmp_path, answer):
 
 
 def test_long_state_check_refuses_when_nothing_listens(tmp_path):
-    with socket.socket() as sock:
-        sock.bind((LOOP, 0))
-        port = sock.getsockname()[1]
+    port = ports.free_port(LOOP)
     r = _longcheck(port, "--ready-timeout", "0.2")
     assert r.returncode == 1 and "not healthy" in r.stderr

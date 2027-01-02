@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import ipaddress
 import json
-import socket
 import ssl
 import subprocess
 import threading
@@ -28,6 +27,7 @@ from homelabnext.backups_mcp import (
     load_settings,
     make_server,
 )
+from homelabnext.conform import ports
 
 LOOP = str(ipaddress.IPv4Address(0x7F000001))
 HOST = str(ipaddress.IPv4Address(0xC000020A))  # documentation range
@@ -247,9 +247,7 @@ def pbs():
 
 
 def dead_port():
-    with socket.socket() as sk:
-        sk.bind((LOOP, 0))
-        return sk.getsockname()[1]
+    return ports.free_port(LOOP)
 
 
 def token_file(tmp_path, value, name):
