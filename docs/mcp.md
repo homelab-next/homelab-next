@@ -398,6 +398,13 @@ missing field with its words or its `help` (else `label`), so say there what bel
 limit). Given fields go into the front matter; `report` adds `form_problems: <number>`. A broken file
 stops the start and `--check`. A release without the setting does not start with it.
 
+**Notes the form is not for.** The optional key `"not_for": ["completion-request"]` names note types
+the form is not asked of, and it takes 1 to 10 texts. The form is skipped only when the note's `type`
+is one of them (case ignored) AND every item of its `related` names a note in `human/approved/`: a
+type alone is the writer's own word, so what it refers to has to say the same. Such a note is then
+written as without a form, and if the call gave form fields the answer names them in `form_ignored`
+instead of writing them. A release without this key refuses such a file.
+
 **Older notes about the same thing.** With the optional key `alike` the server does that search itself:
 
 ```json

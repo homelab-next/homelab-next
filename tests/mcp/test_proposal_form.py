@@ -40,8 +40,11 @@ NOTE = {
 GOOD = {"part": "widget", "known": "new", "problem": "widget is slow"}
 
 
-def form_of(mode="require"):
-    return proposal_form.parse({**copy.deepcopy(FORM), "mode": mode})
+def form_of(mode="require", not_for=()):
+    doc = {**copy.deepcopy(FORM), "mode": mode}
+    if not_for:
+        doc["not_for"] = list(not_for)
+    return proposal_form.parse(doc)
 
 
 def write_form(tmp_path, doc):
@@ -50,7 +53,7 @@ def write_form(tmp_path, doc):
     return p
 
 
-def settings(tmp_path, mode=None, **over):
+def settings(tmp_path, mode=None, form_extra=None, **over):
     root = tmp_path / "vault"
     (root / "snapshot").mkdir(parents=True, exist_ok=True)
     (root / "outbox").mkdir(exist_ok=True)
@@ -64,15 +67,17 @@ def settings(tmp_path, mode=None, **over):
         **over,
     }
     if mode:
-        doc["proposal_form"] = str(write_form(tmp_path, {**FORM, "mode": mode}))
+        doc["proposal_form"] = str(
+            write_form(tmp_path, {**FORM, "mode": mode, **(form_extra or {})})
+        )
     p = tmp_path / "settings.yml"
     p.write_text(json.dumps(doc))
     return p
 
 
-def call(tmp_path, mode, args):
+def call(tmp_path, mode, args, form_extra=None):
     """One ``write_proposal`` through ``handle_message``: (is_error, answer, front matter, note)."""
-    s = load_settings(settings(tmp_path, mode), contracts="")
+    s = load_settings(settings(tmp_path, mode, form_extra), contracts="")
     vault = Vault(s)
     scope = vault._scope(s.callers[0], "real")
     params = {"name": "write_proposal", "arguments": {**NOTE, **args}}
@@ -294,6 +299,105 @@ def test_a_value_cannot_break_the_front_matter(tmp_path, value):
     assert meta["status"] == "pending" and meta["related"] == []
     assert meta["problem"] == value.replace("\ud800", "\ufffd")
     assert note.count("\n---\n") == 1
+
+
+# ---------------------------------------------------------------- notes the form is not for
+
+DONE = "completion-request"
+APPROVED = ["human/approved/2026-01-01-a.md", "human/approved/2026-01-02-b.md"]
+
+
+def test_a_note_of_a_type_the_form_is_not_for_is_written(tmp_path):
+    err, answer, meta, _ = call(
+        tmp_path,
+        "require",
+        {"type": "Completion-Request", "related": APPROVED},
+        form_extra={"not_for": [DONE]},
+    )
+    assert not err and set(answer) == {"path"}
+    assert "part" not in meta and "form_problems" not in meta
+
+
+def test_in_report_mode_the_answer_has_no_form_key(tmp_path):
+    err, answer, meta, _ = call(
+        tmp_path,
+        "report",
+        {"type": DONE, "related": APPROVED},
+        form_extra={"not_for": [DONE]},
+    )
+    assert not err and "form" not in answer and "form_problems" not in meta
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {},  # no related at all
+        {"related": []},
+        {"related": ["human/approved/2026-01-01-a.md", "human/denied/x.md"]},
+        {"related": ["human/approved/"]},
+        {"related": ["human/approved/../denied/x.md"]},
+        {"type": "change", "related": APPROVED},  # another type: the form still holds it
+    ],
+)
+def test_a_type_alone_is_no_way_around_the_form(tmp_path, args):
+    err, text, _, _ = call(
+        tmp_path, "require", {"type": DONE, **args}, form_extra={"not_for": [DONE]}
+    )
+    assert err and "part is missing" in text
+
+
+def test_the_fields_the_call_gave_are_named_as_ignored(tmp_path):
+    err, answer, meta, _ = call(
+        tmp_path,
+        "require",
+        {"type": DONE, "related": APPROVED, "part": "widget"},
+        form_extra={"not_for": [DONE]},
+    )
+    assert not err and answer["form_ignored"] == ["part"] and "part" not in meta
+
+
+def test_an_alike_rule_is_not_searched_for_such_a_note(tmp_path):
+    older(tmp_path, f"snapshot/proposed/{OLD}", part="widget", problem=GOOD["problem"])
+    err, answer, _, _ = call(
+        tmp_path,
+        "require",
+        {"type": DONE, "related": APPROVED, **GOOD},
+        form_extra={"alike": RULE, "not_for": [DONE]},
+    )
+    assert not err and "alike" not in answer and "alike_skipped" not in answer
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        DONE,
+        [],
+        [3],
+        [""],
+        [" x"],
+        ["a", "A"],
+        [f"t{i}" for i in range(11)],
+    ],
+)
+def test_not_for_refusals(tmp_path, value):
+    doc = copy.deepcopy(FORM)
+    doc["not_for"] = value
+    with pytest.raises(proposal_form.FormError, match="not_for") as err:
+        proposal_form.load(write_form(tmp_path, doc))
+    assert "not_for" in str(err.value)
+
+
+def test_the_tool_says_which_types_take_no_fields(tmp_path):
+    lane = load_settings(settings(tmp_path), contracts="").callers[0].lanes["real"]
+    plain = tools_for(lane, None, form_of("require"))["write_proposal"]
+    assert "takes none of these fields" not in plain["description"]
+    asked = tools_for(lane, None, form_of("require", not_for=(DONE,)))["write_proposal"]
+    assert (
+        f"A note of type {DONE} whose related names only notes in human/approved/"
+        in (asked["description"])
+    )
+    assert asked["description"].endswith("takes none of these fields.")
+    assert asked["inputSchema"]["required"] == plain["inputSchema"]["required"]
 
 
 # ---------------------------------------------------------------- older notes about the same thing
