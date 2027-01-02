@@ -88,7 +88,6 @@ class Check:
     tactic: str
     path: str  # the file it creates and removes ("" for none); ``{m}`` is the marker
     dirs: tuple[str, ...] = ()  # folders made for that file and removed, outermost first
-    sudo: bool = True  # False: run as the SSH login user, without sudo
 
 
 CHECKS: dict[str, Check] = {
@@ -108,12 +107,12 @@ CHECKS: dict[str, Check] = {
     "kernel-module-list": Check("T1547.006", "persistence", "/etc/modules-load.d/{m}.conf"),
     "ssh-refused": Check("T1110.001", "credential-access", ""),
     "dns-listed-name": Check("T1071.004", "command-and-control", ""),
-    "inline-python": Check("T1059.006", "execution", "", sudo=False),
-    "download-to-shell": Check("T1059.004", "execution", "", sudo=False),
-    "interactive-shell": Check("T1059.004", "execution", "", sudo=False),
-    "decoded-to-shell": Check("T1140", "defense-evasion", "", sudo=False),
-    "staged-binary": Check("T1105", "command-and-control", "/dev/shm/{m}", sudo=False),
-    "shadow-read": Check("T1003.008", "credential-access", "", sudo=False),
+    "inline-python": Check("T1059.006", "execution", ""),
+    "download-to-shell": Check("T1059.004", "execution", ""),
+    "interactive-shell": Check("T1059.004", "execution", ""),
+    "decoded-to-shell": Check("T1140", "defense-evasion", ""),
+    "staged-binary": Check("T1105", "command-and-control", "/dev/shm/{m}"),
+    "shadow-read": Check("T1003.008", "credential-access", ""),
     "log-removed": Check("T1070.002", "defense-evasion", "/var/log/{m}.log"),
 }
 
@@ -197,20 +196,22 @@ def _paths(name: str, marker: str) -> tuple[str, list[str]]:
 
 def _command_line(name: str, marker: str) -> str | None:
     """The one-line body of a command check, or None for the older file, DNS and SSH checks."""
+    # auditd hex-encodes an argument with spaces, quotes or control characters and the SIEM drops
+    # it, so the marker goes as a word of its own
     qm = shlex.quote(marker)
     if name == "inline-python":
-        prog = shlex.quote(f"print({json.dumps(marker)})")
-        return f"command -v python3 >/dev/null || exit 67; python3 -c {prog}\n"
+        return f"command -v python3 >/dev/null || exit 67; python3 -c 'print(1)' {qm} >/dev/null\n"
     if name == "download-to-shell":
-        cmd = shlex.quote(f"curl -s file:///dev/null | sh # {marker}")
-        return f"command -v curl >/dev/null || exit 67; sh -c {cmd}\n"
+        return (
+            f"command -v curl >/dev/null || exit 67; sh -c 'curl -s file:///dev/null | sh' {qm}\n"
+        )
     if name == "interactive-shell":
-        cmd = shlex.quote(f"true # {marker}")
-        return f"command -v bash >/dev/null || exit 67; bash -i -c {cmd} 2>/dev/null\n"
+        return f"command -v bash >/dev/null || exit 67; bash -i -c true {qm} 2>/dev/null\n"
     if name == "decoded-to-shell":
-        b64 = base64.b64encode(f": {qm}".encode()).decode("ascii")
-        cmd = shlex.quote(f"echo {shlex.quote(b64)} | base64 -d | sh # {marker}")
-        return f"command -v base64 >/dev/null || exit 67; sh -c {cmd}\n"
+        b64 = base64.b64encode(b": x").decode("ascii")
+        return (
+            f"command -v base64 >/dev/null || exit 67; sh -c 'echo {b64} | base64 -d | sh' {qm}\n"
+        )
     if name == "staged-binary":
         q, _ = _paths(name, marker)
         undo = shlex.quote(f"rm -f -- {q}")
@@ -220,9 +221,8 @@ def _command_line(name: str, marker: str) -> str | None:
         )
     if name == "shadow-read":
         return (
-            '[ "$(id -u)" -ne 0 ] || exit 65; command -v grep >/dev/null || exit 67; '
-            f"out=$(LC_ALL=C grep -c {qm} /etc/shadow 2>&1) || true; "
-            "case $out in *'Permission denied'*) ;; *) exit 66 ;; esac\n"
+            "command -v stat >/dev/null || exit 67; "
+            f"sh -c 'stat -c %a /etc/shadow >/dev/null' {qm}\n"
         )
     if name == "log-removed":
         q, _ = _paths(name, marker)
@@ -236,9 +236,9 @@ def _command_line(name: str, marker: str) -> str | None:
 
 
 def script(name: str, marker: str, host: str, dns: ListedDns | None = None) -> str:
-    """The shell text run on the target (as root when ``Check.sudo`` is true, else as the login
-    user).  It first checks that it is on ``host``.  Any file or folder it makes is removed on
-    exit; a persistence file holds one comment line and is never enabled, loaded or run."""
+    """The shell text run as root on the target.  It first checks that it is on ``host``.  Any file
+    or folder it makes is removed on exit; a persistence file holds one comment line and is never
+    enabled, loaded or run."""
     _check_marker(marker)
     head = f'set -eu\n[ "$(hostname -s)" = {shlex.quote(host)} ] || exit 64\n'
     if name == "ssh-refused":
@@ -265,13 +265,11 @@ def script(name: str, marker: str, host: str, dns: ListedDns | None = None) -> s
     )
 
 
-#: how the script and the runner's own removal are started, as root (``Check.sudo``) or as the
-#: login user.  The script and paths go in on standard input, never on a command line: ``sudo``
-#: logs its command line, and an alert on that log would hold the marker and pass for the technique
+#: how the script and the runner's own removal are started, as root.  The script and paths go in on
+#: standard input, never on a command line: ``sudo`` logs its command line, and an alert on that
+#: log would hold the marker and pass for the technique
 RUN = "sudo -n sh -s"
-USER_RUN = "sh -s"
 CLEANUP = "sudo -n sh -eu -s"
-USER_CLEANUP = "sh -eu -s"
 
 
 def cleanup_script(name: str, marker: str) -> str:
@@ -578,14 +576,12 @@ def run_check(
     record("stopped", "not_run", started)  # on disk before anything happens on the target
     if name in QUIET:
         atomic_write_text(last, started.isoformat() + "\n")
-    shell = RUN if check.sudo else USER_RUN
-    clean_shell = CLEANUP if check.sudo else USER_CLEANUP
     code, out, cleanup = 255, "", "none"
     try:
-        code, out = remote(dest, shell, text)
+        code, out = remote(dest, RUN, text)
     finally:
         if path:  # again, whatever happened, and then look: the script's own trap is not trusted
-            gone, _ = remote(dest, clean_shell, cleanup_script(name, marker))
+            gone, _ = remote(dest, CLEANUP, cleanup_script(name, marker))
             cleanup = "clean" if gone == 0 else "NOT VERIFIED: look for " + path
     finished = now()
     rec = record(*(("finished", "success") if code == 0 else ("failed", "not_run")), finished)
