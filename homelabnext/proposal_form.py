@@ -6,6 +6,7 @@ by field. The lists are the site's own file; nothing is listed here.
 A list always has ``unknown``, and ``unknown`` asks for ``gap_<field>``: what the list is missing.
 
 ``alike`` says when an older note is about the same thing; the server does the looking.
+``not_for`` names the note types the form is not asked of; :meth:`Form.applies` says when.
 """
 
 from __future__ import annotations
@@ -43,6 +44,9 @@ _LITTLE = frozenset((
     "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in", "into", "is", "it", "its",
     "new", "no", "not", "of", "on", "or", "per", "that", "the", "this", "to", "with",
 ))  # fmt: skip
+#: a related path names an approved note when it is this folder plus one file name
+_APPROVED_DIR = "human/approved/"
+_NOT_FOR_MAX = 10
 _TEXT_KEYS = {"max_chars", "max_words", "pattern"}
 _CONDITIONS = ("needed_when", "needed_unless")
 _FIELD_KEYS = {"name", "label", "help", "options", *_TEXT_KEYS, *_CONDITIONS}
@@ -186,11 +190,38 @@ class Alike:
         return any(isinstance(v := args.get(f), str) and whole.search(v) for f in self.answer)
 
 
+def _approved(value: Any) -> bool:
+    """Whether ``value`` is a path of a note a person approved: ``human/approved/<file name>``,
+    nothing else: no other folder, no further folder and no ``.`` or ``..``."""
+    if not isinstance(value, str) or not value.startswith(_APPROVED_DIR):
+        return False
+    name = value[len(_APPROVED_DIR) :]
+    return bool(name) and "/" not in name and name not in (".", "..")
+
+
 @dataclass(frozen=True)
 class Form:
     mode: str
     fields: tuple[Field, ...]
     alike: Alike | None = None
+    #: the note types the form is not asked of
+    not_for: tuple[str, ...] = ()
+
+    def applies(self, args: Mapping[str, Any]) -> bool:
+        """Whether the form is asked of this call.
+
+        False only when ``type`` is one of ``not_for`` AND every item of ``related`` names a note in
+        ``human/approved/``. A type alone is the writer's own word, and would be a way around the
+        form: a note may call itself anything, so what it refers to has to say the same.
+        """
+        if not isinstance(kind := args.get("type"), str):
+            return True
+        if kind.strip().casefold() not in {t.casefold() for t in self.not_for}:
+            return True
+        related = args.get("related")
+        if not isinstance(related, list) or not related:
+            return True
+        return not all(_approved(item) for item in related)
 
     def names(self) -> list[str]:
         """Every argument the form adds, in the form's order: a field, then its gap."""
@@ -331,10 +362,30 @@ def _alike(raw: Any, fields: Mapping[str, Field]) -> Alike:
     )
 
 
+def _not_for(raw: Any) -> tuple[str, ...]:
+    """The optional top key ``not_for``: the note types the form is not asked of."""
+    if not isinstance(raw, list) or not 1 <= len(raw) <= _NOT_FOR_MAX:
+        raise FormError(f"not_for is a list of 1 to {_NOT_FOR_MAX} texts")
+    seen: set[str] = set()
+    out = []
+    for value in raw:
+        if not _one_line(value, _WORD_MAX):
+            raise FormError(f"not_for: each type is one line of at most {_WORD_MAX} characters")
+        if not value or value != value.strip():
+            raise FormError("not_for: each type is not empty and is trimmed")
+        if value.casefold() in seen:
+            raise FormError(f"not_for: {value} is there twice")
+        seen.add(value.casefold())
+        out.append(value)
+    return tuple(out)
+
+
 def parse(doc: Any) -> Form:
     """The form in ``doc``. A key this server does not know is an error, never silently no rule."""
-    if not isinstance(doc, dict) or set(doc) - {"alike"} != _TOP_KEYS:
-        raise FormError("a form has schema_version, mode, fields, maybe alike, and nothing else")
+    if not isinstance(doc, dict) or set(doc) - {"alike", "not_for"} != _TOP_KEYS:
+        raise FormError(
+            "a form has schema_version, mode, fields, maybe alike and not_for, and nothing else"
+        )
     if type(doc["schema_version"]) is not int or doc["schema_version"] != 1:
         raise FormError("schema_version is 1")
     if doc["mode"] not in MODES:
@@ -358,7 +409,8 @@ def parse(doc: Any) -> Form:
             if wrong := [v for v in values if v.casefold() not in _folded(options)]:
                 raise FormError(f"field {f.name}: {key}: {other} has no option {_shown(wrong[0])}")
     alike = _alike(doc["alike"], fields) if "alike" in doc else None
-    return Form(doc["mode"], tuple(fields.values()), alike)
+    not_for = _not_for(doc["not_for"]) if "not_for" in doc else ()
+    return Form(doc["mode"], tuple(fields.values()), alike, not_for)
 
 
 def _no_key_twice(pairs: list[tuple[str, Any]]) -> dict[str, Any]:

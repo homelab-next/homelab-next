@@ -1650,6 +1650,11 @@ def _ask_form(tool: dict[str, Any], form: proposal_form.Form) -> None:
         " Also fill in the form's fields. Where a field has a list, only its words count; if none "
         f"fits, answer unknown and say in gap_<field> what is missing; do not guess: {what}."
     )
+    if form.not_for:
+        tool["description"] += (
+            f" A note of type {' or '.join(form.not_for)} whose related names only notes in "
+            "human/approved/ takes none of these fields."
+        )
     if form.mode == "require":
         schema["required"] += [f.name for f in form.fields if f.always_needed]
 
@@ -3076,6 +3081,12 @@ class Vault(CallerAuth):
         if not matches(scope.lane_scope.writable, "proposed/x.md"):
             raise ToolError("this lane cannot write proposals")
         form = self.s.form
+        ignored: list[str] = []
+        if form is not None and not form.applies(args):
+            # the form is not for this note: written as if the server had no form. The fields the
+            # call did give are named, so a caller is not left thinking they were filed
+            ignored = [k for k in form.names() if proposal_form.given(args.get(k))]
+            form = None
         problems = form.problems(args) if form is not None else []
         alike: dict[str, Any] = {}
         if form is not None and form.alike is not None:
@@ -3108,7 +3119,7 @@ class Vault(CallerAuth):
         rel = self._create(scope, "proposed/", stem, ".md", f"---\n{fm}---\n\n{body}\n")
         if form is not None and form.mode == "report":
             return {"path": rel, "form": problems, **alike}
-        return {"path": rel, **alike}
+        return {"path": rel, **({"form_ignored": ignored} if ignored else {}), **alike}
 
 
 def handle_message(vault: Vault, scope: Scope, msg: Any) -> dict[str, Any] | None:
