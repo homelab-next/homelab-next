@@ -90,6 +90,8 @@ SHADOW_STEP_ACTION = "homelabnext.step"  # the rendered pack's one step action
 # st2-live enforces each rule's own min_shadow_days; one source reads every rule over one window,
 # so a shorter-window rule is read in the same counter (a source may set mapping.window_s)
 SHADOW_WINDOW_S = 604800
+SHADOW_WARN_S = 86400  # warn while a failure is newer than this
+SHADOW_WARN_FAIL_PCT = 5  # warn when more than 5 of 100 finished runs in the window failed
 SHADOW_MAX_PAGES = 50  # a bound on one poll: 50 pages of `limit` executions
 SHADOW_PAGE = 100  # the default page: api.max_page_size, the most a non-admin key may ask for
 RUN_FAILED = ("failed", "timeout", "abandoned")
@@ -476,13 +478,28 @@ def shadow_failures(summary: str) -> str:
     return f"{m[3]} of {of}{runs} run{'' if runs == 1 else 's'} failed in the last {span}"
 
 
+def _shadow_warns(
+    runs: int, failed: int, latest: float, last_fail: float | None, now: float
+) -> bool:
+    if last_fail is None:
+        return False
+    return (
+        last_fail == latest
+        or now - last_fail < SHADOW_WARN_S
+        or failed * 100 > SHADOW_WARN_FAIL_PCT * runs
+    )
+
+
 def automation_shadow(
     executions: Any, mapping: Mapping[str, Any], now: float, capped: bool = False
 ) -> list[Draft]:
     """The ``step`` executions of the window -> one item per pack (``shadow:<pack>``, the pack of
     rule ``on_<pack>``): the would-act records (``result: shadow``), the quiet evaluations
-    (``skipped``: the step's ``when`` did not hold), the failures, and the first and latest record.
-    A live result (submitted, executed, held, denied) or a refusal counts as ``other``."""
+    (``skipped``: the step's ``when`` did not hold), the failures, and the first and latest record
+    (plus ``last failure`` when any failed).  An item warns while a failure is current: the newest
+    finished run failed, a failure is newer than a day, or more than 5 of
+    100 runs in the window failed.  A live result (submitted, executed, held, denied) or a refusal
+    counts as ``other``."""
     if not isinstance(executions, list):
         raise MappingError("automation: /executions returns a list of executions")
     window = int(mapping.get("window_s") or SHADOW_WINDOW_S)
@@ -506,10 +523,15 @@ def automation_shadow(
         status = raw_text(ex.get("status"))
         if status not in RUN_FAILED and status != "succeeded":
             continue  # still running, or canceled: evidence neither way
-        row = per.setdefault(pack, {"shadow": 0, "quiet": 0, "failed": 0, "other": 0, "ts": []})
+        row = per.setdefault(
+            pack,
+            {"shadow": 0, "quiet": 0, "failed": 0, "other": 0, "ts": [], "last_fail": None},
+        )
         got = _step_result(ex)
         if status in RUN_FAILED:
             row["failed"] += 1
+            if row["last_fail"] is None or started > row["last_fail"]:
+                row["last_fail"] = started
         elif got.get("result") == "shadow":
             row["shadow"] += 1
         elif got.get("skipped") is True:
@@ -523,14 +545,18 @@ def automation_shadow(
     for pack in sorted(per):
         row = per[pack]
         ts = sorted(row["ts"])
+        last_fail = row["last_fail"]
         other = f", {row['other']} other" if row["other"] else ""
+        failed_at = f", last failure {iso(last_fail)}" if last_fail is not None else ""
+        warns = _shadow_warns(len(ts), row["failed"], ts[-1], last_fail, now)
         out.append(
             Draft(
                 clean_item(f"shadow:{pack}", "shadow"),
-                "warn" if row["failed"] else "ok",
+                "warn" if warns else "ok",
                 clean_summary(
                     f"{row['shadow']} would-act, {row['quiet']} quiet, {row['failed']} failed"
-                    f"{other} in the last {span}; first {iso(ts[0])}, latest {iso(ts[-1])}{more}"
+                    f"{other} in the last {span}; first {iso(ts[0])}, latest {iso(ts[-1])}"
+                    f"{failed_at}{more}"
                 ),
                 value=row["shadow"],
             )
@@ -733,7 +759,7 @@ _KIND_KEYS: dict[str, set[str]] = {
     _EXECUTION_KIND: _EXECUTION_KEYS,
     "poll-nifi": {"module", "states", "thresholds", "limit", "allow_plaintext"},
 }
-# builtin automation-shadow: no states (an item is ok, or warn when a step run failed)
+# builtin automation-shadow: no states (warns while a failure is current)
 _SHADOW_KEYS = {"module", "builtin", "window_s", "limit", "allow_plaintext"}
 _STATE_WORDS: dict[str, tuple[str, ...]] = {
     "poll-uptime-kuma": tuple(KUMA_STATES),
