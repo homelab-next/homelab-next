@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # The secret store depends on nothing (it is the first thing a cold start needs: ADR-0042
 # decision 7), so readiness asks whether its API answers and says, honestly, what state it is in:
-# uninitialised, sealed, or unsealed (active or standby), and whether a restart is owed. It fails
+# uninitialised, sealed, or unsealed (active or standby), and whether a restart is owed (ignoring
+# a record older than when the unit became active). It fails
 # only when the API does not answer; health is what fails on sealed.
 - block:
     - name: Ask the server for its state (every state answers 200 with these codes)
@@ -28,12 +29,37 @@
              else 'sealed' if openbao_ready.json.sealed | default(true)
              else 'unsealed-standby' if openbao_ready.json.standby | default(false)
              else 'unsealed-active' }}
+    - name: Ask when the running server became active
+      ansible.builtin.command:
+        argv:
+          - "{{ openbao_systemctl_cli }}"
+          - show
+          - --property=ActiveEnterTimestamp
+          - --value
+          - --timestamp=unix
+          - "{{ openbao_service }}.service"
+      register: openbao_ready_active_since
+      changed_when: false
+      failed_when: false
+      check_mode: false  # read-only
+      when: openbao_owed.stat.exists and openbao_state != 'unreachable'
+    - name: Decide whether the recorded restart is still owed
+      ansible.builtin.set_fact:
+        openbao_ready_owed: >-
+          {{ openbao_owed.stat.exists
+             and not (openbao_state != 'unreachable'
+                      and (openbao_ready_active_since.rc | default(1)) == 0
+                      and ((openbao_ready_active_since.stdout | default('', true) | trim
+                            | regex_search('^@[1-9][0-9]*$')) is not none)
+                      and openbao_owed.stat.mtime is defined
+                      and (((openbao_ready_active_since.stdout | trim)[1:] | int)
+                           > (openbao_owed.stat.mtime | float))) }}
     - name: Report it
       ansible.builtin.debug:
         msg: >-
           openbao {{ openbao_logical_id }}: {{ openbao_state }}{{
           (', version ' ~ openbao_ready.json.version) if openbao_ready.json.version is defined else '' }}{{
-          ', a restart is owed (' ~ openbao_owed.stat.path ~ ')' if openbao_owed.stat.exists else '' }}
+          ', a restart is owed (' ~ openbao_owed.stat.path ~ ')' if openbao_ready_owed | bool else '' }}
     - name: Fail when the API does not answer
       ansible.builtin.assert:
         that: openbao_state != 'unreachable'

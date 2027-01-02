@@ -18,7 +18,10 @@ never enables a secrets engine or an auth method. Those are the operator's acts,
 restart seals the server, so the role restarts a running one only when told to
 (`openbao_allow_restart: true`, while the operator can unseal); otherwise it records the restart
 as owed in `<openbao_state_dir>/restart-owed` (reasons merged across runs), which the readiness
-hook reports and the health hook reports as a `WARN` line. A new TLS certificate or key needs no
+hook reports and the health hook reports as a `WARN` line. A start or restart clears it —
+including one outside `main` (a reboot, a manual `systemctl restart` or a crash restart): once the
+unit became active after the record was written, `main` removes it without restarting the server,
+and `readiness` and `health` stop reporting it. A new TLS certificate or key needs no
 restart: the server reloads them on `SIGHUP` (`systemctl reload`) and stays unsealed.
 
 ## Design choices

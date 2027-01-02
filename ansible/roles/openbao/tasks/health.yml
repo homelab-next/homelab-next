@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Healthy means initialised, unsealed and serving (active, or an unsealed standby of a cluster),
 # running the pinned release. Sealed or uninitialised fails, by name. A restart owed (a change the
-# running server has not loaded: <openbao_state_dir>/restart-owed) does not fail it, since the
+# running server has not loaded: <openbao_state_dir>/restart-owed, unless the unit became active
+# after the record was written) does not fail it, since the
 # server is serving, but is reported as a WARN line naming the reasons: role interface v1 has
 # pass and fail only, so the warning is the message. It changes nothing (role interface v1): the
 # release record downgrade.yml reads is main's to write (release_seen.yml). With ACME it also fails
@@ -70,18 +71,43 @@
       ansible.builtin.stat:
         path: "{{ openbao_state_dir }}/restart-owed"
       register: openbao_health_owed
+    - name: Ask when the running server became active
+      ansible.builtin.command:
+        argv:
+          - "{{ openbao_systemctl_cli }}"
+          - show
+          - --property=ActiveEnterTimestamp
+          - --value
+          - --timestamp=unix
+          - "{{ openbao_service }}.service"
+      register: openbao_health_active_since
+      changed_when: false
+      failed_when: false
+      check_mode: false  # read-only
+      when: openbao_health_owed.stat.exists
+    - name: Decide whether the recorded restart is still owed
+      ansible.builtin.set_fact:
+        openbao_health_restart_owed: >-
+          {{ openbao_health_owed.stat.exists
+             and not ((openbao_health_active_since.rc | default(1)) == 0
+                      and ((openbao_health_active_since.stdout | default('', true) | trim
+                            | regex_search('^@[1-9][0-9]*$')) is not none)
+                      and openbao_health_owed.stat.mtime is defined
+                      and (((openbao_health_active_since.stdout | trim)[1:] | int)
+                           > (openbao_health_owed.stat.mtime | float))) }}
     - name: Read the reasons
       ansible.builtin.slurp:
         src: "{{ openbao_state_dir }}/restart-owed"
       register: openbao_health_owed_record
-      when: openbao_health_owed.stat.exists
+      when: openbao_health_restart_owed | bool
     - name: Warn that a restart is owed
       ansible.builtin.debug:
         msg: >-
           WARN openbao {{ openbao_logical_id }}: a restart is owed
           ({{ ((openbao_health_owed_record.content | b64decode | from_json).reasons | default([])) | join(', ') or 'reasons not recorded' }}):
           the running server has not loaded them. A restart SEALS it; restart while the operator can
-          unseal (main with openbao_allow_restart: true). A crash restart (Restart=on-failure) or a
-          reboot would load them too, sealed.
-      when: openbao_health_owed.stat.exists
+          unseal (main with openbao_allow_restart: true, or systemctl restart {{ openbao_service }}).
+          A crash restart (Restart=on-failure) or a reboot loads them too, sealed, and the next
+          main clears the record once the unit became active after it was written.
+      when: openbao_health_restart_owed | bool
   tags: [health]

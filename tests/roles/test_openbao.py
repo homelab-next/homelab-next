@@ -408,23 +408,46 @@ if sys.argv[1] == "is-active":
     sys.exit(0 if os.path.exists(STATE + ".active") else 3)
 if sys.argv[1] == "is-enabled":
     print("enabled")
+if sys.argv[1] == "show":
+    assert "--property=ActiveEnterTimestamp" in sys.argv[2:]
+    assert "--value" in sys.argv[2:] and "--timestamp=unix" in sys.argv[2:]
+    f = STATE + ".active-enter"
+    if os.path.exists(f):
+        val = open(f).read()
+        if val == "FAIL":
+            sys.exit(1)
+        print(val)
 """
 
 
-def service_vars(tmp_path: Path, port: int, active: bool, **kw) -> dict:
+def fake_systemctl(tmp_path: Path, *, active: bool, active_enter: str | None = None) -> str:
     marker = tmp_path / "unit"
+    active_file = Path(str(marker) + ".active")
+    enter_file = Path(str(marker) + ".active-enter")
     if active:
-        Path(str(marker) + ".active").write_text("")
+        active_file.write_text("")
+    else:
+        active_file.unlink(missing_ok=True)
+    if active_enter is not None:
+        enter_file.write_text(active_enter)
+    else:
+        enter_file.unlink(missing_ok=True)
     body = SYSTEMCTL.replace("LOG", repr(str(tmp_path / "calls.log"))).replace(
         "STATE", repr(str(marker))
     )
+    return fake(tmp_path / "systemctl", body)
+
+
+def service_vars(
+    tmp_path: Path, port: int, active: bool, *, active_enter: str | None = None, **kw
+) -> dict:
     # what service.yml asks after the start (release_seen.yml): a refused port, not a DNS lookup
     kw.setdefault("openbao_api_addr", f"https://{LOOPBACK}:{closed_port()}")
     return base(
         tmp_path,
         openbao_listen_address=LOOPBACK,
         openbao_port=port,
-        openbao_systemctl_cli=fake(tmp_path / "systemctl", body),
+        openbao_systemctl_cli=fake_systemctl(tmp_path, active=active, active_enter=active_enter),
         **kw,
     )
 
@@ -489,6 +512,103 @@ def test_owed_reasons_merge_with_what_an_earlier_run_recorded(tmp_path):
     owed = json.loads((tmp_path / "state" / "restart-owed").read_text())
     assert owed == {"reasons": ["release", "configuration"]}
     assert "(release, configuration)" in r.stdout
+
+
+OWED_TIME = 1700000000
+
+
+def write_owed(tmp_path: Path, reasons: list[str] | None = None, mtime: float = OWED_TIME) -> Path:
+    state = tmp_path / "state"
+    state.mkdir(exist_ok=True)
+    state.chmod(0o750)
+    owed = state / "restart-owed"
+    owed.write_text(json.dumps({"reasons": reasons or ["release"]}) + "\n")
+    os.utime(owed, (mtime, mtime))
+    return owed
+
+
+def test_a_reboot_after_the_record_clears_the_owed_restart_without_restarting(tmp_path):
+    """A reboot (or manual restart) started the unit after restart-owed was written: check mode
+    leaves the file alone and warns nothing; main removes the stale record without restarting
+    (and sealing) the server, and a second run changes nothing."""
+    owed = write_owed(tmp_path)
+    with listener() as port:
+        v = service_vars(tmp_path, port, active=True, active_enter=f"@{OWED_TIME + 60}")
+        dry = check_run(tmp_path, "service", dict(v, openbao_config={"changed": False}))
+        assert dry.returncode == 0, dry.stdout + dry.stderr
+        assert re.search(
+            r"TASK \[openbao : Clear a recorded restart once the server started fresh\]"
+            r"[^\n]*\n+changed:",
+            dry.stdout,
+        ), dry.stdout
+        assert owed.exists()
+        assert "A restart SEALS it" not in dry.stdout
+        assert not any(c.split()[1] in ("start", "restart") for c in calls(tmp_path))
+
+        r = run_service(tmp_path, v, changed=False)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert not owed.exists()
+        assert "A restart SEALS it" not in r.stdout
+        assert not any(c.split()[1] in ("start", "restart") for c in calls(tmp_path))
+
+        again = run_service(tmp_path, v, changed=False)
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert re.search(r"localhost\s*: ok=\d+\s+changed=0 ", again.stdout), again.stdout
+    assert [c.split()[1] for c in calls(tmp_path)] == ["is-enabled", "is-active"]
+    assert not owed.exists()
+
+
+@pytest.mark.parametrize("delta", [-60, 0])
+def test_a_server_older_than_or_as_old_as_the_record_still_owes_a_restart(tmp_path, delta):
+    owed = write_owed(tmp_path)
+    with listener() as port:
+        v = service_vars(tmp_path, port, active=True, active_enter=f"@{OWED_TIME + delta}")
+        r = run_service(tmp_path, v, changed=False)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert owed.exists()
+    assert "A restart SEALS it" in r.stdout
+    assert not any(c.split()[1] in ("start", "restart") for c in calls(tmp_path))
+
+
+@pytest.mark.parametrize("active_enter", ["", "@0", "n/a", "Tue 2026-01-01 00:00:00 UTC", "FAIL"])
+def test_an_unreadable_unit_time_keeps_the_restart_owed(tmp_path, active_enter):
+    owed = write_owed(tmp_path)
+    with listener() as port:
+        v = service_vars(tmp_path, port, active=True, active_enter=active_enter)
+        r = run_service(tmp_path, v, changed=False)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert owed.exists()
+    assert "A restart SEALS it" in r.stdout
+    assert not any(c.split()[1] in ("start", "restart") for c in calls(tmp_path))
+
+
+def test_a_new_reason_in_the_same_run_keeps_the_restart_owed_even_after_a_reboot(tmp_path):
+    owed = write_owed(tmp_path, reasons=["release"])
+    with listener() as port:
+        v = service_vars(tmp_path, port, active=True, active_enter=f"@{OWED_TIME + 60}")
+        r = run_service(tmp_path, v, changed=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert owed.exists()
+    assert "configuration" in json.loads(owed.read_text())["reasons"]
+    assert "A restart SEALS it" in r.stdout
+    assert not any(c.split()[1] in ("start", "restart") for c in calls(tmp_path))
+
+
+def test_allow_restart_does_not_restart_when_the_record_is_stale(tmp_path):
+    owed = write_owed(tmp_path)
+    with listener() as port:
+        v = service_vars(
+            tmp_path,
+            port,
+            active=True,
+            active_enter=f"@{OWED_TIME + 60}",
+            openbao_allow_restart=True,
+        )
+        r = run_service(tmp_path, v, changed=False)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not owed.exists()
+    assert "A restart SEALS it" not in r.stdout
+    assert not any(c.split()[1] in ("start", "restart") for c in calls(tmp_path))
 
 
 TLS_RESULTS = ["openbao_tls_cert_copy", "openbao_tls_key_copy", "openbao_tls_test_cert"]
@@ -895,7 +1015,29 @@ def test_readiness_reports_an_owed_restart(tmp_path, pki):
         (tmp_path / "state").mkdir()
         (tmp_path / "state" / "restart-owed").write_text("{}\n")
         r = run_role(tmp_path, ROLE, "readiness", v)
-    assert r.returncode == 0 and "a restart is owed" in r.stdout, r.stdout
+    assert r.returncode == 0 and ", a restart is owed (" in r.stdout, r.stdout
+
+
+def test_health_and_readiness_ignore_a_stale_restart_record(tmp_path, pki):
+    """After a reboot, health and readiness stop reporting a record older than when the unit
+    became active (without removing it: both are read-only), and still report one newer than it."""
+    owed = write_owed(tmp_path, reasons=["release"])
+    with fake_openbao(pki, 200, ACTIVE) as url:
+        cli = fake_systemctl(tmp_path, active=True, active_enter=f"@{OWED_TIME + 60}")
+        v = hook_vars(tmp_path, pki, url, openbao_systemctl_cli=cli)
+        h_stale = run_role(tmp_path, ROLE, "health", v)
+        r_stale = run_role(tmp_path, ROLE, "readiness", v)
+        assert owed.exists()  # neither hook changes state
+        cli = fake_systemctl(tmp_path, active=True, active_enter=f"@{OWED_TIME - 60}")
+        v = hook_vars(tmp_path, pki, url, openbao_systemctl_cli=cli)
+        h_owed = run_role(tmp_path, ROLE, "health", v)
+        r_owed = run_role(tmp_path, ROLE, "readiness", v)
+    assert h_stale.returncode == 0 and "WARN" not in h_stale.stdout, h_stale.stdout
+    assert r_stale.returncode == 0 and ", a restart is owed (" not in r_stale.stdout, r_stale.stdout
+    assert h_owed.returncode == 0 and "WARN openbao secrets: a restart is owed (release)" in (
+        h_owed.stdout
+    )
+    assert r_owed.returncode == 0 and ", a restart is owed (" in r_owed.stdout, r_owed.stdout
 
 
 def test_readiness_fails_when_the_api_is_silent(tmp_path, pki):
