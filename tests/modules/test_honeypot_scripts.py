@@ -557,6 +557,49 @@ def test_the_request_carries_the_configured_budget(report, monkeypatch):
     assert seen["body"]["model"] == "brief" and seen["body"]["max_tokens"] == 4000
 
 
+def _day(report, monkeypatch, rows):
+    """fetch_events() over answer rows given as {column: value}; (events, other events, statement)."""
+    said = []
+    cols = ["event_type", "src_ip", "dest_port", "alert_signature", "path", "ua", "raw", "t"]
+
+    def lake_query(sql):
+        said.append(sql)
+        return cols, [[row.get(c) for c in cols] for row in rows]
+
+    monkeypatch.setattr(report, "EVENTS", "cat.honeypot.events")
+    monkeypatch.setattr(report, "lake_query", lake_query)
+    return (*report.fetch_events(), said[0])
+
+
+def test_the_day_is_read_without_the_raw_text_of_what_is_only_counted(report, monkeypatch):
+    """The unit was killed at its memory limit on 2027-01-02: every raw text of a day was held."""
+    _, _, sql = _day(report, monkeypatch, [])
+    columns = sql.split(" FROM ")[0]
+    assert columns.count("CASE WHEN event_type = 'http_payload' THEN raw END AS raw") == 1
+    rest = columns.replace("CASE WHEN event_type = 'http_payload' THEN raw END AS raw", "")
+    rest = re.sub(r"json_extract_scalar\(raw, '\$\.[a-z_]+'\)", "", rest)
+    assert not re.search(r"\braw\b", rest)
+    for name in ("path", "url", "user_agent", "ua"):
+        assert f"json_extract_scalar(raw, '$.{name}')" in columns
+
+
+def test_the_page_counts_addresses_and_clients_from_the_short_fields(report, monkeypatch):
+    probe = json.dumps({"path": "/a.php", "body": "x=1", "src_ip": PUBLIC_172})
+    rows = [
+        {"event_type": "http_visit", "src_ip": PUBLIC_172, "path": "/only-short", "ua": "agent-7"},
+        {"event_type": "http_payload", "src_ip": PUBLIC_172, "path": "/a.php", "raw": probe},
+        {"event_type": "http_payload", "src_ip": PUBLIC_172, "raw": "no json"},
+        {"event_type": "alert", "src_ip": FRIEND_1, "dest_port": "22"},
+    ]
+    for n, row in enumerate(rows):
+        row["t"] = f"2027-01-01 00:0{n}:00.000000 UTC"
+    ev, other, _ = _day(report, monkeypatch, rows)
+    assert [e["bucket"] for e in other] == ["friendly"] and len(ev) == 3
+    assert ev[1]["raw"]["body"] == "x=1" and ev[0]["raw"] == {} and ev[2]["raw"] == {}
+    page = report.render(ev, {}, {}, "- a", other)
+    assert "/only-short" in page and "agent-7" in page and "x=1" in page
+
+
 def test_the_report_reads_through_the_lake_writers_client(report, monkeypatch):
     class Fake:
         def query(self, sql):
