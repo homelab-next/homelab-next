@@ -3277,10 +3277,14 @@ window_s>&include_attributes=id,action,status,start_timestamp,parameters,result`
 pages; a summary says when it stopped there) and makes one item per pack, `shadow:<pack>` (the pack
 of rule `on_<pack>`): `would-act` counts the step runs that recorded the broker request they would
 have made (`result: shadow`, the item's value), `quiet` the ones whose `when` did not hold
-(`skipped`), `failed` the failed or timed-out ones (the item is then `warn`), `other` a live result
-or a refusal; with the first and latest record in the window. A running or canceled step is
-evidence neither way. `shadow` totals the would-act records. The window defaults to 7 days, the
-shadow window `st2-live` asks for; a rule with no record in it has no item. `states` is not taken.
+(`skipped`), `failed` the failed, timed-out or abandoned ones, `other` a live result or a refusal;
+with the first and latest record in the window, plus `last failure TIME` when any run failed. An
+item is `warn` while a failure is current: the newest finished run of the rule failed, a failure is
+newer than a day, or more than 5 of 100 finished runs in the window failed; otherwise it is `ok`,
+still counts the failures and names the last one. A running or canceled step is evidence neither
+way.
+`shadow` totals the would-act records. The window defaults to 7 days, the shadow window `st2-live`
+asks for; a rule with no record in it has no item. `states` is not taken.
 
 ### Apache NiFi (`poll-nifi`)
 

@@ -35,6 +35,7 @@ from homelabnext.status.products import (
     nifi_bulletin_path,
     prometheus_alerts,
     prometheus_query,
+    shadow_failures,
     source_problems,
     stackstorm,
     threshold_state,
@@ -661,6 +662,82 @@ def test_automation_shadow_registry_rules():
         {"id": "x", "kind": "poll-http-json", "target": {"path": "/x"}, "interval_s": 60,
          "mapping": {"builtin": "automation-shadow"}}]}}  # fmt: skip
     assert any("is for " + EXEC_KIND + " only" in p for p in status_source_problems(doc))
+
+
+def _step_exec(pack: str, ts: float, status: str = "succeeded", result: dict | None = None):
+    out = {"result": "shadow"} if result is None and status == "succeeded" else (result or {})
+    return {
+        "id": f"{pack}-{int(ts)}",
+        "action": {"ref": "homelabnext.step"},
+        "status": status,
+        "start_timestamp": iso(ts),
+        "parameters": {"pack": pack},
+        "result": {"result": out},
+    }
+
+
+def test_automation_shadow_old_failure_followed_by_successes_is_ok_and_named():
+    fail_ts = T0 - 3 * 86400
+    exs = [_step_exec("steady", T0 - 2 * 86400 + i * 3600) for i in range(25)]
+    exs.append(_step_exec("steady", fail_ts, status="failed"))
+    by = {d.item: d for d in automation_shadow(exs, {}, T0)}
+    item = by["shadow:steady"]
+    assert item.state == "ok" and item.value == 25
+    assert item.summary == (
+        "25 would-act, 0 quiet, 1 failed in the last 7d 0h; "
+        f"first {iso(fail_ts)}, latest {iso(T0 - 2 * 86400 + 24 * 3600)}, "
+        f"last failure {iso(fail_ts)}"
+    )
+    assert shadow_failures(item.summary) == "1 of 26 runs failed in the last 7 days"
+    capped = {d.item: d for d in automation_shadow(exs, {}, T0, capped=True)}["shadow:steady"]
+    assert shadow_failures(capped.summary) == "1 of the newest 26 runs failed in the last 7 days"
+    old_summary = (
+        "25 would-act, 0 quiet, 1 failed in the last 7d 0h; "
+        f"first {iso(fail_ts)}, latest {iso(T0 - 2 * 86400 + 24 * 3600)}"
+    )
+    assert shadow_failures(old_summary) == "1 of 26 runs failed in the last 7 days"
+    assert (
+        shadow_failures(old_summary + " (the newest pages only: narrow the window)")
+        == "1 of the newest 26 runs failed in the last 7 days"
+    )
+
+
+def test_automation_shadow_warns_on_fresh_newest_or_rate_failures():
+    # a fresh failure warns although later runs succeeded
+    fresh_fail = T0 - 3600
+    fresh = [_step_exec("fresh", fresh_fail, status="failed")] + [
+        _step_exec("fresh", T0 - 3000 + i * 60) for i in range(25)
+    ]
+    # an old failure that is the newest finished run warns (a running step does not clear it)
+    newest_fail = T0 - 3 * 86400
+    newest = (
+        [_step_exec("newest", T0 - 4 * 86400 + i * 60) for i in range(25)]
+        + [_step_exec("newest", newest_fail, status="timeout")]
+        + [_step_exec("newest", T0 - 60, status="running")]
+    )
+    # 6 of 100 failed warns although old; 5 of 100 old failures is ok
+    six_fail_last = T0 - 4 * 86400 + 5 * 60
+    six = [_step_exec("six", T0 - 4 * 86400 + i * 60, status="failed") for i in range(6)] + [
+        _step_exec("six", T0 - 2 * 86400 + i * 60) for i in range(94)
+    ]
+    five = [_step_exec("five", T0 - 4 * 86400 + i * 60, status="failed") for i in range(5)] + [
+        _step_exec("five", T0 - 2 * 86400 + i * 60) for i in range(95)
+    ]
+    by = {d.item: d for d in automation_shadow(fresh + newest + six + five, {}, T0)}
+    keys = ("shadow:fresh", "shadow:newest", "shadow:six", "shadow:five")
+    assert {k: by[k].state for k in keys} == {
+        "shadow:fresh": "warn",
+        "shadow:newest": "warn",
+        "shadow:six": "warn",
+        "shadow:five": "ok",
+    }
+    assert by["shadow:fresh"].value == 25
+    assert f"last failure {iso(fresh_fail)}" in by["shadow:fresh"].summary
+    assert by["shadow:newest"].value == 25
+    assert f"last failure {iso(newest_fail)}" in by["shadow:newest"].summary
+    assert by["shadow:six"].value == 94
+    assert f"last failure {iso(six_fail_last)}" in by["shadow:six"].summary
+    assert by["shadow:five"].value == 95
 
 
 def test_a_credentialed_poll_over_plain_http_to_another_host_is_refused_unless_opted_in():
