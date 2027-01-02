@@ -260,9 +260,16 @@ def socket_owner_user(
 ) -> str | None:
     """The OS user that owns the socket ``handler`` was accepted on, or None (a remote peer, no
     table entry, more than one, a uid with no name). ``lookup`` and ``user_of`` are seams for a
-    test; the caller decides what a None means (the servers answer a bare 403)."""
+    test; the caller decides what a None means (the servers answer a bare 403).
+
+    The kernel gives the table in pieces, and a connection that opens or closes between two of
+    them can hide a live one: no answer is asked for again, twice at most."""
+    uid = None
     try:
-        uid = lookup(handler.client_address, handler.connection.getsockname())
+        for _ in range(3):
+            uid = lookup(handler.client_address, handler.connection.getsockname())
+            if uid is not None:
+                break
     except (OSError, ValueError, IndexError):
         return None
     return user_of(uid) if uid is not None else None
