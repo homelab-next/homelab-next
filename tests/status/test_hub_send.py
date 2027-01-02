@@ -349,12 +349,13 @@ def test_a_foreign_origin_and_a_missing_or_foreign_token_send_nothing(rig):
         (403, rig.post(form, VIEWER)),
         (403, rig.post({**form, "item": "invariants/x/other"})),
         (403, rig.post({**form, "occurrence": "2001-01-01T00:00:00Z"})),
-        (400, rig.post({**form, "agent": "root-agent"})),  # the browser names no agent
+        (403, rig.post({**form, "agent": "root-agent"})),  # another agent than the token's
+        (403, rig.post({k: v for k, v in form.items() if k != "agent"})),
         (400, rig.post({**form, "note": "x" * 501})),
     ):
         assert post[0] == code, post
     assert rig.queue.asked == []
-    assert len(rig.log()) == 10 and {x["outcome"] for x in rig.log()} == {"refused"}
+    assert len(rig.log()) == 11 and {x["outcome"] for x in rig.log()} == {"refused"}
 
 
 # ---------------------------------------------------------------- a send
@@ -421,7 +422,10 @@ def test_a_stale_occurrence_says_reload(rig):
         rig.lab.rec(SOURCE, d(ITEM_ID, "ok", "fine"))
     rig.lab.clock.t += 60
     rig.lab.rec(SOURCE, d(ITEM_ID, "fail", "again"))
-    form = {**form, "token": rig.site.token(form["item"], form["occurrence"], "operator")}
+    form = {
+        **form,
+        "token": rig.site.token(form["item"], form["occurrence"], "operator", "", form["agent"]),
+    }
     code, head, _body = rig.post(form)
     assert (code, head["Location"].rpartition("said=")[2]) == (303, "changed")
     assert "This changed, reload the page. Nothing was sent." in text_of(
@@ -433,7 +437,10 @@ def test_a_stale_occurrence_says_reload(rig):
 def test_an_unknown_item_says_so(rig):
     form = rig.form()
     key = f"{SOURCE}/invariants/gone"
-    form.update(item=key, token=rig.site.token(key, form["occurrence"], "operator"))
+    form.update(
+        item=key,
+        token=rig.site.token(key, form["occurrence"], "operator", "", form["agent"]),
+    )
     assert "The hub does not know this item any more, nothing was sent." in text_of(rig.send(form))
 
 
@@ -597,6 +604,10 @@ def test_what_became_of_an_earlier_episode_is_not_said_of_the_next(rig):
     rig.lab.clock.t += 60
     rig.lab.rec(SOURCE, d(ITEM_ID, "fail", "again"))
     page = rig.page()
+    assert "gave up or failed" not in text_of(page)
+    rig.lab.clock.t += 3600
+    rig.lab.rec(SOURCE, d(ITEM_ID, "fail", "again"))
+    page = rig.page()
     assert "gave up or failed" not in text_of(page) and "Send an agent" in page
 
 
@@ -660,6 +671,9 @@ def test_a_reading_the_source_dropped_is_said_solved(make):
              "person": "operator", "at": r.lab.clock() - 60, "run_id": "run-9"}}}
         )
     )  # fmt: skip
+    # unread after the send: never claimed solved
+    assert "Solved" not in text_of(r.get("/hud/list?source=metrics-alerts&item=disk-full")[2])
+    r.lab.rec("metrics-alerts")
     code, _head, body = r.get("/hud/list?source=metrics-alerts&item=disk-full")
     assert code == 200 and "Solved: it reads OK again." in text_of(body)
     doc = json.loads(r.get("/app/reading.json?source=metrics-alerts&item=disk-full")[2])
@@ -789,7 +803,7 @@ def test_a_missing_or_another_run_is_refused_and_the_token_binds_it(rig):
     assert rig.post({**form, "after": "run-7"})[0] == 403
     assert rig.post({k: v for k, v in form.items() if k != "after"})[0] == 403
     for after in ("run-7", ""):
-        token = rig.site.token(form["item"], form["occurrence"], "operator", after)
+        token = rig.site.token(form["item"], form["occurrence"], "operator", after, form["agent"])
         other = {**form, "token": token, "after": after}
         if not after:
             del other["after"]
@@ -856,3 +870,273 @@ def test_with_an_item_store_a_second_send_is_for_the_same_episode(make):
         "run-1",
         "run-0",
     )
+
+
+# ---------------------------------------------------------------- second-look repairs
+def test_the_shown_agent_is_bound_and_views_reload_on_disk(rig):
+    views_file = rig.tmp / "sender-views.yml"
+    rig.site._views = views_file
+    rig.site._views_raw = views_file.read_bytes()
+    form = rig.form()
+    assert form["agent"] == AGENT
+    views_file.write_text(yaml.safe_dump({"words": {"sources": {SOURCE: {"agent": "host-admin"}}}}))
+    # pressing the form drawn for host-health refuses with changed; refreshed page shows host-admin
+    page = rig.send(form)
+    assert "This changed, reload the page. Nothing was sent." in text_of(page)
+    assert rig.queue.asked == []
+    assert ">Send host-admin</button>" in rig.page("&send=1")
+
+
+def test_unrecorded_send_says_so_and_unsure_second_send_keeps_prior_findings(rig, tmp_path):
+    answers_dir = tmp_path / "answers"
+    answers_dir.mkdir()
+    rig.site.answers = Answers(answers_dir)
+    at = iso(rig.lab.clock())
+    (answers_dir / "agent-answers.json").write_text(
+        json.dumps(
+            {
+                "schema": "homelabnext.agent_answers/1",
+                "agent": AGENT,
+                "read_at": at,
+                "answers": [
+                    {
+                        "run_id": "run-0",
+                        "state": "here",
+                        "written_at": at,
+                        "title": "First run finding.",
+                        "text": "Checked the logs.",
+                        "cut": False,
+                    }
+                ],
+            }
+        )
+    )
+    ended(rig)
+    assert "First run finding." in rig.page()
+    rig.queue.output = {}  # unconfirmed second send
+    assert "It is not known whether" in text_of(rig.send())
+    assert "First run finding." in rig.page()  # run-0 finding kept until run-1 is confirmed
+
+
+def test_solved_requires_healthy_read_after_send_same_episode_and_state_file(make):
+    from homelabnext.status.dismiss import Facts, sweep
+
+    r = make(items=True)
+    sweep(r.store, Facts(r.lab.views, r.lab.site.context(r.lab.doc())))
+    r.send()
+    job(r, "completed")
+    # later episode fails and recovers without an agent: must not claim Solved
+    for i in range(3):
+        r.lab.clock.t += 60
+        r.lab.rec(SOURCE, d(ITEM_ID, "ok", "fine"))
+        sweep(r.store, Facts(r.lab.views, r.lab.site.context(r.lab.doc())))
+        if i == 0:
+            assert "Solved" in text_of(r.page())
+    r.lab.clock.t += 60
+    r.lab.rec(SOURCE, d(ITEM_ID, "fail", "new outage"))
+    sweep(r.store, Facts(r.lab.views, r.lab.site.context(r.lab.doc())))
+    r.lab.clock.t += 60
+    r.lab.rec(SOURCE, d(ITEM_ID, "ok", "self-healed"))
+    sweep(r.store, Facts(r.lab.views, r.lab.site.context(r.lab.doc())))
+    assert "Solved" not in text_of(r.page())
+    # missing state file is logged as cannot be read, never treated as gone/Solved
+    (r.tmp / "state.json").unlink()
+    assert r.site.look(r.lab.clock())("metrics-alerts/metrics/disk-full") is None
+
+
+def test_approval_requests_match_by_run_across_retries_and_keep_until_open(rig):
+    rig.send()
+    rig.lab.clock.t += 20
+    rig.jobs.extend(
+        [
+            {
+                "run_id": "run-0",
+                "outcome": "failed",
+                "auto_retry_scheduled": True,
+                "finished_at": iso(rig.lab.clock()),
+            },
+            {
+                "run_id": "run-1",
+                "retry_of_run_id": "run-0",
+                "outcome": "failed",
+                "auto_retry_scheduled": True,
+                "finished_at": iso(rig.lab.clock() + 20),
+            },
+        ]
+    )
+    rig.lab.clock.t += 60
+    # another job's named request does not hijack this item
+    ask_row(rig, request_id="req-other", run_id="run-other")
+    assert "asked for an approval" not in text_of(rig.page())
+    # unnamed request while retry run-2 still runs (until is open) matches
+    rig.lab.clock.t += 20
+    ask_row(rig, request_id="req-retry")
+    assert "asked for an approval" in text_of(rig.page())
+    # named request on hop 2 matches even after finished_at
+    rig.jobs.append(
+        {
+            "run_id": "run-2",
+            "retry_of_run_id": "run-1",
+            "outcome": "completed",
+            "finished_at": iso(rig.lab.clock()),
+        }
+    )
+    rig.lab.clock.t += 120
+    ask_row(rig, request_id="req-r2", run_id="run-2")
+    assert rig.reading()["send"]["request"] == "req-r2"
+
+
+def test_future_row_is_ignored_by_windows_and_early_request_counts_on_page(rig):
+    rig.send()
+    sent_at = json.loads(rig.ledger.read_text())["data"]
+    (row,) = sent_at.values()
+    rig.lab.clock.t += 20
+    ask_row(rig, request_id="req-early", created=iso(int(row["at"]) - 5))
+    assert "asked for an approval" in text_of(rig.page())
+    # a row dated > 60 s in the future does not show Solved
+    rig.broker.rows = []
+    doc = json.loads(rig.ledger.read_text())
+    for r in doc["data"].values():
+        r["at"] = rig.lab.clock() + 3600
+    rig.ledger.write_text(json.dumps(doc))
+    rig.lab.rec(SOURCE, d(ITEM_ID, "ok", "fine"))
+    assert "Solved" not in text_of(rig.page())
+
+
+def test_stalled_approved_request_leaves_working_and_last_sent_skips_unsure(rig):
+    from homelabnext.status.dispatch import NO_REPORT_S
+
+    rig.queue.output = {}
+    rig.send()
+    assert rig.site.last_sent() == {}
+    rig.queue.output = None
+    rig.send()
+    assert rig.key() in rig.site.last_sent()
+    rig.lab.clock.t += 60
+    job(rig, "completed", finished_at=iso(rig.lab.clock()))
+    ask_row(rig, approved=True, approval_state="valid")
+    assert f"{AGENT} is on it" in text_of(rig.page())
+    rig.lab.clock.t += NO_REPORT_S + 60
+    rig.lab.rec(SOURCE, d(ITEM_ID, "fail", "still broken"))
+    assert f"{AGENT} is on it" not in text_of(rig.page())
+    assert "needs your hands" in text_of(rig.page())
+
+
+def test_unreadable_ledger_while_down_and_missing_report_sources_are_said(make):
+    r = make(listen=False)
+    r.ledger.write_text("corrupt ledger")
+    assert "What was already sent cannot be read" in text_of(r.now_page())
+    assert "What was already sent cannot be read" in text_of(r.page())
+    assert r.reading()["send"]["state"] == "unreadable"
+    r.ledger.unlink()
+    live = make()
+    live.site.jobs = None
+    live.site.sessions = None
+    live.send()
+    assert "What became of it cannot be read now." in text_of(live.page())
+    assert live.reading()["send"]["state"] == "report-unreadable"
+
+
+def test_no_button_while_held_and_card_says_when_another_can_be_sent(rig):
+    rig.send()
+    job(rig, "error")
+    (spec,) = [s for s in rig.lab.specs if s.id == SOURCE]
+    rig.site.hold_s = int(5 * spec.interval_s + 1800)
+    for _ in range(5):
+        rig.lab.clock.t += spec.interval_s
+        rig.lab.rec(SOURCE, d(ITEM_ID, "ok", "fine"))
+    rig.lab.clock.t += 60
+    rig.lab.rec(SOURCE, d(ITEM_ID, "fail", "new failure"))
+    page = text_of(rig.page("&send=1"))
+    assert "Send an agent" not in page and "Another can be sent at " in page
+    assert rig.reading()["send"]["ask"] is None
+    assert "Another can be sent at " in rig.reading()["send"]["said"]
+    rig.lab.clock.t += 1800
+    rig.lab.rec(SOURCE, d(ITEM_ID, "fail", "new failure"))
+    assert "Send an agent" in rig.page()
+
+
+def test_slash_and_star_modules_shared_items_old_rows_and_unicode_notes(rig):
+    from homelabnext.status.mapping import Draft
+    from homelabnext.status.scheduler import SourceResult
+
+    rig.lab.hub.record(
+        SourceResult(
+            source=SOURCE,
+            drafts=[
+                Draft(item="free", state="fail", summary="low", module="/var"),
+                Draft(item="star", state="fail", summary="odd", module="*"),
+                Draft(item="eth0", state="fail", summary="down A", module="modA"),
+                Draft(item="eth0", state="fail", summary="down B", module="modB"),
+            ],
+        )
+    )
+    # module == "*" offers a button and sends
+    code, _h, star_step = rig.get(f"/hud/list?source={SOURCE}&item=star&send=1")
+    assert code == 200 and f'value="{SOURCE}/*/star"' in star_step
+    # module with "/" redirects back to the reading with module=/var and unicode note works
+    slash_step = rig.get(f"/hud/list?source={SOURCE}&item=free&send=1")[2]
+    slash_fields = {
+        n: html.unescape(v)
+        for n, v in re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)">', slash_step)
+    }
+    code, head, _b = rig.post({**slash_fields, "note": "Ümlaut 日本語 " * 30})
+    assert code == 303 and "module=%2Fvar" in head["Location"] and "item=free" in head["Location"]
+    assert f"{AGENT} is on it" in rig.get(head["Location"])[2]
+    # two modules with the same item get module-qualified links and separate sends
+    eth_page = rig.get(f"/hud/list?source={SOURCE}&item=eth0")[2]
+    assert "module=modA" in eth_page and "module=modB" in eth_page
+    mod_a = rig.get(f"/hud/list?source={SOURCE}&module=modA&item=eth0&send=1")[2]
+    fields_a = {
+        n: html.unescape(v)
+        for n, v in re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)">', mod_a)
+    }
+    assert fields_a["item"] == f"{SOURCE}/modA/eth0"
+    rig.send(fields_a)
+    assert f"{AGENT} is on it" in rig.get(f"/hud/list?source={SOURCE}&module=modA&item=eth0")[2]
+    assert "Send an agent" in rig.get(f"/hud/list?source={SOURCE}&module=modB&item=eth0")[2]
+    # old ledger rows (without "module") for gone readings with slash or shared item are found,
+    # picking the newest timestamp across modules
+    now = rig.lab.clock()
+    doc = json.loads(rig.ledger.read_text())
+    doc["data"]["old-slash"] = {
+        "item": "metrics-alerts//var/old-free",
+        "occurrence": "x",
+        "agent": AGENT,
+        "person": "operator",
+        "at": now - 30,
+        "run_id": "run-old",
+    }
+    doc["data"]["old-a"] = {
+        "item": "metrics-alerts/modA/shared",
+        "occurrence": "x",
+        "agent": "agent-older",
+        "person": "operator",
+        "at": now - 50,
+        "run_id": "run-a",
+    }
+    doc["data"]["old-b"] = {
+        "item": "metrics-alerts/modB/shared",
+        "occurrence": "x",
+        "agent": "agent-newer",
+        "person": "operator",
+        "at": now - 10,
+        "run_id": "run-b",
+    }
+    rig.ledger.write_text(json.dumps(doc))
+    rig.site.words["metrics-alerts"] = {"agent": AGENT}
+    rig.lab.rec("metrics-alerts")
+    assert "Solved" in text_of(rig.get("/hud/list?source=metrics-alerts&item=old-free")[2])
+    shared_body = text_of(rig.get("/hud/list?source=metrics-alerts&item=shared")[2])
+    assert "agent-newer was sent." in shared_body
+
+
+def test_full_access_log_disk_after_sending_still_returns_the_outcome(rig, monkeypatch):
+    form = rig.form()
+
+    def full(*_a, **_kw):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(rig.approvals.access_log, "append", full)
+    code, _head, body = rig.post(form, accept="application/json")
+    assert code == 200 and json.loads(body)["code"] == "sent"

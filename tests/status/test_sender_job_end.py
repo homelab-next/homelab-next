@@ -54,7 +54,8 @@ def _ask(actor="profile:host-health", created=SENT):
         ({"jobs": [_job("completed")], "requests": [_ask()]}, "asks-approval"),
         ({"requests": [_ask()]}, "asks-approval"),
         ({"requests": [_ask("profile:other")]}, "working"),
-        ({"requests": [_ask(created=iso(NOW - 601))]}, "working"),
+        ({"requests": [_ask(created=iso(NOW - 605))]}, "asks-approval"),
+        ({"requests": [_ask(created=iso(NOW - 606))]}, "working"),
         ({"now": parse_iso(SENT) + NO_REPORT_S}, "failed"),
     ],
 )
@@ -84,3 +85,50 @@ def test_which_sources_list_only_what_is_wrong():
     specs = {s.id: s for s in sources_from_registry(load(ROOT / "examples/services.yml"))}
     assert lists_only(specs["metrics-alerts"])
     assert not lists_only(specs["metrics-targets"])
+
+
+def test_a_request_that_names_its_run_matches_over_the_whole_retry_chain():
+    chain_jobs = [
+        _job("failed", "r1", finished_at=iso(NOW - 500)),
+        _job("failed", "r2", retry_of_run_id="r1", finished_at=iso(NOW - 400)),
+        _job("completed", "r3", retry_of_run_id="r2", finished_at=iso(NOW - 300)),
+    ]
+    for rid in ("r1", "r2", "r3"):
+        req = {**_ask("profile:other", created=iso(NOW - 900)), "run_id": rid}
+        assert _end(jobs=chain_jobs, requests=[req]) == "asks-approval"
+    foreign = {**_ask(created=SENT), "run_id": "other-run"}
+    assert _end(jobs=chain_jobs, requests=[foreign]) == "needs-hands"
+    # without run_id: open while auto_retry_scheduled holds, closed once the last retry ends
+    retrying = [
+        _job("failed", "r1", finished_at=iso(NOW - 500)),
+        _job(
+            "failed",
+            "r2",
+            retry_of_run_id="r1",
+            auto_retry_scheduled=True,
+            finished_at=iso(NOW - 400),
+        ),
+    ]
+    late_unnamed = _ask(created=iso(NOW - 200))
+    assert _end(jobs=retrying, requests=[late_unnamed]) == "asks-approval"
+    assert _end(jobs=chain_jobs, requests=[late_unnamed]) == "needs-hands"
+
+
+def test_a_request_up_to_five_seconds_before_the_send_or_in_the_last_second_counts():
+    assert _end(requests=[_ask(created=iso(parse_iso(SENT) - 5))]) == "asks-approval"
+    assert _end(requests=[_ask(created=iso(parse_iso(SENT) - 6))]) == "working"
+    done = [_job("completed", finished_at="2026-03-01T11:55:00Z")]
+    subsecond = _ask(created="2026-03-01T11:55:00.750Z")
+    assert _end(jobs=done, requests=[subsecond]) == "asks-approval"
+
+
+def test_no_sign_of_life_for_six_hours_ends_working_for_retries_and_sessions():
+    late = parse_iso(SENT) + NO_REPORT_S
+    stalled_retry = [_job("failed", auto_retry_scheduled=True, finished_at=SENT)]
+    assert _end(now=late, jobs=stalled_retry) == "failed"
+    recent_retry = [_job("failed", auto_retry_scheduled=True, finished_at=iso(late - 60))]
+    assert _end(now=late, jobs=recent_retry) == "working"
+    for state in ("working", "stuck", "waiting"):
+        assert _end(now=late, sessions=[_session(state)]) == "failed"
+        alive = [{**_session(state), "last_seen": iso(late - 60)}]
+        assert _end(now=late, sessions=alive) == "working"

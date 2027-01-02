@@ -714,9 +714,15 @@ class AppSite:
         if self.hud is None or sid not in self.hud.specs or not item:
             why = NOT_CONNECTED if self.hud is None else NO_READING
             return 404, {**_EMPTY[READING], "why": why}
-        ctx, told = self.hud.told(document(), sid, item, user)
+        ctx, told = self.hud.told(document(), sid, item, user, q.get("module"))
         row = next((s for s in ctx.sources if s["id"] == sid), {"id": sid, "state": "unknown"})
-        gone = ctx.sent(f"{sid}/*/{item}") if not told and ctx.sent and sending else None
+        gone = None
+        if not told and ctx.sent and sending:
+            gone = (
+                ctx.sent(f"{sid}/{q['module']}/{item}")
+                if "module" in q
+                else ctx.sent(f"{sid}/{item}", gone=True)
+            )
         facts, shown = self.hud._dismissals(ctx, actor)
         readings = []
         for t in told:

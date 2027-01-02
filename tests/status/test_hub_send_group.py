@@ -179,7 +179,7 @@ def test_the_card_of_many_sends_one_more_agent(rig):  # noqa: F811
     assert form["after"] == "run-0"
     # without the run, or with another one, nothing is sent
     for after in ("", "run-7"):
-        token = rig.site.token(card["id"], form["occurrence"], "operator", after)
+        token = rig.site.token(card["id"], form["occurrence"], "operator", after, form["agent"])
         other = {**form, "token": token, "after": after}
         if not after:
             del other["after"]
@@ -512,3 +512,24 @@ def test_the_phone_lists_each_silent_source_with_its_own_button(rig):  # noqa: F
     assert opened["buttons"].count("Send an agent") == offered >= 2
     assert hud.EACH_OWN in opened["view"] and NO_AGENT in opened["view"]
     assert step["h1"] == ["Send an agent"] and step["posted"] == []
+
+
+def test_a_group_with_recovered_first_reading_redirects_to_working_card(rig):  # noqa: F811
+    seven(rig)
+    form, _before = the_form(rig)
+    real_pairs = hud.SendCards.pairs
+
+    def recover_first(self, card):
+        pairs, due = real_pairs(self, card)
+        if pairs:
+            rig.lab.rec(SOURCE, *[d(i, "ok" if i == IDS[0] else "fail", "x") for i in IDS])
+        return pairs, due
+
+    hud.SendCards.pairs = recover_first
+    try:
+        code, _head, body = rig.post(form, accept="application/json")
+    finally:
+        hud.SendCards.pairs = real_pairs
+    doc = json.loads(body)
+    assert code == 200 and doc["ok"] and doc["card"] != form["item"]
+    assert f"{AGENT} is on it" in card_page(rig, doc["card"])

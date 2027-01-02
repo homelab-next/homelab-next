@@ -151,8 +151,8 @@ def test_solved_shows_no_answer_when_the_item_failed_again_since(hub):
     hub.lab.clock.t += 60
     hub.lab.rec(SOURCE, d(ITEM_ID, "ok", "fine"))
     page = hub.page()
-    assert "Solved: it reads OK again." in page and HEAD not in page
-    assert "found" not in hub.reading()
+    assert "Solved" not in page and HEAD not in page
+    assert "send" not in hub.reading() and "found" not in hub.reading()
 
 
 def test_solved_goes_by_the_episode_where_the_hub_keeps_items(hub):

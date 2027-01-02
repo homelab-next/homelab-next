@@ -192,25 +192,35 @@ class Door:
             )
         return text_response(code, f"forbidden: {reason}")
 
-    def item_token(self, route: str, item: str, occurrence: str, user: str, after: str = "") -> str:
+    def item_token(
+        self, route: str, item: str, occurrence: str, user: str, after: str = "", *more: str
+    ) -> str:
         """The form token of a write on ``item``: bound to the route, the item, the occurrence
-        the person saw, the person and, where the form names one, the run it follows."""
-        bound = self._item_bound(route, item, occurrence, user, after)
+        the person saw, the person and, where the form names them, what follows."""
+        bound = self._item_bound(route, item, occurrence, user, after, *more)
         return mint(self._item_key, int(self.clock()), bound)
 
     def item_token_ok(
-        self, token: str, route: str, item: str, occurrence: str, user: str, after: str = ""
+        self,
+        token: str,
+        route: str,
+        item: str,
+        occurrence: str,
+        user: str,
+        after: str = "",
+        *more: str,
     ) -> bool:
-        bound = self._item_bound(route, item, occurrence, user, after)
+        bound = self._item_bound(route, item, occurrence, user, after, *more)
         return verify(self._item_key, token, self.clock(), bound)
 
     def _item_bound(
-        self, route: str, item: str, occurrence: str, user: str, after: str = ""
+        self, route: str, item: str, occurrence: str, user: str, after: str = "", *more: str
     ) -> str:
         """The values of an item token as one string no other values give: an item's name may
         hold the line break that :func:`mac` puts between values.  A decision's token keeps the
         bytes it always had."""
-        return json.dumps([route, item, occurrence, self.issuer, user, *([after] if after else [])])
+        tail = [after, *more] if more else ([after] if after else [])
+        return json.dumps([route, item, occurrence, self.issuer, user, *tail])
 
 
 class Attempt:

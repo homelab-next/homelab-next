@@ -241,7 +241,8 @@ def test_a_stop_between_the_row_and_the_answer_still_gives_one_job(short, broker
 @pytest.mark.parametrize(
     "change",
     [
-        {"agent": "other-agent"},
+        {"agent": "Not An Agent"},
+        {"agent": ""},
         {"task_description": "do it"},
         {"token": "x"},
         {"note": None},
@@ -414,7 +415,8 @@ def test_a_ledger_that_fails_after_the_send_still_says_sent(short, ready):
 
     ready.broker = Breaks(ready.broker)
     out = _post(ready)
-    assert (out["code"], out["run_id"]) == ("sent", "run-0")
+    assert (out["ok"], out["code"], out["run_id"]) == (False, "unrecorded", "run-0")
+    assert "given" in out["message"] and "could not be written down" in out["message"]
 
 
 def test_a_long_flapping_item_stays_one_occurrence(short, ready):
@@ -1075,20 +1077,32 @@ def test_an_unsure_group_keeps_its_rows_and_is_asked_again_as_the_same_job(short
     assert len(rows) == 3 and {r["run_id"] for r in rows.values()} == {None}
     (job,) = {r["job"] for r in rows.values()}
     (short / "answer").unlink()
-    _recover(short, 0)  # a smaller set of the same job: still that job
+    _recover(short, 0)  # a smaller set is not the same job: held while recent
+    assert _press(ready, pairs)["code"] == "recent"
+    assert _jobs(short) == []
+    StateStore(short / "state.json").put(f"status/obs/{_name(0)}", _record(item="disk-0"))
     assert _press(ready, pairs)["code"] == "sent"
     assert [j["idempotency_key"] for j in _jobs(short)] == [job]
     assert {r["run_id"] for r in _rows(short).values()} == {"run-0"}
 
 
-def test_a_single_tap_on_a_reading_of_an_unsure_group_asks_for_the_groups_job(short, ready):
+def test_a_single_tap_on_a_reading_of_an_unsure_group_asks_for_the_groups_job(short, broker, ready):
     pairs = _many(short, 3)
     (short / "answer").write_text("fail")
     _press(ready, pairs)
-    (job,) = {r["job"] for r in _rows(short).values()}
     (short / "answer").unlink()
-    assert _post(ready, item=_name(1))["code"] == "sent"
-    assert [j["idempotency_key"] for j in _jobs(short)] == [job]
+    assert _post(ready, item=_name(1))["code"] == "recent"
+    assert _jobs(short) == []
+    later = _sender(short, broker.path, clock=lambda: NOW + 3601)
+    for n in range(3):
+        StateStore(short / "state.json").put(
+            f"status/obs/{_name(n)}", _record(item=f"disk-{n}", expires_at=iso(NOW + 9000))
+        )
+    assert _post(later, item=_name(1))["code"] == "sent"
+    rows = _rows(short)
+    assert rows[dispatch.sent_key(_name(1), SINCE)]["run_id"] == "run-0"
+    assert rows[dispatch.sent_key(_name(0), SINCE)]["run_id"] is None
+    assert rows[dispatch.sent_key(_name(2), SINCE)]["run_id"] is None
 
 
 def test_an_unsure_reading_is_not_given_to_a_second_job(short, ready):
@@ -1314,7 +1328,9 @@ def test_an_unsure_and_a_refused_second_send_for_a_group(short, ready):
     (short / "answer").write_text("fail")
     assert _press_again(ready, pairs, "run-0")["code"] == "unconfirmed"
     (short / "answer").unlink()
-    _recover(short, 0)  # a smaller set of the same job: still that job
+    _recover(short, 0)  # a smaller set is held, never sent under the whole group's key
+    assert _press_again(ready, pairs, "run-0")["code"] == "recent"
+    StateStore(short / "state.json").put(f"status/obs/{_name(0)}", _record(item="disk-0"))
     assert _press_again(ready, pairs, "run-0")["run_id"] == "run-1"
     assert _jobs(short)[1]["idempotency_key"] == dispatch.group_key(pairs, "run-0")
 
@@ -1344,3 +1360,124 @@ def test_the_request_has_after_only_where_there_is_one(short):
     ).encode() + b"\n"  # fmt: skip
     assert got[:2] == [plain, plain]
     assert got[2] == plain[:-2] + b', "after": "run-0"}\n'
+
+
+# -- second-look repairs -------------------------------------------------------------------------
+
+
+def test_a_request_that_names_another_agent_is_answered_changed(short, ready):
+    wrong = {
+        "item": ITEM,
+        "occurrence": SINCE,
+        "person": "approver-one",
+        "note": "",
+        "agent": "net-health",
+    }
+    assert ready.handle(json.dumps(wrong).encode())["code"] == "changed"
+    assert _jobs(short) == []
+    right = {**wrong, "agent": "host-health"}
+    assert ready.handle(json.dumps(right).encode())["code"] == "sent"
+    # mixed-agent group where one reading recovered before _read still refuses mixed-agents
+    pairs = _many(short, 1)
+    second = "dataflow-status/dataflow/flow-a"
+    StateStore(short / "state.json").put(
+        f"status/obs/{second}", _record(state="ok", source="dataflow-status", item="flow-a")
+    )
+    doc = yaml.safe_load((short / "views.yml").read_text())
+    doc["words"]["sources"]["dataflow-status"] = {"agent": "net-health"}
+    (short / "views.yml").write_text(yaml.safe_dump(doc))
+    assert _press(ready, [*pairs, (second, SINCE)])["code"] == "mixed-agents"
+
+
+@pytest.mark.parametrize(
+    ("answer", "code"),
+    [('{"skipped": true}', "queue-full"), ('{"refused": true}', "refused")],
+)
+def test_second_send_keeps_prior_run_and_refusal_clears_unconfirmed_rows(
+    short, broker, ready, answer, code
+):
+    _fresh_record(short)
+    ready.max_per_hour = 1
+    (short / "answer").write_text("fail")
+    assert _post(ready)["code"] == "unconfirmed"
+    (short / "answer").write_text(answer)
+    assert _post(ready)["code"] == code
+    assert _rows(short) == {}  # unconfirmed first send cleared: cap and hold freed
+    (short / "answer").unlink()
+    assert _post(ready)["run_id"] == "run-0"
+    confirmed = _rows(short)
+    two = _later(short, broker, 60, max_per_hour=2)
+    (short / "answer").write_text("fail")
+    assert _again(two, "run-0")["code"] == "unconfirmed"
+    (row,) = _rows(short).values()
+    assert row["run_id"] is None and row["prev_run_id"] == "run-0"
+    (short / "answer").write_text(answer)
+    assert _again(two, "run-0")["code"] == code
+    assert _rows(short) == confirmed
+
+
+def test_rolling_windows_ignore_rows_more_than_a_minute_in_the_future(short, broker, ready):
+    _fresh_record(short)
+    future = _sender(short, broker.path, clock=lambda: NOW + 7200, max_per_hour=1)
+    assert _post(future, item=ITEM)["run_id"] == "run-0"
+    _write_state(short, _record(history=[["2026-03-01T11:30:00Z", "fail"]]))
+    now_sender = _sender(short, broker.path, clock=lambda: NOW, max_per_hour=1)
+    assert _post(now_sender, occurrence="2026-03-01T11:30:00Z")["code"] == "sent"
+    # within 60 s ahead still counts
+    near = _sender(short, broker.path, clock=lambda: NOW - 30, max_per_hour=1)
+    _write_state(short, item="metrics-alerts/metrics/x2")
+    assert _post(near, item="metrics-alerts/metrics/x2")["code"] == "cap"
+
+
+def test_rows_older_than_ninety_days_are_dropped_at_the_next_write(short, ready):
+    store = StateStore(short / "sent.json")
+    aged = {
+        "item": "metrics-alerts/metrics/aged",
+        "occurrence": SINCE,
+        "person": "approver-one",
+        "agent": "host-health",
+        "at": NOW - sender_mod.LEDGER_KEEP_S - 1,
+        "run_id": "run-old",
+    }
+    kept = {
+        **aged,
+        "item": "metrics-alerts/metrics/kept",
+        "at": NOW - sender_mod.LEDGER_KEEP_S + 60,
+    }
+    store.put("hub-" + "a" * 64, aged)
+    store.put("hub-" + "b" * 64, kept)
+    assert _post(ready)["code"] == "sent"
+    rows = _rows(short)
+    assert "hub-" + "a" * 64 not in rows and "hub-" + "b" * 64 in rows
+
+
+def test_utf8_notes_and_slash_or_star_in_module_work_over_the_socket(short, ready):
+    slash_item = "metrics-alerts//var/log/disk-full"
+    star_item = "metrics-alerts/*/disk-full"
+    _write_state(short, _record(module="/var/log"), item=slash_item)
+    _write_state(short, _record(module="*"), item=star_item)
+    path = short / "s.sock"
+    note = "Ümlaut — 日本語テスト 🙂 " * 25
+    assert len(note) <= 500
+    with _serving(ready, path, ME):
+        first = send(path, slash_item, SINCE, "approver-one", note, agent="host-health")
+        second = send(path, star_item, SINCE, "approver-one", note, agent="host-health")
+    assert first["code"] == "sent" and second["code"] == "sent"
+    rows = _rows(short)
+    assert rows[dispatch.sent_key(slash_item, SINCE)]["module"] == "/var/log"
+    assert f"> {note}" in _jobs(short)[0]["task_description"]
+
+
+def test_malformed_source_words_or_ledger_row_answers_state_unreadable(short, ready):
+    (short / "views.yml").write_text(
+        yaml.safe_dump({"words": {"sources": {"metrics-alerts": "todo"}}})
+    )
+    path = short / "s.sock"
+    with _serving(ready, path, ME):
+        out = send(path, ITEM, SINCE, "approver-one", agent="host-health")
+    assert out["code"] == "state-unreadable"
+    _views(short)
+    StateStore(short / "sent.json").put("hub-" + "c" * 64, {"item": ITEM})
+    with _serving(ready, path, ME):
+        bad = send(path, ITEM, SINCE, "approver-one", agent="host-health")
+    assert bad["code"] == "state-unreadable" and _jobs(short) == []

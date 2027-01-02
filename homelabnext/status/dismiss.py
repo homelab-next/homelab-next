@@ -286,8 +286,8 @@ class Shown:
     def sends(self, sent: Callable[[str], Any]) -> Callable[[str], Any]:
         """``sent`` as this person's page says it: of an item that is :attr:`back`, that it is."""
 
-        def of(key: str) -> Any:
-            send = sent(key)
+        def of(key: str, *more: Any, **kw: Any) -> Any:
+            send = sent(key, *more, **kw)
             if send is None or not send.back or key not in self.back:
                 return send
             return replace(send, said=send.back)
@@ -687,7 +687,8 @@ class DismissSite:
             body = json.dumps({"ok": True, "outcome": outcome}).encode("ascii")
             return 200, "application/json", body, {}
         if key:
-            sid, _module, item = key.split("/", 2)
+            sid, _, rest = key.partition("/")
+            item = rest.rpartition("/")[2]
             there = f"{H.LIST}?source={H._q(sid)}&item={H._q(item)}"
         else:
             there = f"/?dismissed={card}" if outcome == "dismissed" else "/"
