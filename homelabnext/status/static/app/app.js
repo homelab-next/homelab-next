@@ -2115,6 +2115,31 @@
     b.reasons.length ? el("p", "m", "Why: " + b.reasons.map(oneLine).join("; ") + ".") : null,
     b.risk_by !== "request" && b.claimed_risk ? el("p", "m", "The request calls itself: " + b.claimed_risk) : null));
 
+  /** One line of the proposal form: small label, value below, highlighted when left out or unknown. */
+  const formLine = (row) => el("div", "afrow",
+    el("span", "m afl", oneLine(String(row.label || ""))),
+    el("div", row.missing ? "afv afnf" : "afv", oneLine(String(row.value || ""))));
+
+  /** The proposal form above the proposal's text: what the agent said about what it asks.
+   *  Only shows: touches nothing of what is sent or when Approve opens. */
+  function formBox(f) {
+    if (!f || typeof f !== "object") return null;
+    if (typeof f.note === "string") return el("p", "m afnote", f.note);
+    const lines = Array.isArray(f.lines) ? f.lines : [];
+    const touch = Array.isArray(f.touch) ? f.touch : [];
+    const more = Array.isArray(f.more) ? f.more : [];
+    const missing = typeof f.missing === "string" && f.missing ? el("p", "afnf afmiss", f.missing) : null;
+    const moreMissing = typeof f.more_missing === "string" && f.more_missing ? f.more_missing : "";
+    const chips = touch.length ? el("div", "aftouch", touch.map((c) => el("span",
+      c.yes ? "aftc yes" : "aftc", oneLine(String(c.label || "")), ": ",
+      el("b", c.missing ? "afnf" : "", oneLine(String(c.value || "")))))) : null;
+    const rest = more.length || moreMissing ? keyed("form-more", el("details", "fold afmore",
+      el("summary", "", "more", moreMissing ? [" \u00b7 ", el("span", "afnf", moreMissing)] : null),
+      more.map(formLine))) : null;
+    if (!lines.length && !chips && !missing && !rest) return null;
+    return el("section", "card apform", lines.map(formLine), chips, missing, rest);
+  }
+
   // how the hub's sentence of a standing approval ends; the view's own line says it on the phone
   const TO_APPLY = / - waiting for the bridge to apply it\.$/;
 
@@ -2271,6 +2296,7 @@
           el("section", "rev " + verdict,
             r.review_html ? [el("h3", "", `The ${r.reviewer} says: `, r.verdict.said), rendered(r, "review_html")]
               : el("h3", "up", r.grounding.said)),
+          formBox(r.form),
           r.text_param ? el("p", "m", "the proposal is the ", named(r.text_param)) : null,
           r.proposal_html ? rendered(r, "proposal_html") : null,
           alsoPart(r),

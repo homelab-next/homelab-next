@@ -10,8 +10,9 @@ The page decides the same with or without it: an exception in here is turned by 
 into one line on the card, and a note with no form gets :data:`NO_FORM`.
 
 :func:`load` reads the labels file (at most :data:`MAX_FILE_BYTES`); :func:`fields_of` reads a
-note's front matter; :func:`block` draws one note's form and :func:`unknowns` the board's list of
-what the agents could not say.
+note's front matter; :func:`block` draws one note's form as HTML, :func:`plain` returns the same
+facts as plain data for the phone app, and :func:`unknowns` draws the board's list of what the
+agents could not say.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ import html
 import json
 import re
 from collections.abc import Callable, Mapping
-from typing import Any
+from typing import Any, NamedTuple
 
 #: bytes of a labels file that are read; a larger one is not read at all
 MAX_FILE_BYTES = 256 * 1024
@@ -268,36 +269,176 @@ def fields_of(text: str, known: frozenset[str] = frozenset()) -> dict[str, str] 
     return None  # front matter, but none of the form's: written before the form
 
 
-def _words(form: Form, fields: Mapping[str, str], name: str) -> str:
-    """One answer as the card shows it: ``unknown`` says what is missing (``gap_<name>``), else
-    the form's words for a listed value."""
+class _Answer(NamedTuple):
+    """One field's answer, shared by :func:`block` and :func:`plain`: ``missing`` is True for
+    empty or ``unknown``; ``tail`` holds the `` (gap)`` of ``unknown``."""
+
+    head: str
+    tail: str
+    missing: bool
+
+    @property
+    def text(self) -> str:
+        return self.head + self.tail
+
+    @property
+    def html(self) -> str:
+        if self.missing:
+            return f'<i class="nf">{_e(self.head)}</i>{_e(self.tail)}'
+        return _e(self.head)
+
+
+def _answer(form: Form, fields: Mapping[str, str], name: str) -> _Answer:
+    """One answer as both card and phone app show it: ``unknown`` says what is missing
+    (``gap_<name>``), else the form's words for a listed value."""
     value = _cut(fields.get(name, "").strip())
     if not value:
-        return '<i class="nf">not filled in</i>'
+        return _Answer("not filled in", "", True)
     if value == "unknown":
         gap = _cut(fields.get("gap_" + name, "").strip())
-        return '<i class="nf">unknown</i>' + (f" ({_e(gap)})" if gap else "")
-    return _e(form.words_of(name, value))
+        return _Answer("unknown", f" ({gap})" if gap else "", True)
+    return _Answer(form.words_of(name, value), "", False)
 
 
 def _item(label: str, value: str, cls: str = "") -> str:
     return f'<div class="fi {cls}"><span class="fl">{_e(label)}</span> {value}</div>'
 
 
-def _earlier(
-    form: Form, fields: Mapping[str, str], link: Callable[[str], tuple[str, str, str] | None]
-) -> str:
+class _Earlier(NamedTuple):
+    """The "Denied before" line: the earlier note (resolved or as written) and what is new."""
+
+    url: str
+    title: str
+    when: str
+    older: _Answer | None
+    evidence: _Answer
+
+    @property
+    def text(self) -> str:
+        if self.older is not None:
+            head = self.older.text
+        else:
+            head = f"{self.title}, {self.when}" if self.when else self.title
+        return f"{head}. New since: {self.evidence.text}"
+
+    @property
+    def html(self) -> str:
+        if self.older is not None:
+            head = self.older.html
+        else:
+            label = f'<a href="{_e(self.url)}">{_e(self.title)}</a>' if self.url else _e(self.title)
+            head = f"{label}, {_e(self.when)}" if self.when else label
+        return f"{head}. <b>New since:</b> {self.evidence.html}"
+
+    @property
+    def missing(self) -> bool:
+        return (self.older is not None and self.older.missing) or self.evidence.missing
+
+
+def _earlier_data(
+    form: Form,
+    fields: Mapping[str, str],
+    link: Callable[[str], tuple[str, str, str] | None],
+) -> _Earlier:
     """The "Denied before" line: the earlier note, a link where this page has it and plain text
     where it does not, and what is new since the denial."""
     name = fields.get("known_ref", "").strip()
     found = link(name) if name else None
+    evidence = _answer(form, fields, "new_evidence")
     if found:
         url, title, when = found
-        label = f'<a href="{_e(url)}">{_e(_cut(title))}</a>' if url else _e(_cut(title))
-        older = f"{label}, {_e(_cut(when))}" if when else label
-    else:
-        older = _words(form, fields, "known_ref")
-    return f"{older}. <b>New since:</b> {_words(form, fields, 'new_evidence')}"
+        return _Earlier(url, _cut(title), _cut(when) if when else "", None, evidence)
+    return _Earlier("", "", "", _answer(form, fields, "known_ref"), evidence)
+
+
+class _Row(NamedTuple):
+    """One label/value row of the form."""
+
+    label: str
+    value: _Answer | _Earlier
+    wide: bool = False
+
+    def as_html(self) -> str:
+        return _item(self.label, self.value.html, "wide" if self.wide else "")
+
+    def as_plain(self) -> dict[str, Any]:
+        return {"label": self.label, "value": self.value.text, "missing": self.value.missing}
+
+
+class _Chip(NamedTuple):
+    """One chip of the line that says what the request touches."""
+
+    label: str
+    short: str
+    answer: _Answer
+    yes: bool
+
+    def as_html(self) -> str:
+        cls = " yes" if self.yes else ""
+        return (
+            f'<span class="tc{cls}"><span class="dsk">{_e(self.label)}</span>'
+            f'<span class="phn">{_e(self.short)}</span>: <b>{self.answer.html}</b></span>'
+        )
+
+    def as_plain(self) -> dict[str, Any]:
+        return {
+            "label": self.label,
+            "value": self.answer.text,
+            "yes": self.yes,
+            "missing": self.answer.missing,
+        }
+
+
+class _Parts(NamedTuple):
+    """Every decided fact of one note's form, rendered to HTML by :func:`block` or to plain data
+    by :func:`plain`."""
+
+    top: list[_Row]
+    system: _Row | None
+    touch: list[_Chip]
+    missing: str
+    undo: _Row | None
+    more: list[_Row]
+    more_missing: str
+
+
+def _prepare(
+    form: Form,
+    fields: Mapping[str, str],
+    link: Callable[[str], tuple[str, str, str] | None] | None = None,
+) -> _Parts:
+    """Work out every line, chip and missing-field notice once, for :func:`block` and
+    :func:`plain` alike."""
+    link = link or (lambda _name: None)
+    said = fields.get("known") == DENIED_BEFORE
+    top: list[_Row] = []
+    if said:
+        top.append(_Row("Denied before", _earlier_data(form, fields, link)))
+    action = fields.get("action", "").strip()
+    thing = fields.get("thing", "").strip()
+    asks = bool(thing) and bool(action)
+    if asks:
+        verb = VERB.get(action, action)
+        top.append(_Row("Asks to", _Answer(f"{_cut(verb)} {_cut(thing)}", "", False)))
+    if fields.get("problem", "").strip():
+        top.append(_Row(form.label_of("problem"), _answer(form, fields, "problem")))
+    system = (
+        _Row(form.label_of("system"), _answer(form, fields, "system"))
+        if fields.get("system", "").strip()
+        else None
+    )
+    touch = [
+        _Chip(label, short, _answer(form, fields, key), fields.get(key) == "yes")
+        for key, label, short in TOUCH
+    ]
+    gone = _missing(form, fields)
+    missing = f"Not filled in: {gone}" if gone else ""
+    undo = (
+        _Row(form.label_of("undo"), _answer(form, fields, "undo")) if fields.get("undo") else None
+    )
+    more, absent = _more_rows(form, fields, asks, said)
+    more_missing = f"not filled in: {', '.join(absent)}" if absent else ""
+    return _Parts(top, system, touch, missing, undo, more, more_missing)
 
 
 def block(
@@ -312,48 +453,50 @@ def block(
     and a label is shown where the field's key never is."""
     if not fields:
         return ""
-    link = link or (lambda _name: None)
-    said = fields.get("known") == DENIED_BEFORE
-    top: list[str] = []
-    if said:
-        top.append(_item("Denied before", _earlier(form, fields, link)))
-    action = fields.get("action", "").strip()
-    asks = bool(fields.get("thing", "").strip()) and bool(action)
-    if asks:
-        verb = VERB.get(action, action)
-        top.append(_item("Asks to", f"{_e(_cut(verb))} {_e(_cut(fields['thing'].strip()))}"))
-    if fields.get("problem", "").strip():
-        top.append(_item(form.label_of("problem"), _words(form, fields, "problem")))
-    top.append(f'<div class="fi touch">{_touch_line(form, fields)}</div>')
-    if gone := _missing(form, fields):
-        top.append(f'<div class="fi nf">Not filled in: {_e(gone)}</div>')
-    more, absent = _more(form, fields, asks, said)
-    tail = f' <span class="nf">· not filled in: {_e(", ".join(absent))}</span>' if absent else ""
-    back = _item(form.label_of("undo"), _words(form, fields, "undo")) if fields.get("undo") else ""
+    p = _prepare(form, fields, link)
+    top = [row.as_html() for row in p.top]
+    sys_html = (
+        f'<span class="dsk sys"><span class="fl">{_e(p.system.label)}</span> '
+        f"{p.system.value.html}</span>"
+        if p.system is not None
+        else ""
+    )
+    top.append(f'<div class="fi touch">{sys_html}{"".join(c.as_html() for c in p.touch)}</div>')
+    if p.missing:
+        top.append(f'<div class="fi nf">{_e(p.missing)}</div>')
+    tail = f' <span class="nf">· {_e(p.more_missing)}</span>' if p.more_missing else ""
+    back = p.undo.as_html() if p.undo is not None else ""
+    more = "".join(row.as_html() for row in p.more)
     return (
         f'<div class="apform">{"".join(top)}<div class="last">{back}'
         f'<details class="fmore"><summary>more{tail}</summary>'
-        f'<div class="fg">{"".join(more)}</div></details></div></div>'
+        f'<div class="fg">{more}</div></details></div></div>'
     )
 
 
-def _touch_line(form: Form, fields: Mapping[str, str]) -> str:
-    """The line with the system (when filled in) and the three chips; a chip is tinted when its
-    answer is yes."""
-    line = (
-        f'<span class="dsk sys"><span class="fl">{_e(form.label_of("system"))}</span> '
-        f"{_words(form, fields, 'system')}</span>"
-        if fields.get("system", "").strip()
-        else ""
-    )
-    chips = []
-    for key, label, short in TOUCH:
-        cls = " yes" if fields.get(key) == "yes" else ""
-        chips.append(
-            f'<span class="tc{cls}"><span class="dsk">{_e(label)}</span>'
-            f'<span class="phn">{_e(short)}</span>: <b>{_words(form, fields, key)}</b></span>'
-        )
-    return line + "".join(chips)
+def plain(
+    form: Form,
+    fields: Mapping[str, str] | None,
+    link: Callable[[str], tuple[str, str, str] | None] | None = None,
+) -> dict[str, Any] | None:
+    """One note's form as plain data (lists and dicts of strings and booleans, no HTML), carrying
+    the same facts as :func:`block`: the top lines in order, the three "touches" chips, what the
+    note left out, and the rest under "more".  ``None`` for a note with no form fields."""
+    if not fields:
+        return None
+    p = _prepare(form, fields, link)
+    lines = [row.as_plain() for row in p.top]
+    if p.system is not None:
+        lines.append(p.system.as_plain())
+    if p.undo is not None:
+        lines.append(p.undo.as_plain())
+    return {
+        "lines": lines,
+        "touch": [c.as_plain() for c in p.touch],
+        "missing": p.missing,
+        "more": [row.as_plain() for row in p.more],
+        "more_missing": p.more_missing,
+    }
 
 
 def _missing(form: Form, fields: Mapping[str, str]) -> str:
@@ -370,14 +513,15 @@ def _lower(label: str) -> str:
     return label[:1].lower() + label[1:]
 
 
-def _more(
+def _more_rows(
     form: Form, fields: Mapping[str, str], asks: bool, said: bool
-) -> tuple[list[str], list[str]]:
+) -> tuple[list[_Row], list[str]]:
     """``(the folded rows, the labels of what is not filled in)``: every field of the form that
     does not stand at the top of the block, and the note's own ``title``.  A field that is
     wanted for these answers and left out is said twice: in its own row and in the summary."""
     top = set(TOP) | ({"new_evidence", "known_ref"} if said else set())
-    rows, absent = [], []
+    rows: list[_Row] = []
+    absent: list[str] = []
     for f in form.fields:
         if f.name in top:
             continue
@@ -386,13 +530,13 @@ def _more(
             continue  # not wanted for these answers: nothing to say of it
         if not value:
             absent.append(f.label)
-        rows.append(_item(f.label, _words(form, fields, f.name), "wide" if len(value) > 60 else ""))
+        rows.append(_Row(f.label, _answer(form, fields, f.name), len(value) > 60))
     if not asks:  # what the note says it does, though it names no thing
         for name in ("action", "thing"):
             if fields.get(name, "").strip():
-                rows.append(_item(form.label_of(name), _words(form, fields, name)))
+                rows.append(_Row(form.label_of(name), _answer(form, fields, name)))
     if fields.get("title", "").strip():
-        rows.append(_item("Title of the note", _words(form, fields, "title"), "wide"))
+        rows.append(_Row("Title of the note", _answer(form, fields, "title"), True))
     return rows, absent
 
 

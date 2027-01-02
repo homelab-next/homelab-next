@@ -367,6 +367,18 @@ PROBES = {
         "Probe of not_shown_why.",
     ),
     "notes": ({"notes": [mark("notes")]}, mark("notes")),
+    "form": (
+        {
+            "form": {
+                "lines": [{"label": "Asks to", "value": mark("form"), "missing": False}],
+                "touch": [],
+                "missing": "",
+                "more": [],
+                "more_missing": "",
+            }
+        },
+        mark("form"),
+    ),
     "modified_param": ({"modified_param": None}, None),
 }
 
@@ -409,3 +421,103 @@ def test_the_hubs_quiet_marks_and_headings_are_kept_and_the_edit_view_has_the_no
     assert {"mk", "hid"} <= set(seen["classes"]) and "b" in seen["tags"]
     edited = one(answers, ["click", "=Edit"], url=AT_REQUEST)
     assert A.RTL_WORDS in edited["view"]
+
+
+# ---------------------------------------------------------------- the proposal form
+SAMPLE_FORM = {
+    "lines": [
+        {"label": "Asks to", "value": "change print queue port 631", "missing": False},
+        {"label": "What is wrong", "value": "Labels stopped printing.", "missing": False},
+        {"label": "System", "value": "The status hub", "missing": False},
+    ],
+    "touch": [
+        {"label": "Changes access", "value": "yes", "yes": True, "missing": False},
+        {"label": "Deletes", "value": "no", "yes": False, "missing": False},
+        {"label": "Other systems", "value": "not filled in", "yes": False, "missing": True},
+    ],
+    "missing": "Not filled in: way back",
+    "more": [
+        {"label": "Kind of thing", "value": "a program that runs", "missing": False},
+        {"label": "New or known", "value": "not filled in", "missing": True},
+    ],
+    "more_missing": "not filled in: New or known",
+}
+
+
+@in_jsdom
+def test_the_proposal_form_draws_above_the_text_and_without_key_looks_as_today(lab):
+    answers = asked(lab, row({"content": PLAN}))
+    r = answers[REQUEST]["doc"]["request"]
+    assert r["form"] is None
+    plain = one(answers, url=AT_REQUEST)
+    older = one(
+        edit(answers, REQUEST, request={k: v for k, v in r.items() if k != "form"}),
+        url=AT_REQUEST,
+    )
+    assert plain["view"] == older["view"] and plain["buttons"] == older["buttons"]
+    assert "apform" not in plain["classes"] and "afnote" not in plain["classes"]
+
+    shown = one(edit(answers, REQUEST, request={**r, "form": SAMPLE_FORM}), url=AT_REQUEST)
+    assert {"apform", "afmore", "aftouch"} <= set(shown["classes"])
+    view = shown["view"]
+    order = [
+        "Asks to",
+        "change print queue port 631",
+        "What is wrong",
+        "Labels stopped printing.",
+        "System",
+        "The status hub",
+        "Changes access: yes",
+        "Not filled in: way back",
+        "more",
+        "not filled in: New or known",
+        "Rotate the keys",
+    ]
+    at = [view.index(part) for part in order]
+    assert at == sorted(at)
+    assert shown["badges"] == plain["badges"]
+    assert "Hold to approve" in shown["buttons"]
+
+    noted = one(
+        edit(
+            answers,
+            REQUEST,
+            request={**r, "form": {"note": "No form fields: written before the form."}},
+        ),
+        url=AT_REQUEST,
+    )
+    assert "afnote" in noted["classes"] and "apform" not in noted["classes"]
+    assert "No form fields: written before the form." in noted["view"]
+    assert "Hold to approve" in noted["buttons"]
+
+    hostile_val = '"><script>alert(1)</script>\x07\u202e'
+    hostile_form = {
+        "lines": [{"label": "Asks to", "value": hostile_val, "missing": False}],
+        "touch": [],
+        "missing": "",
+        "more": [],
+        "more_missing": "",
+    }
+    safe = one(edit(answers, REQUEST, request={**r, "form": hostile_form}), url=AT_REQUEST)
+    assert "script" not in safe["tags"]
+    assert '"><script>alert(1)</script>' in safe["view"]
+    assert "[U+0007]" in safe["view"] and "[U+202E]" in safe["view"]
+    assert "hid" in safe["classes"]
+
+
+@in_jsdom
+def test_a_changed_form_with_the_same_text_keeps_approves_rules(lab):
+    answers = asked(lab, row({"content": PLAN}))
+    r = answers[REQUEST]["doc"]["request"]
+    first = edit(answers, REQUEST, request={**r, "form": SAMPLE_FORM})
+    second_form = {
+        **SAMPLE_FORM,
+        "lines": [{"label": "Asks to", "value": "change another line", "missing": False}],
+    }
+    second = edit(answers, REQUEST, request={**r, "form": second_form})
+    seen = one(first, ["answers", second], ["tick", 61000], url=AT_REQUEST)
+    assert "change another line" in seen["view"]
+    assert "change print queue port 631" not in seen["view"]
+    assert "This request changed" not in seen["view"]
+    assert "Approve opens in a moment" not in seen["bar"]
+    assert "Hold to approve" in seen["buttons"] and seen["hold"] is not None

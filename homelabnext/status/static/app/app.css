@@ -241,6 +241,25 @@ a.pin { margin: 0 0 10px; }
 .rev.amber { background: #332b04; }
 .rev.sky { background: #0a2633; }
 .rev .m { color: inherit; opacity: .85; }
+/* proposal form on one request: label small, value below, folded "more" */
+.apform { margin: 14px 0; overflow-wrap: anywhere; }
+.afrow { margin-bottom: 10px; }
+.afrow:last-child { margin-bottom: 0; }
+.afl { display: block; font-size: .8125rem; line-height: 1.25; }
+.afv { font-size: .9375rem; line-height: 1.4; }
+.afnf { color: var(--warn); font-weight: 600; }
+.afmiss { margin: 8px 0 0; font-size: .875rem; }
+.aftouch { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; }
+.aftouch:first-child { margin-top: 0; }
+.aftc {
+  display: inline-block; font-size: .8125rem; line-height: 1.3; padding: 3px 9px;
+  border-radius: 8px; background: var(--up);
+}
+.aftc.yes { background: #5a2a0b; color: #ffd9b8; }
+.afmore { margin-top: 8px; }
+.afmore > summary { padding: 8px 0; }
+.afmore > .afrow:first-of-type { margin-top: 4px; }
+.afnote { margin: 10px 0; }
 .md :is(p, ul, ol, blockquote, pre) { margin: 0 0 12px; }
 .md > :last-child { margin-bottom: 0; }
 .md + .card, .md + .m, pre + .card { margin-top: 14px; }

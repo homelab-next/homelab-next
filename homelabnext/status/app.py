@@ -833,10 +833,17 @@ class AppSite:
             became = _decision(*hit, now) if hit else None
             return 404, {**empty, **read, "why": NOT_WAITING, "became": became}
         j = site.judgements(rows, first=rid).get(rid, A.UNREAD)
-        return 200, {**empty, **read, "request": self._one(r, user, can, now, j)}
+        known = site._known_refs(rows) if site.form is not None else None
+        return 200, {**empty, **read, "request": self._one(r, user, can, now, j, known)}
 
     def _one(
-        self, r: Mapping[str, Any], user: str, can: bool, now: float, j: A.Judged = A.UNJUDGED
+        self,
+        r: Mapping[str, Any],
+        user: str,
+        can: bool,
+        now: float,
+        j: A.Judged = A.UNJUDGED,
+        known: Mapping[str, list[tuple[str, str, str]]] | None = None,
     ) -> dict[str, Any]:
         assert self.approvals is not None
         f, texts = _read(r, self.approvals)
@@ -863,6 +870,7 @@ class AppSite:
                 else "".join(A.ApprovalsSite.state_words("readonly", None, now))
             ),
             "review_html": mdsafe.literal(texts.review) if texts.review else None,
+            "form": None if "error" in f else self.approvals.form_data(r, f, known),
             "proposal_html": mdsafe.literal(proposal[1]) if proposal else None,
             "proposal_text": proposal[1] if proposal else None,
             "others": [

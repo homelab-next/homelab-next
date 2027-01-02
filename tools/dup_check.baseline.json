@@ -7,9 +7,9 @@
  },
  "summary": {
   "clones": 59,
-  "duplicated_lines": 982,
-  "total_lines": 337440,
-  "duplicated_percent": 0.29
+  "duplicated_lines": 981,
+  "total_lines": 444293,
+  "duplicated_percent": 0.22
  },
  "increases": [
   {
@@ -289,10 +289,9 @@
   "7b2d1d3e3382e36f": {
    "tokens": 85,
    "lines": 11,
-   "count": 3,
+   "count": 2,
    "files": [
     "conformance/fakes/ntfy_api.py",
-    "conformance/fakes/openai_server.py",
     "conformance/fakes/openbao_api.py",
     "homelabnext/decide/adapter.py"
    ],
@@ -429,7 +428,7 @@
   "b758b548b99917bd": {
    "tokens": 56,
    "lines": 10,
-   "count": 7,
+   "count": 8,
    "files": [
     "homelabnext/lake/cassette.py",
     "homelabnext/lake/duck.py",

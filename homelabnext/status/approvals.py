@@ -2637,6 +2637,39 @@ class ApprovalsSite(records._RecordsPages):
                 self._form_err("known_refs", rid, exc)
         return out
 
+    def _form_fields(
+        self,
+        r: Mapping[str, Any],
+        f: Mapping[str, Any],
+        known: Mapping[str, list[tuple[str, str, str]]] | None = None,
+    ) -> tuple[dict[str, str] | None, Callable[[str], tuple[str, str, str] | None]]:
+        """Read one request's form fields and build the link lookup for "denied before"."""
+        assert self.form is not None
+        rid_id = id_of(r) if isinstance(r, Mapping) else ""
+        body = f.get("body")
+        text = (
+            body[1]
+            if isinstance(body, tuple) and len(body) > 1 and isinstance(body[1], str)
+            else ""
+        )
+        fields = aform.fields_of(text, self.form.names)
+        own = f"{PAGE}?request={urllib.parse.quote(rid_id, safe='')}" if rid_id else ""
+        refs = known or {}
+
+        def _link(name: str) -> tuple[str, str, str] | None:
+            base = name.rsplit("/", 1)[-1]
+            for found in refs.get(base, ()):
+                if not own or found[0] != own:
+                    return found
+            if base.endswith(".md") and not any(c.isspace() for c in name):
+                title = _humanize(_slug_of(base, ""))
+                if title:
+                    date = base[:10] if _DATE_NAME_RE.match(base) else ""
+                    return ("", title, date)
+            return None
+
+        return fields, _link
+
     def _form_block(
         self,
         r: Mapping[str, Any],
@@ -2649,41 +2682,36 @@ class ApprovalsSite(records._RecordsPages):
         stays decidable."""
         if self.form is None:
             return ""
-        rid = ""
+        rid = str(r.get("request_id") or "") if isinstance(r, Mapping) else ""
         try:
-            if isinstance(r, Mapping):
-                rid = str(r.get("request_id") or "")
-                rid_id = id_of(r)
-            else:
-                rid_id = ""
-            body = f.get("body")
-            text = (
-                body[1]
-                if isinstance(body, tuple) and len(body) > 1 and isinstance(body[1], str)
-                else ""
-            )
-            fields = aform.fields_of(text, self.form.names)
+            fields, link = self._form_fields(r, f, known)
             if not fields:
                 return f'<p class="oldform">{_e(aform.NO_FORM)}</p>'
-            own = f"{PAGE}?request={urllib.parse.quote(rid_id, safe='')}" if rid_id else ""
-            refs = known or {}
-
-            def _link(name: str) -> tuple[str, str, str] | None:
-                base = name.rsplit("/", 1)[-1]
-                for found in refs.get(base, ()):
-                    if not own or found[0] != own:
-                        return found
-                if base.endswith(".md") and not any(c.isspace() for c in name):
-                    title = _humanize(_slug_of(base, ""))
-                    if title:
-                        date = base[:10] if _DATE_NAME_RE.match(base) else ""
-                        return ("", title, date)
-                return None
-
-            return aform.block(self.form, fields, _link)
+            return aform.block(self.form, fields, link)
         except Exception as exc:
             self._form_err("form", rid, exc)
             return f'<p class="oldform">{_e(aform.UNREADABLE)}</p>'
+
+    def form_data(
+        self,
+        r: Mapping[str, Any],
+        f: Mapping[str, Any],
+        known: Mapping[str, list[tuple[str, str, str]]] | None = None,
+    ) -> dict[str, Any] | None:
+        """The proposal form of one request as plain data for the phone app, or ``None`` when
+        this site has no form.  Never raises: a note before the form gets ``{"note": NO_FORM}``,
+        and any exception gets ``{"note": UNREADABLE}`` with one line on stderr."""
+        if self.form is None:
+            return None
+        rid = str(r.get("request_id") or "") if isinstance(r, Mapping) else ""
+        try:
+            fields, link = self._form_fields(r, f, known)
+            if not fields:
+                return {"note": aform.NO_FORM}
+            return aform.plain(self.form, fields, link) or {"note": aform.NO_FORM}
+        except Exception as exc:
+            self._form_err("form", rid, exc)
+            return {"note": aform.UNREADABLE}
 
     @staticmethod
     def _score_block(j: Judged, claimed: str, some: bool) -> str:
