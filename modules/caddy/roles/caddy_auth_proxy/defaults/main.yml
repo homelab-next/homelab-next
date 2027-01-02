@@ -6,7 +6,7 @@
 # allowed groups. No upstream: it only answers the edge.
 # caddy_auth_proxy_logical_id (required): the auth-proxy row's registry id, e.g. auth-proxy
 # caddy_auth_proxy_issuer_url (required): the realm's issuer, https://<the IdP's public name>/realms/<realm>
-caddy_auth_proxy_image: "quay.io/oauth2-proxy/oauth2-proxy:v7.15.5-alpine@sha256:8e4bec4f9fe4de10de63070209204075e4407503170aa19893d6e8d99f083d1b"  # caddy-lint: allow the auth proxy (oauth2-proxy), not Caddy: the key is the role's prefix
+caddy_auth_proxy_image: "quay.io/oauth2-proxy/oauth2-proxy:v7.15.6-alpine@sha256:398b6e2ee5b8c9d61ae8f099236568b9eae9cdc28f5645542bb1e03d57d477ed"  # caddy-lint: allow the auth proxy (oauth2-proxy), not Caddy: the key is the role's prefix
 # published on the guest's own address, where the edge dials it (the auth-proxy row's alias
 # resolves to the guest); the hypervisor's per-VM firewall admits no one else on this port
 caddy_auth_proxy_bind: "{{ ansible_host }}"
@@ -37,7 +37,7 @@ caddy_auth_proxy_mem_limit: 128m
 caddy_auth_proxy_start: true
 caddy_auth_proxy_validate_with_docker: true
 caddy_auth_proxy_health_timeout: 10
-# The peers allowed to set X-Forwarded-* (--trusted-proxy-ip, oauth2-proxy 7.15.5; unset it trusts
+# The peers allowed to set X-Forwarded-* (--trusted-proxy-ip, oauth2-proxy 7.15.6; unset it trusts
 # 0.0.0.0/0 and ::/0 and logs a warning). "auto" (the default) trusts exactly one address: the
 # gateway of the proxy's own compose network, read from docker at deploy time. The edge dials the
 # proxy's PUBLISHED port, docker-proxy forwards it, and the proxy sees every connection coming from

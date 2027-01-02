@@ -17,7 +17,7 @@ secret value; those live only in the private overlay.
 | | |
 |---|---|
 | Slot | `tunnel` (provisional: no contract yet), stateless |
-| Product | cloudflared 2026.10.7, `docker.io/cloudflare/cloudflared` pinned by tag and digest |
+| Product | cloudflared 2026.12.2, `docker.io/cloudflare/cloudflared` pinned by tag and digest |
 | Host role | `server`: kind `vm`, baseline `base`, footprint 1 vCPU, 512 MB, 2 GB |
 | Role | `tunnel` (role interface v1), a wrapper of the core `compose_app` |
 | Requires | `cap:secrets` (the token, read by name at deploy time) |
@@ -29,7 +29,7 @@ secret value; those live only in the private overlay.
 
 `roles/tunnel` renders one `compose_app` service:
 
-- **The image** is `repository:tag@sha256:digest` (the multi-arch index digest of 2026.10.7, 16
+- **The image** is `repository:tag@sha256:digest` (the multi-arch index digest of 2026.12.2, 16
   days old when pinned); `tools/pin_freshness.py` watches it.
 - **Remotely managed, so no ingress configuration.** The container is started as
   `tunnel --no-autoupdate --metrics :20241 run --token-file /run/tunnel-join`. There is no config
@@ -126,7 +126,7 @@ The overlay carries every real value ([selection](../../docs/modules/selection.m
 2. **The selection** (`lab/modules.yml`): `slots.tunnel: [{provider: tunnel, instance: edge-tunnel,
    placement: {server: <host>}}]` (the instance name must not be `tunnel`: a module id may not equal a registry service name), and a `grants.egress.tunnel.server: [internet]` grant.
 3. **The registry row** (`lab/services.yml`): `registry/services.yml`'s `tunnel` row renamed to
-   the instance (`edge-tunnel`), `host` the guest's name, `version: "2026.10.7"`, plus at most the lab's own
+   the instance (`edge-tunnel`), `host` the guest's name, `version: "2026.12.2"`, plus at most the lab's own
    `standing`, `backup_job` and `scope`.
 4. **The secret**, by name, in the secret store: `tunnel/token`.
 5. **The role's variables** (`group_vars/mod_tunnel_server.yml`): `tunnel_logical_id: <instance>`.

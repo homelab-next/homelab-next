@@ -3,7 +3,7 @@
 # The ingress rules, public hostnames and Access policies are the tunnel's, in the provider's
 # dashboard; this role renders none of them.
 # tunnel_logical_id (required): the instance's registry id, e.g. edge-tunnel
-tunnel_image: "docker.io/cloudflare/cloudflared:2026.10.7@sha256:4955524aeaa379e154023d5a027c250f7b35041a2e7e950cf13f144bc9b9c5ba"
+tunnel_image: "docker.io/cloudflare/cloudflared:2026.12.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4"
 # the metrics and readiness listener is published on the guest's own address (the inventory's
 # ansible_host), never all interfaces; the guest firewall admits the lab's monitoring
 tunnel_bind: "{{ ansible_host }}"

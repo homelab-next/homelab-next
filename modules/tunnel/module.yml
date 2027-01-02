@@ -22,7 +22,7 @@ version: 0.1.0
 origin: {kind: in-tree}
 product:
   name: cloudflared
-  version: 2026.10.7
+  version: 2026.12.2
 licence:
   kind: open-source
   spdx: Apache-2.0

@@ -419,7 +419,7 @@ def test_the_auth_proxy_signs_in_with_pkce_and_keeps_its_secrets_in_the_env_file
     assert r.returncode == 0, r.stdout + r.stderr
     doc = yaml.safe_load((tmp_path / "app" / "docker-compose.yml").read_text())
     svc = doc["services"]["auth-proxy"]
-    assert svc["image"].startswith("quay.io/oauth2-proxy/oauth2-proxy:v7.15.5-alpine@sha256:")
+    assert svc["image"].startswith("quay.io/oauth2-proxy/oauth2-proxy:v7.15.6-alpine@sha256:")
     assert svc["cap_drop"] == ["ALL"] and svc["read_only"] is True
     assert svc["ports"] == [GUEST + ":4180:4180"]
     env = svc["environment"]

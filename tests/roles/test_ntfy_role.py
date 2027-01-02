@@ -521,7 +521,7 @@ def notify():
         n.close()
 
 
-# The message cache's table as ntfy v2.35.0 creates it (message/cache_sqlite_schema.go,
+# The message cache's table as ntfy v2.38.4 creates it (message/cache_sqlite_schema.go,
 # sqliteCreateTablesQuery), so a change of that schema in a later release breaks a test here.
 REAL_DDL = """
 CREATE TABLE messages (

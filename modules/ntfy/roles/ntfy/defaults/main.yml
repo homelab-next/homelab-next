@@ -3,7 +3,7 @@
 # access entry and token is provisioned from the server's environment at each start (ntfy's
 # auth-users, auth-access and auth-tokens), so what runs is what these settings and the secrets say.
 # ntfy_logical_id (required): the instance's registry id, e.g. notify
-ntfy_image: "docker.io/binwiederhier/ntfy:v2.35.0@sha256:6f0c9abab7b99a978d816611cc90dabb4849b81f60c53114e91cd07931085dc0"
+ntfy_image: "docker.io/binwiederhier/ntfy:v2.38.4@sha256:921f9adcb8687d2e72904519b572f7dafdcba51fc37984d0df5466c88ec15559"
 # published on the guest's own address (the inventory's ansible_host), never all interfaces; the
 # guest firewall admits the lab's publishers
 ntfy_bind: "{{ ansible_host }}"
