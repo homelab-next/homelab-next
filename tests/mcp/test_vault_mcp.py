@@ -843,6 +843,13 @@ def test_socket_owner_user_maps_a_handler_and_refuses_what_it_cannot_name():
     assert socket_owner_user(Handler(), lambda p, lo: None, {7: "someone"}.get) is None
     assert socket_owner_user(Handler(), lambda p, lo: 8, {7: "someone"}.get) is None
 
+    # one look can miss a live connection while others open and close: it looks again, not for ever
+    looks = iter([None, None, 7])
+    assert socket_owner_user(Handler(), lambda p, lo: next(looks), {7: "someone"}.get) == "someone"
+    asked = []
+    assert socket_owner_user(Handler(), lambda p, lo: asked.append(1), {7: "someone"}.get) is None
+    assert len(asked) == 3
+
     def boom(peer, local):
         raise OSError("closed")
 
