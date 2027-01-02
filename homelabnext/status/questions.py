@@ -10,6 +10,7 @@ step of the board that waits on the owner and has no question says so."""
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -32,12 +33,24 @@ STATE_WORDS = {
     "withdrawn": "Withdrawn",
 }
 _ID = re.compile(r"[A-Za-z0-9-]{1,40}")
-_ITEM = re.compile(r"(PRJ-\d+(\.\d+)?|C-\d+)")
+_ITEM = re.compile(r"(PRJ-\d+|C-\d+)(\.\d+)?")
 _GONE = "something no longer on the board"
 
 
+def _readable(v: Any) -> bool:
+    return isinstance(v, (str, int, float)) and not isinstance(v, bool)
+
+
 def _text(v: Any) -> str:
-    return R._t(v).strip() if isinstance(v, (str, int, float)) else ""
+    return R._t(v).strip() if _readable(v) else ""
+
+
+def _opt_text(v: Any) -> tuple[str, bool]:
+    if v is None:
+        return "", True
+    if not _readable(v):
+        return "", False
+    return R._t(v).strip(), True
 
 
 def _strings(v: Any) -> tuple[list[str], bool]:
@@ -58,22 +71,34 @@ def _question(d: Any) -> dict[str, Any] | None:
     if not (_ID.fullmatch(qid) and ask and isinstance(state, str) and state in STATES):
         return None
     whole = True
+    about, ok = _opt_text(d.get("about"))
+    whole = whole and ok
+    why, ok = _opt_text(d.get("why"))
+    whole = whole and ok
+    holds, ok = _opt_text(d.get("holds"))
+    whole = whole and ok
     facts = d.get("facts")
     pairs = []
     if isinstance(facts, Mapping):
         pairs = [[_text(k), _text(v)] for k, v in facts.items()]
-        whole = all(k and v for k, v in pairs)
+        whole = whole and all(k and v for k, v in pairs)
     elif facts is not None:
         whole = False
     given = d.get("options")
     options = []
     if isinstance(given, list):
+        seen_labels: set[str] = set()
         for o in given:
             label = _text(o.get("label")) if isinstance(o, Mapping) else ""
             if not label:
                 whole = False
                 continue
-            then = _text(o.get("then"))
+            folded = label.casefold()
+            if folded in seen_labels:
+                whole = False
+            seen_labels.add(folded)
+            then, ok = _opt_text(o.get("then"))
+            whole = whole and ok
             # only a plain "false" says it can be undone: anything else is warned about
             hard = o.get("hard_to_undo") is not False
             options.append({"label": label, "then": then, "hard_to_undo": hard})
@@ -81,23 +106,27 @@ def _question(d: Any) -> dict[str, Any] | None:
         whole = False
     pick = d.get("pick")
     if isinstance(pick, Mapping) and _text(pick.get("option")) in {o["label"] for o in options}:
-        pick = {"option": _text(pick.get("option")), "because": _text(pick.get("because"))}
+        because, ok = _opt_text(pick.get("because"))
+        whole = whole and ok
+        pick = {"option": _text(pick.get("option")), "because": because}
     else:
         whole = whole and pick is None
         pick = None
     how, all_how = _strings(d.get("how"))
     kind = d.get("kind") if isinstance(d.get("kind"), str) and d.get("kind") in KINDS else None
+    if kind == "decide" and not options:
+        whole = False
     asked = _text(d.get("asked"))[:10]
     return {
         "id": qid,
-        "about": _text(d.get("about")),
+        "about": about,
         "since": asked if R._ISO_DATE.fullmatch(asked) else None,
         "kind": kind,
         "kind_said": KINDS.get(kind or "", "Question"),
         "ask": ask,
-        "why": _text(d.get("why")),
+        "why": why,
         "facts": pairs,
-        "holds": _text(d.get("holds")),
+        "holds": holds,
         "options": options,
         "pick": pick,
         "how": how,
@@ -111,6 +140,9 @@ def _question(d: Any) -> dict[str, Any] | None:
 
 def parse(entries: Sequence[Any]) -> tuple[list[dict[str, Any]], int]:
     """The questions of the file's list, and how many entries could not be read."""
+    ids = Counter(
+        qid for e in entries if isinstance(e, Mapping) and _ID.fullmatch(qid := _text(e.get("id")))
+    )
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
     for entry in entries:
@@ -118,6 +150,8 @@ def parse(entries: Sequence[Any]) -> tuple[list[dict[str, Any]], int]:
         if q is None or q["id"] in seen:
             continue
         seen.add(q["id"])
+        if ids[q["id"]] > 1:
+            q["partly_unread"] = True
         out.append(q)
     return out, len(entries) - len(out)
 
@@ -200,7 +234,7 @@ class Board:
             item = self.items.get(self.named.get(q["id"], ""))
             if item is None:
                 return about or _GONE, None
-            return about, item.short
+            return about or _GONE, item.short
         if item is None:
             item = self.items.get(self.named.get(q["id"], ""))
         if item is None:

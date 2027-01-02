@@ -158,6 +158,30 @@ def test_bad_entries_and_unknown_fields_are_counted_and_crash_nothing(rig):
     assert rig.get(HOME)["decide"] is None
     assert "4 entries of the question list could not be read" in page(rig)
     assert "Part of this question could not be read" in page(rig, "/kanban?question=Q-104")
+    # Q-101 appeared twice in the list: both are partly unread
+    assert doc["questions"][1]["partly_unread"] is True
+    assert "Part of this question could not be read" in page(rig, "/kanban?question=Q-101")
+
+
+def test_a_gone_card_step_of_c_or_prj_says_it_is_no_longer_on_the_board(rig):
+    card_with_step = {
+        "id": "C-11",
+        "title": "Card with steps",
+        "column": "todo",
+        "steps": [step(1, short="Live step")],
+    }
+    board(rig, card_with_step)
+    deliver(
+        rig,
+        question("Q-201", about="C-12.1", asked="2026-09-01"),
+        question("Q-202", about="PRJ-99.1", asked="2026-09-02"),
+        question("Q-203", about="C-11.1", asked="2026-09-03"),
+    )
+    first, second, third = rig.get(PROJECTS)["questions"]
+    assert first["about"] == "something no longer on the board" and first["about_in"] is None
+    assert second["about"] == "something no longer on the board" and second["about_in"] is None
+    assert (third["about"], third["about_in"]) == ("Live step", "Card with steps")
+    assert "About: something no longer on the board" in page(rig, "/kanban?question=Q-201")
 
 
 def test_the_number_on_now_counts_both(rig):

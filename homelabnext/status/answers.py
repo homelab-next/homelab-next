@@ -62,7 +62,9 @@ _HEADERS = {
     "Referrer-Policy": "same-origin",
 }
 _HTML = "text/html; charset=utf-8"
-_SAID = {"recorded": "Recorded.", "already": "Already recorded."}
+BEHIND = "The answer is saved, but it has not reached the lab yet. The hub tries again by itself."
+_SAID = {"recorded": "Recorded.", "already": "Already recorded.", "saved": BEHIND}
+_HARD_EXTRA = 5
 CHANGED = "the question changed or was already answered: read it again"
 HARD_IN_CHAT = "This choice is hard to undo. Give it to the lab in the chat."
 #: what of a question is its state, not what was asked
@@ -176,15 +178,18 @@ class AnswerStore(PersonStore):
             rows = [_row(v) for v in values]
             if judge(rows):
                 return rows[-1]["seq"], False
-            at = self._now()
-            since = datetime.fromtimestamp(self.clock() - 86400, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            now = self.clock()
+            at = datetime.fromtimestamp(now, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            since = datetime.fromtimestamp(now - 86400, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
             (today,) = db.execute(
-                'SELECT count(*) FROM question_answers WHERE "by" = ? AND at > ?',
-                (new["by"], since),
+                'SELECT count(*) FROM question_answers WHERE "by" = ? AND at > ? AND at <= ?',
+                (new["by"], since, at),
             ).fetchone()
-            if len(rows) >= limits.per_question:
-                raise _Full("this question has had as many answers as it takes")
-            if today >= limits.per_day:
+            over_q = len(rows) >= limits.per_question
+            over_d = today >= limits.per_day
+            if (over_q or over_d) and not self._may_change_hard(db, rows, new, limits, now):
+                if over_q:
+                    raise _Full("this question has had as many answers as it takes")
                 raise _Full("that is as many answers as one person gives in a day")
             seq = db.execute(
                 'INSERT INTO question_answers(at, "by", question, digest, mode, options, hard,'
@@ -198,6 +203,50 @@ class AnswerStore(PersonStore):
                     "INSERT INTO answer_messages(answer, text) VALUES (?, ?)", (seq, message)
                 )
             return int(seq), True
+
+    @staticmethod
+    def _may_change_hard(
+        db: Any,
+        rows: Sequence[dict[str, Any]],
+        new: Mapping[str, Any],
+        limits: Limits,
+        now: float,
+    ) -> bool:
+        """Whether ``new`` changes a hard-to-undo answer that is still in its waiting time, within
+        :data:`_HARD_EXTRA` such changes beyond the limit on this question."""
+        answers = [r for r in rows if r["then"] == "open"]
+        if new["then"] != "open" or not answers or not answers[-1]["hard"]:
+            return False
+        last = dict(answers[-1])
+        msg = db.execute(
+            "SELECT told_at FROM answer_messages WHERE answer = ?", (last["seq"],)
+        ).fetchone()
+        last["told_at"] = msg[0] if msg is not None else ""
+        if not _waiting(last, limits.wait_s, now):
+            return False
+        changed = new["mode"] == "explain" or (
+            new["mode"] == "answer"
+            and bool(new["options"])
+            and set(new["options"]) != set(last["options"])
+        )
+        if not changed:
+            return False
+        beyond = 0
+        for i, r in enumerate(rows):
+            if i >= limits.per_question:
+                beyond += 1
+                continue
+            rsince = datetime.fromtimestamp(parse_iso(r["at"]) - 86400, UTC).strftime(
+                "%Y-%m-%dT%H:%M:%SZ"
+            )
+            (before,) = db.execute(
+                "SELECT count(*) FROM question_answers"
+                ' WHERE "by" = ? AND seq < ? AND at > ? AND at <= ?',
+                (r["by"], r["seq"], rsince, r["at"]),
+            ).fetchone()
+            if before >= limits.per_day:
+                beyond += 1
+        return beyond < _HARD_EXTRA
 
     def untold(self) -> list[tuple[int, str]]:
         if not self._exists():
@@ -277,12 +326,19 @@ def digest_of(q: Mapping[str, Any], about: tuple[str, str | None], seqs: Sequenc
     return hashlib.sha256(seen.encode("ascii")).hexdigest()
 
 
-def asked_of(q: Mapping[str, Any], about: tuple[str, str | None]) -> str:
-    """Of what was asked alone: not the question's state, and not the answers on record.  Not the
-    board card either: linking or renaming one later changes none of the question's words."""
+def asked_of(q: Mapping[str, Any], board: Q.Board) -> str:
+    """Of what was asked alone: not the question's state, not the answers on record, and not a
+    card's title in words, only ``about`` and the id of the card or step that names it."""
     asked = {k: v for k, v in q.items() if k not in _NOT_ASKED}
-    seen = json.dumps([asked, [about[0], None]], sort_keys=True, ensure_ascii=True)
+    seen = json.dumps([asked, board.named.get(q["id"], "")], sort_keys=True, ensure_ascii=True)
     return hashlib.sha256(seen.encode("ascii")).hexdigest()
+
+
+def _asked_hashes(q: Mapping[str, Any], board: Q.Board) -> frozenset[str]:
+    """Current and pre-update fingerprints of ``q``, so old rows do not all turn stale."""
+    asked = {k: v for k, v in q.items() if k not in _NOT_ASKED}
+    old = json.dumps([asked, [board.about(q)[0], None]], sort_keys=True, ensure_ascii=True)
+    return frozenset({asked_of(q, board), hashlib.sha256(old.encode("ascii")).hexdigest()})
 
 
 def closed(q: Mapping[str, Any], hard_ok: bool) -> bool:
@@ -342,6 +398,21 @@ def clean_text(raw: str) -> str | None:
 
 def _clock_words(iso: str) -> str:
     return f"{iso[:10]} {iso[11:16]}Z"
+
+
+def _what_words(row: Mapping[str, Any]) -> str:
+    return ", ".join(row["options"]) or (
+        "you asked for a better question" if row["mode"] == "explain"
+        else "you said it is done" if row["mode"] == "done"
+        else "in your own words"
+    )  # fmt: skip
+
+
+def _waiting(row: Mapping[str, Any], wait_s: int, now: float) -> bool:
+    if not row["hard"]:
+        return False
+    due = _due(row, wait_s)
+    return due is None or now < parse_iso(due)
 
 
 def _due(row: Mapping[str, Any], wait_s: int) -> str | None:
@@ -415,35 +486,37 @@ class AnswerFile:
             now = new.pop("checked")
             del new["written"]
             if old == new:
-                if parse_iso(now) - parse_iso(checked) < RECHECK_S:
+                if 0 <= parse_iso(now) - parse_iso(checked) < RECHECK_S:
                     return None
                 return data.replace(
                     f'"written": "{now}"'.encode(), f'"written": "{written}"'.encode(), 1
                 )
         return data
 
-    def _as_asked(self) -> tuple[dict[str, str], set[str]]:
-        """Question id to :func:`asked_of` as it stands now, and the finished ones.  Nothing where
-        the registers cannot be read: every answer then counts as changed."""
+    def _as_asked(self) -> tuple[dict[str, frozenset[str]], set[str], bool]:
+        """Question id to its valid ``asked`` hashes now, the finished ones, and whether the
+        register was read without error.  Nothing where it cannot be read: every answer then stays
+        and counts as changed."""
         if self.registers is None:
-            return {}, set()
+            return {}, set(), False
         try:
             found = self.registers.questions()
-            if not found:
-                return {}, set()
+            if found is None:
+                return {}, set(), False
             board = Q.Board(found[0], self.registers.cards())
         except R.RegisterError as exc:
             _say("the registers", exc)
-            return {}, set()
-        now = {q["id"]: asked_of(q, board.about(q)) for q in found[0]}
-        return now, {q["id"] for q in found[0] if q["state"] in ("done", "withdrawn")}
+            return {}, set(), False
+        now = {q["id"]: _asked_hashes(q, board) for q in found[0]}
+        over = {q["id"] for q in found[0] if q["state"] in ("done", "withdrawn")}
+        return now, over, found[1] == 0
 
     def _document(self) -> bytes:
         by_question = self.store.rows()
-        now, over = self._as_asked()
+        now, over, whole = self._as_asked()
         entries = []
         for qid, rows in by_question.items():
-            if qid in over:
+            if qid in over or (whole and qid not in now):
                 continue
             full = [
                 {
@@ -455,20 +528,24 @@ class AnswerFile:
             answers = [r for r in full if r["then"] == "open"]
             # the answer, or without one (it was given in the chat) the newest message
             judged = [r for r in rows if r["then"] == "open"] or rows
+            changed = judged[-1]["asked"] not in now.get(qid, ())
             entry = {
                 "question": qid,
-                "changed": now.get(qid) != judged[-1]["asked"],
+                "changed": changed,
                 "answer": answers[-1] if answers else None,
                 "earlier": [r["seq"] for r in answers[:-1]],
                 "messages": [r for r in full if r["then"] != "open"],
             }
-            entries.append((rows[-1]["seq"], json.dumps(entry, ensure_ascii=False)))
-        entries.sort(reverse=True)  # the newest first: the oldest are what is left out
+            entries.append((not changed, rows[-1]["seq"], json.dumps(entry, ensure_ascii=False)))
+        entries.sort(reverse=True)  # those that still stand first, then the newest: the rest cut
         written = datetime.fromtimestamp(self.store.clock(), UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-        head = f'{{"schema": "{FILE_SCHEMA}", "written": "{written}", "checked": "{written}", "left_out": '
+        head = (
+            f'{{"schema": "{FILE_SCHEMA}", "written": "{written}", "checked": "{written}", '
+            '"left_out": '
+        )
         room = MAX_FILE_BYTES - len(head) - 64
         kept: list[str] = []
-        for _, text in entries:
+        for _, _, text in entries:
             room -= len(text.encode("utf-8")) + 2
             if room < 0:
                 break
@@ -538,7 +615,7 @@ class AnswerSite:
     def rows(self) -> dict[str, list[dict[str, Any]]] | None:
         """The table; None where it cannot be read.  Also writes a file that is behind."""
         if self._behind:
-            self.export()
+            self._behind = not self.export()
         try:
             return self.store.rows()
         except StoreError as exc:
@@ -554,20 +631,38 @@ class AnswerSite:
             return None
         row = answers[-1]
         now = self.clock()
-        stands = q["state"] != "open" or row["asked"] == asked_of(q, board.about(q))
+        stands = q["state"] != "open" or row["asked"] in _asked_hashes(q, board)
         note = None
-        if q["state"] == "done":
-            state, said = "finished", "Finished"
-        elif q["state"] == "picked_up":
-            state, said = "picked_up", "Picked up"
-            if q["answer_seq"] not in (None, row["seq"]):
-                note = "The lab picked up an earlier answer, not this one."
+        if q["state"] in ("picked_up", "done"):
+            if q["answer_seq"] == row["seq"]:
+                if q["state"] == "done":
+                    state, said = "finished", "Finished"
+                else:
+                    state, said = "picked_up", "Picked up"
+            else:
+                state, said = "recorded", "Recorded"
+                if q["answer_seq"] is None:
+                    note = "The lab took this question up; it did not say which answer it used."
+                elif used := next((r for r in answers if r["seq"] == q["answer_seq"]), None):
+                    note = (
+                        f"The lab used an earlier answer ({_what_words(used)}, "
+                        f"{_clock_words(used['at'])}), not this one."
+                    )
+                else:
+                    note = (
+                        "The lab took this question up; the answer it named is not on record here."
+                    )
         else:
             state, said = "recorded", "Recorded"
-            if not stands:
+            if self._behind:
+                note = BEHIND
+            elif not stands:
                 note = "The question changed after this answer."
             elif row["hard"] and row["told_at"] is None:
-                note = "Not picked up until the message about it has gone out: you can still change it."
+                note = (
+                    "Not picked up until the message about it has gone out: "
+                    "you can still change it."
+                )
             elif row["hard"] and (due := _due(row, self.limits.wait_s)) and now < parse_iso(due):
                 note = f"Not picked up before {_clock_words(due)}: you can still change it."
             elif now - parse_iso(row["at"]) >= self.limits.late_s:
@@ -650,6 +745,11 @@ class AnswerSite:
         if q is None:
             return None
         rows = self.rows()
+        if banner in _SAID.values():
+            if self._behind:
+                banner = BEHIND
+            elif banner == BEHIND:
+                banner = _SAID["recorded"]
         top = f'<p role="status" class="calm">{_e(banner)}</p>' if banner else ""
         main = top + Q.question_html(board, qid, foot=self._foot(q, board, rows, user))
         return self._shell(code, doc, "Question", main)
@@ -674,12 +774,9 @@ class AnswerSite:
             return '<p><span class="s warn">The answers cannot be read just now.</span></p>'
         rows = by_question.get(q["id"], [])
         out = []
-        if said := self.recorded(q, board, rows):
-            what = ", ".join(said["options"]) or (
-                "you asked for a better question" if said["mode"] == "explain"
-                else "you said it is done" if said["mode"] == "done"
-                else "in your own words"
-            )  # fmt: skip
+        said = self.recorded(q, board, rows)
+        if said:
+            what = _what_words(said)
             out.append(
                 f'<h4>Your answer</h4><p><span class="s unknown">{_e(said["said"])}</span> '
                 f"{_e(what)} \u00b7 {_e(said['by'])}, {_e(_clock_words(said['at']))}</p>"
@@ -688,6 +785,10 @@ class AnswerSite:
                 out.append(f"<pre>{_e(said['text'])}</pre>")
             if said["note"]:
                 out.append(f'<p class="muted">{_e(said["note"])}</p>')
+        elif q["state"] in ("picked_up", "done"):
+            out.append(
+                '<p class="muted">The lab took this question up without an answer given here.</p>'
+            )
         for r in rows:
             if r["then"] != "open":
                 when = _e(_clock_words(r["at"]))
@@ -699,7 +800,8 @@ class AnswerSite:
         if not user:
             return "".join([*out, '<p class="muted">Only an approver can answer here.</p>'])
         box = self.box(q, board, rows, user)
-        return "".join([*out, self._forms(q, box)])
+        taken = bool(said and q["answer_seq"] == said["seq"])
+        return "".join([*out, self._forms(q, box, taken=taken)])
 
     @staticmethod
     def _form(hidden: Mapping[str, str], inner: str) -> str:
@@ -708,7 +810,7 @@ class AnswerSite:
         )
         return f'<form method="post" action="{door.ANSWER}">{fields}{inner}</form>'
 
-    def _forms(self, q: Mapping[str, Any], box: Mapping[str, Any]) -> str:
+    def _forms(self, q: Mapping[str, Any], box: Mapping[str, Any], *, taken: bool = False) -> str:
         hidden = {"token": box["token"], "question": q["id"], "digest": box["digest"]}
 
         def words(label: str) -> str:
@@ -719,11 +821,15 @@ class AnswerSite:
             )
 
         def press(mode: str, said: str) -> str:
-            return f'<p><button type="submit" class="btn" name="mode" value="{mode}">{_e(said)}</button></p>'
+            return (
+                f'<p><button type="submit" class="btn" name="mode" value="{mode}">'
+                f"{_e(said)}</button></p>"
+            )
 
         if box["text_only"]:
             inner = words("A message to the lab") + press("answer", "Send the message")
-            return "<h4>The lab has your answer</h4>" + self._form(hidden, inner)
+            head = "<h4>The lab has your answer</h4>" if taken else ""
+            return head + self._form(hidden, inner)
         inner = ""
         if q["kind"] == "decide":
             for n, o in enumerate(q["options"], 1):
@@ -765,10 +871,10 @@ class AnswerSite:
         doc: Mapping[str, Any],
         q: Mapping[str, Any],
         hidden: Mapping[str, str],
-        labels: Sequence[str],
+        positions: Sequence[int],
     ) -> door.Response:
         """The second page of an answer that is hard to undo.  Nothing is written yet."""
-        chosen = [o for o in q["options"] if o["label"] in labels]
+        chosen = [q["options"][p - 1] for p in positions if 1 <= p <= len(q["options"])]
         listed = "".join(
             f"<li><b>{_e(o['label'])}</b>"
             f"{f' <span class={chr(34)}s warn{chr(34)}>{Q.HARD}</span>' if o['hard_to_undo'] else ''}"
@@ -885,7 +991,7 @@ class AnswerSite:
                 hidden = {"token": token, "question": qid, "digest": digest, "options": options,
                           "text": text, "mode": mode}  # fmt: skip
                 self.approvals.access_log.append(user, VIEW, outcome="confirm", question=qid)
-                return self._confirm(document(), q, hidden, labels)
+                return self._confirm(document(), q, hidden, positions)
             message = None
             if hard and self.tells:
                 picked = [known[p - 1] for p in positions]
@@ -896,8 +1002,10 @@ class AnswerSite:
                 )
             new = {"by": user, "question": qid, "digest": digest, "mode": mode, "options": labels,
                    "hard": hard, "text": text, "then": q["state"] if q else "",
-                   "asked": asked_of(q, board.about(q)) if q else ""}  # fmt: skip
+                   "asked": asked_of(q, board) if q else ""}  # fmt: skip
             seq, written = self.store.add(new, judge, limits=self.limits, message=message)
+            if written:
+                self._behind = True
         except _Stale:
             refused = attempt.refuse(409, VIEW, CHANGED)
             if app:
@@ -909,17 +1017,26 @@ class AnswerSite:
         except StoreError as exc:
             _say("the store", exc)
             return attempt.refuse(503, VIEW, "the answer could not be saved")
-        self.approvals.access_log.append(
-            user,
-            VIEW,
-            outcome="ok" if written else "already",
-            question=qid,
-            mode=mode,
-            answer=str(seq),
-        )
-        outcome = "recorded" if written else "already"
-        if written:
-            self.export()
+        try:
+            self.approvals.access_log.append(
+                user,
+                VIEW,
+                outcome="ok" if written else "already",
+                question=qid,
+                mode=mode,
+                answer=str(seq),
+            )
+        except OSError as exc:
+            _say("the access log", exc)
+        if written or self._behind:
+            self._behind = not self.export()
+        if self._behind:
+            if app:
+                doc = {"ok": False, "saved": True, "said": BEHIND, "seq": seq}
+                return 503, "application/json", json.dumps(doc).encode("utf-8"), {}
+            outcome = "saved"
+        else:
+            outcome = "recorded" if written else "already"
         if app:
             doc = {"ok": True, "said": _SAID[outcome], "seq": seq}
             return 200, "application/json", json.dumps(doc).encode("utf-8"), {}

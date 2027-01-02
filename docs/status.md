@@ -2935,11 +2935,15 @@ approval:** it answers its own question, calls no broker and starts nothing.
 - **The record.** The table `question_answers` in the person store's file: rows are only added, and
   triggers refuse a change or a removal. A change before pick-up is a second row, and the latest is
   the answer. After pick-up only a message in words is taken. 20 rows per question and 200 per person
-  in 24 hours, then `429` (`--answers-per-question`, `--answers-per-day`).
+  in 24 hours, then `429` (`--answers-per-question`, `--answers-per-day`); an answer that is hard to
+  undo and still inside its wait can be changed up to 5 times past a limit.
 - **The file for the lab.** After each row, and at start, the hub writes FILE (`answers.json`, schema
   `schemas/status/answers.schema.json`, mode 0640): each open or picked-up question's latest answer,
-  the numbers of earlier ones and any messages. Over 4 MiB the oldest are left out, and `left_out`
-  says how many. Each entry has `changed`: true when the question is no longer as it was answered,
+  the numbers of earlier ones and any messages. A question that is no longer in the register is left
+  out like a finished one; while the register cannot be read, none is. When the file cannot be
+  written, the page says that the answer is saved but has not reached the lab, and the hub tries
+  again by itself. Over 4 MiB the changed entries go first, then the oldest, and `left_out` says how
+  many. Each entry has `changed`: true when the question is no longer as it was answered,
   or cannot be read. The collector makes the file anew when that differs (`hnx status collect
   --answers`), so it follows the register within a pass, and not while the collector does not run.
   Do not act on a changed answer. `checked` is renewed at least every 10 minutes by the same pass:
@@ -2950,7 +2954,9 @@ approval:** it answers its own question, calls no broker and starts nothing.
 - **Picking up.** The lab writes into `questions.yml`: `state: picked_up`, the words of the answer in
   `answer`, and the row's number in `answer_seq`; push it before acting, so that a row is acted on
   once. Later `done` with one sentence as `result`.
-- **What the person sees.** *Recorded*, then *Picked up* (the register names it), then *Finished*.
+- **What the person sees.** *Recorded*, then *Picked up* and *Finished* when `answer_seq` names that
+  answer (otherwise the page says which earlier answer was used, or that none was named or given
+  here).
   After 4 hours (`--answers-late-hours`) an answer nobody picked up says so. Nothing is sent for it.
 - **Copies.** The nightly copy takes the person store through SQLite while answers are on. The hub
   removes no row.
