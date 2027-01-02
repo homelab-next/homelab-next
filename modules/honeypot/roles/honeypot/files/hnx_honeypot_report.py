@@ -182,8 +182,21 @@ def is_external(ip: str) -> bool:
 
 
 def fetch_events():
+    """(attacker events, everything else) of the last 24 hours. Nearly all of a day is our own traffic,
+    which is only counted (139,000 of 150,000 events on 2027-01-01), so the raw text stays in the
+    lake: of each event the address asked for and the client are read, of a payload probe the
+    whole text. Holding every raw text took 1 GiB and the unit was killed for it (2027-01-02)."""
+
+    def field(*names):
+        # NULL for a raw text that is no JSON, and for a field that is empty or no plain value
+        found = ", ".join(f"nullif(json_extract_scalar(raw, '$.{n}'), '')" for n in names)
+        return f"coalesce({found})"
+
     sql = (
-        "SELECT event_type, src_ip, dest_port, alert_signature, raw, cast(event_time as varchar) t "
+        "SELECT event_type, src_ip, dest_port, alert_signature, "
+        f"{field('path', 'url')} AS path, {field('user_agent', 'ua')} AS ua, "
+        "CASE WHEN event_type = 'http_payload' THEN raw END AS raw, "
+        "cast(event_time as varchar) t "
         f"FROM {EVENTS} "
         "WHERE event_time > current_timestamp - interval '24' hour"
     )
@@ -203,6 +216,8 @@ def fetch_events():
             "ip": r[i["src_ip"]],
             "t": r[i["t"]],
             "raw": raw,
+            "path": r[i["path"]],
+            "ua": r[i["ua"]],
             "dport": dport,
             "sig": r[i["alert_signature"]],
         }
@@ -1033,16 +1048,8 @@ def render(ev, enr, xref, brief, internal=(), imds=0, hv=None, pivots=None, note
     now = datetime.now(UTC)
     ips = Counter(e["ip"] for e in ev if e["ip"])
     types = Counter(e["type"] for e in ev)
-    paths = Counter(
-        e["raw"].get("path") or e["raw"].get("url")
-        for e in ev
-        if e["raw"].get("path") or e["raw"].get("url")
-    )
-    uas = Counter(
-        e["raw"].get("user_agent") or e["raw"].get("ua")
-        for e in ev
-        if e["raw"].get("user_agent") or e["raw"].get("ua")
-    )
+    paths = Counter(e["path"] for e in ev if e.get("path"))
+    uas = Counter(e["ua"] for e in ev if e.get("ua"))
     countries = Counter(
         enr.get(ip, {}).get("country") for ip in ips if enr.get(ip, {}).get("country")
     )
