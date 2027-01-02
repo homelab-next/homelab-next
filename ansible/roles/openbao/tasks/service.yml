@@ -2,7 +2,8 @@
 # Start a stopped server; never restart a running one unless openbao_allow_restart, because a
 # restart seals it and only the operator can unseal. A change that needs a restart (the release,
 # the configuration, the unit) is recorded in <state_dir>/restart-owed, merged with what an earlier
-# run recorded, which readiness and health report, until a restart clears it. A new TLS
+# run recorded, which readiness and health report, until the server starts fresh (a start, restart,
+# reboot or crash restart after the record was written) clears it. A new TLS
 # certificate or key needs no restart: the server reloads them on SIGHUP (the unit's ExecReload),
 # staying unsealed.
 - name: Reload systemd when the unit changed
@@ -58,15 +59,48 @@
     path: "{{ openbao_state_dir }}/restart-owed"
   register: openbao_owed_before
 
+- name: Ask when the running server became active
+  ansible.builtin.command:
+    argv:
+      - "{{ openbao_systemctl_cli }}"
+      - show
+      - --property=ActiveEnterTimestamp
+      - --value
+      - --timestamp=unix
+      - "{{ openbao_service }}.service"
+  register: openbao_active_since
+  changed_when: false
+  failed_when: false
+  check_mode: false  # read-only
+  when: >-
+    openbao_running | bool and openbao_owed_before.stat.exists
+    and openbao_restart_reasons | length == 0
+
+- name: Decide whether an earlier restart record is already satisfied by a later start
+  ansible.builtin.set_fact:
+    openbao_owed_stale: >-
+      {{ openbao_running | bool
+         and openbao_owed_before.stat.exists
+         and openbao_restart_reasons | length == 0
+         and (openbao_active_since.rc | default(1)) == 0
+         and ((openbao_active_since.stdout | default('', true) | trim
+               | regex_search('^@[1-9][0-9]*$')) is not none)
+         and openbao_owed_before.stat.mtime is defined
+         and (((openbao_active_since.stdout | trim)[1:] | int)
+              > (openbao_owed_before.stat.mtime | float)) }}
+
 - name: Read the reasons it recorded
   ansible.builtin.slurp:
     src: "{{ openbao_state_dir }}/restart-owed"
   register: openbao_owed_record
-  when: openbao_owed_before.stat.exists
+  when: openbao_owed_before.stat.exists and not openbao_owed_stale | bool
 
 - name: Decide whether a running server needs a restart (merging the reasons already recorded)
   ansible.builtin.set_fact:
-    openbao_needs_restart: "{{ openbao_running | bool and (openbao_restart_reasons | length > 0 or openbao_owed_before.stat.exists) }}"
+    openbao_needs_restart: >-
+      {{ openbao_running | bool
+         and (openbao_restart_reasons | length > 0
+              or (openbao_owed_before.stat.exists and not openbao_owed_stale | bool)) }}
     openbao_owed_reasons: >-
       {{ ((((openbao_owed_record.content | b64decode | from_json).reasons | default([]))
             if openbao_owed_record.content is defined else [])
@@ -105,14 +139,18 @@
       openbao: the running server has not loaded a change
       ({{ openbao_owed_reasons | join(', ') if openbao_owed_reasons else 'recorded by an earlier run' }}).
       A restart SEALS it: restart when the operator can unseal (re-run with
-      openbao_allow_restart: true while they are there).
+      openbao_allow_restart: true while they are there, or restart the unit by hand; a unit
+      started after this record clears it on the next main).
   when: openbao_needs_restart | bool and not openbao_allow_restart | bool
 
 - name: Clear a recorded restart once the server started fresh
   ansible.builtin.file:
     path: "{{ openbao_state_dir }}/restart-owed"
     state: absent
-  when: not openbao_running | bool or (openbao_needs_restart | bool and openbao_allow_restart | bool)
+  when: >-
+    not openbao_running | bool
+    or (openbao_needs_restart | bool and openbao_allow_restart | bool)
+    or openbao_owed_stale | bool
 
 - name: Wait for the listener
   ansible.builtin.wait_for:
