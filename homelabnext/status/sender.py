@@ -98,9 +98,11 @@ _EPISODE = r"[0-9a-f]{16}\.[0-9]{1,12}"
 _OCCURRENCE = re.compile(
     rf"[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}T[0-9]{{2}}:[0-9]{{2}}:[0-9]{{2}}Z|{_EPISODE}|{NEVER}"
 )
-_PERSON = re.compile(r"[^\x00-\x1f\x7f<>{}%\ud800-\udfff]{1,128}")
-_ITEM = re.compile(r"[^\x00-\x1f\x7f\ud800-\udfff]{1,512}")
-_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]+")
+_UNSEEN = r"\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069\ud800-\udfff"
+_PERSON = re.compile(rf"[^{_UNSEEN}<>{{}}%]" + r"{1,128}")
+_ITEM = re.compile(rf"[^{_UNSEEN}]" + r"{1,512}")
+_CONTROL = re.compile(rf"[{_UNSEEN}]+")
+_UNSEEN_ONE = re.compile(rf"[{_UNSEEN}]")
 #: the manifest refuses a task that holds a template marker
 _MARKER = re.compile(r"\{(?=[{%])|<(?=%)|%(?=>)")
 
@@ -130,6 +132,11 @@ def prepare_ledger(store: StateStore, path: Path) -> None:
     store.keys()
     if path.exists():  # a new one gets the mode when it is first written
         path.chmod(LEDGER_MODE)
+
+
+def _log_safe(value: Any) -> str:
+    """``value`` with control, line-break and bidi format characters escaped for a log line."""
+    return _UNSEEN_ONE.sub(lambda m: f"\\u{ord(m.group(0)):04x}", str(value))
 
 
 def _job(key: str, row: Mapping[str, Any]) -> str:
@@ -515,7 +522,7 @@ class Sender:
         try:
             return self._send(*request)
         except (StateError, OSError) as exc:
-            _log.error("the sender could not read or write its own files: %s", exc)
+            _log.error("the sender could not read or write its own files: %s", _log_safe(exc))
             return _answer("state-unreadable")
 
     def _words(self) -> Mapping[str, Any]:
@@ -556,7 +563,7 @@ class Sender:
                     since = occurrence_of(record, spec.interval_s, now)
                 words = said.get(source) or {}
             except (StateError, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-                _log.error("the sender could not read the hub's state or views: %s", exc)
+                _log.error("the sender could not read the hub's state or views: %s", _log_safe(exc))
                 return "state-unreadable"
             except Exception as exc:  # yaml's own errors: still nothing sent, and said so
                 _log.error("the sender could not read the views: %s", type(exc).__name__)
@@ -723,7 +730,13 @@ class Sender:
 
             self._ledger().rewrite(write)
         code, run_id = self._submit(agent, job, task)
-        _log.info("item of source %s, asked by %s: %s (%s)", source, person, code, run_id or "-")
+        _log.info(
+            "item of source %s, asked by %s: %s (%s)",
+            _log_safe(source),
+            person,
+            code,
+            _log_safe(run_id or "-"),
+        )
 
         def note_down(ledger: dict[str, Any]) -> bool:
             if run_id:
@@ -742,7 +755,11 @@ class Sender:
             if run_id or code != "unconfirmed":
                 self._ledger().rewrite(note_down)
         except (StateError, OSError, TypeError) as exc:
-            _log.error("the sender could not note run %s in its ledger: %s", run_id or "-", exc)
+            _log.error(
+                "the sender could not note run %s in its ledger: %s",
+                _log_safe(run_id or "-"),
+                _log_safe(exc),
+            )
         if not run_id:
             return _answer(code)
         return _answer(code, agent=agent, run_id=run_id, sent_by=person, sent_at=iso(now))
@@ -796,10 +813,11 @@ class Sender:
         try:
             result = self.broker.call(self.action, params)
         except (Denied, InvalidArguments) as exc:
-            _log.error("the broker refused the job: %s", getattr(exc, "reason", "invalid"))
+            why = _log_safe(getattr(exc, "reason", "invalid"))
+            _log.error("the broker refused the job: %s", why)
             return "refused", None
         except BrokerError as exc:
-            reason = getattr(exc, "reason", "broker-error")
+            reason = _log_safe(getattr(exc, "reason", "broker-error"))
             _log.error("the broker did not queue the job or did not say: %s", reason)
             unsent = (FileNotFoundError, ConnectionRefusedError, PermissionError)
             return ("broker-down" if isinstance(exc.__context__, unsent) else "unconfirmed"), None
@@ -873,6 +891,6 @@ def serve(
                 try:
                     _answer_one(conn, sender, hub_uid, read_s, clock)
                 except OSError as exc:
-                    _log.warning("a connection to the sender broke: %s", exc)
+                    _log.warning("a connection to the sender broke: %s", _log_safe(exc))
                 except Exception:  # one bad request never ends the service
                     _log.exception("the sender could not answer a request")

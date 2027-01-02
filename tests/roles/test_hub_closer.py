@@ -54,6 +54,7 @@ def test_the_unit_is_a_user_of_its_own_with_no_secret_and_no_network(tmp_path):
     assert served[served.index("--closer-socket") + 1] == argv[argv.index("--socket") + 1]
     collect = _directives(files["hnx-hub-collect.service"])["ExecStart"][0].split()
     assert collect[collect.index("--close-ledger") + 1] == argv[argv.index("--ledger") + 1]
+    assert served[served.index("--close-ledger") + 1] == argv[argv.index("--ledger") + 1]
 
 
 def test_with_the_sender_on_it_reads_the_state_file_through_the_senders_group(tmp_path):

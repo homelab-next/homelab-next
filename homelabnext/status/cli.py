@@ -22,6 +22,7 @@
                      [--registers DIR] [--briefs DIR] [--applies DIR] [--lab-map FILE]
                      [--agent-runs FILE]
                      [--approved DIR] [--approvals-form FILE]
+                     [--closer-socket PATH [--close-ledger FILE]]
                      [--fleet-record DIR] [--file-results DIR] [--attack-tests DIR]
                      [--guests DIR --guests-site SITE [--guests-registry FILE]]
                      [--maps ROOT] [--invariants-results FILE] [--roster FILE]
@@ -446,6 +447,11 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         "--closer-socket",
         help="the socket of 'hnx status closer': serve the page 'Close this alert' and POST "
         "/alert/close (needs approvals: in --agents)",
+    )
+    p.add_argument(
+        "--close-ledger",
+        metavar="FILE",
+        help="the closer's ledger (read only), so an alert closed just now is shown as closed",
     )
     p.add_argument(
         "--answers",
@@ -1481,7 +1487,13 @@ def _close_site(args, specs, approvals):
         return None
     from .close_site import CloseSite
 
-    return CloseSite(approvals, specs, socket=args.closer_socket, state=args.state)
+    return CloseSite(
+        approvals,
+        specs,
+        socket=args.closer_socket,
+        state=args.state,
+        ledger=getattr(args, "close_ledger", None),
+    )
 
 
 def _closer(args, specs, clock: Callable[[], float]) -> int:

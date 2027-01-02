@@ -2968,7 +2968,11 @@ close, no silencing, no case closing and no reopening from the hub.
   leaves them out, and they never replace the alert's id, status or severity.
 - **Where the button is.** On the alert's own page and on its cards and rows in the app (press and
   hold, 0.9 s), and on `GET /hud/alert?item=<source>/<module>/<id>`, a confirm page. Only for a
-  person who may decide on the Approvals page. An alert in a case has no button.
+  person who may decide on the Approvals page. An alert in a case has no button. With
+  `serve --close-ledger FILE`, an alert the closer's ledger records as closed is shown as closed
+  just now without the button or form (`?said=closed` says so only when the ledger has that close),
+  and after a `changed`, `already-closed` or `in-case` refusal the confirm page offers no form until
+  the list is read again.
 - **The reasons.** *Harmless* (resolution *Legitimate*), *Our own test* and *Repaired* (both *True
   Positive Without Impact*), with a note of at most 500 characters. The note is in the case manager
   and, as a parameter of the action, in the broker's audit record: write no password there.
@@ -2986,13 +2990,17 @@ close, no silencing, no case closing and no reopening from the hub.
   new alert.
 - **Switching off.** `status_hub_closer: false` stops the service: no button, and the write answers
   `405`. For good, also remove the broker's grant and disable the closing account.
-- **The daily check.** `hnx status close-check --record FILE --audit DIR` reads the record made with
-  `--account <the closing account's login>` and the broker's audit directory, on a host where one
-  user may read both. Exit 1: a change of that account in the last 7 days has no `alert.close`,
+- **The daily check.** `hnx status close-check --record FILE --audit DIR [--ledger FILE]` reads the
+  record made with `--account <the closing account's login>` and the broker's audit directory, on a
+  host where one user may read both. Exit 1: a change of that account in the last 7 days (counted
+  back from the record's `generated_at`) has no `alert.close`,
   so somebody else may hold its key; or not one `alert.close` that ended well has its change, so
   the wrong account is watched or nothing was closed. One without a change beside others that have
   theirs is named and not red: the handler refused that press (the alert had changed, say), and
-  the audit does not keep what a handler answered.
+  the audit does not keep what a handler answered. With `--ledger` (the closer's ledger, read only),
+  a run explains a change only when the ledger has a matching `closed`, `unsure` or `asking` row for
+  that alert; an unreadable or missing ledger is exit 100 unless no `alert.close` ran yet and the
+  file does not exist yet.
   Exit 100: it could not be measured.
 
 ### The phone app
