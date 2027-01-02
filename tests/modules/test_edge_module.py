@@ -28,7 +28,6 @@ import json
 import os
 import re
 import shutil
-import socket
 import subprocess
 import sys
 import threading
@@ -42,6 +41,7 @@ import yaml
 
 from conformance.protocols.edge import Request, Response
 from conformance.suites import edge as edge_suite
+from homelabnext.conform import ports
 from homelabnext.conform.core import run_checks
 from homelabnext.conform.runner import claimed_checks
 from homelabnext.conform.target import load_target, make_factory
@@ -552,9 +552,7 @@ def test_only_a_trusted_peer_names_the_client_and_upstreams_get_the_same_headers
 
     upstream = http.server.HTTPServer((LOOPBACK, 0), Upstream)
     threading.Thread(target=upstream.serve_forever, daemon=True).start()
-    with socket.socket() as s:
-        s.bind((LOOPBACK, 0))
-        port = s.getsockname()[1]
+    port = ports.free_port(LOOPBACK)
     # the client connects from loopback: trusted itself, or only a documentation address is
     proxy = f"{LOOPBACK}/32" if trusted else f"{PROXY}/32"
     v = _role_vars(caddy_trusted_proxies=[proxy], caddy_client_ip_header="Cf-Connecting-Ip")

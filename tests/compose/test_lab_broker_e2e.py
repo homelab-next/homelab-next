@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import os
 import shutil
-import socket
 import subprocess
 import sys
 import time
@@ -25,6 +24,7 @@ import yaml
 
 from homelabnext.broker.server import BrokerServer, peer_credentials, supported
 from homelabnext.broker.service import BrokerService
+from homelabnext.conform import ports
 
 ROOT = Path(__file__).resolve().parents[2]
 LAB = ROOT / "compose" / "lab-in-a-box"
@@ -58,9 +58,7 @@ def _role(pid: int, role_env: str) -> str | None:
 
 
 def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind((LOOPBACK, 0))
-        return s.getsockname()[1]
+    return ports.free_port(LOOPBACK)
 
 
 @pytest.fixture

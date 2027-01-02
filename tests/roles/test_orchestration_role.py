@@ -39,6 +39,7 @@ import yaml
 from rolerun import fake, run_cases, run_role
 
 from homelabnext import notevault_mcp, repo_mcp
+from homelabnext.conform import ports
 from tests.conform.controller_rig import controller_binary
 from tests.suite_policy import require_tool
 
@@ -67,9 +68,7 @@ SMOKE_ANSWER = "hnx-orchestration-ok"
 
 
 def free_port() -> int:
-    with contextlib.closing(socket.socket()) as s:
-        s.bind((LOOP, 0))
-        return s.getsockname()[1]
+    return ports.free_port(LOOP)
 
 
 def sha(path: Path) -> str:

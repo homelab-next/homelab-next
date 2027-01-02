@@ -28,6 +28,7 @@ from typing import ClassVar
 
 import pytest
 
+from homelabnext.conform import ports
 from homelabnext.events import derive_event_id, validate_event
 
 LOOPBACK = socket.gethostbyname("localhost")  # the stand-in listens here; resolved, never a literal
@@ -262,9 +263,7 @@ def test_transient_refusals_are_held_and_permanent_ones_dropped(forwarder, code,
 
 
 def test_an_unreachable_forwarder_holds_the_event_in_a_bounded_outbox(forwarder, tmp_path):
-    with socket.socket() as s:  # a port nothing listens on
-        s.bind((LOOPBACK, 0))
-        dead = s.getsockname()[1]
+    dead = ports.free_port(LOOPBACK)  # a port nothing listens on
     url = f"http://{LOOPBACK}:{dead}/ingest"
     assert alert.post(url, "Bearer " + "x" * 24, alert.build(ALERT, CFG)) == "held"
     for i in range(alert.OUTBOX_MAX + 5):

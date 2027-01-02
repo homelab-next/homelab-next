@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from conformance.fakes.object_store import FakeObjectStore
+from homelabnext.conform import ports
 from homelabnext.lake import FakeLake
 from homelabnext.lake_receiver import Refused, flusher
 from homelabnext.lake_staging import CURRENT, staging_key
@@ -431,9 +432,7 @@ def test_the_unit_environment_alone_reaches_the_object_store(tmp_path, monkeypat
 
 
 def free_port() -> int:
-    with socket.socket() as s:
-        s.bind((LOOPBACK, 0))
-        return s.getsockname()[1]
+    return ports.free_port(LOOPBACK)
 
 
 def test_the_flusher_survives_a_failing_flush_and_stops_when_told(tmp_path):

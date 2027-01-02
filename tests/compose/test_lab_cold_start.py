@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from homelabnext.conform import ports
 from homelabnext.recovery import stack
 from homelabnext.registry.model import load
 
@@ -250,12 +251,12 @@ def test_a_tier_that_fails_stops_the_tiers_after_it(tmp_path, fake, knob, servic
 
 
 def free_ports(keys):
-    socks = [socket.socket() for _ in keys]
-    for s in socks:
-        s.bind((LOOPBACK, 0))
-    out = {k: str(s.getsockname()[1]) for k, s in zip(keys, socks, strict=True)}
-    for s in socks:
-        s.close()
+    out, seen = {}, set()
+    for k in keys:
+        while (port := ports.free_port(LOOPBACK)) in seen:
+            pass
+        seen.add(port)
+        out[k] = str(port)
     return out
 
 

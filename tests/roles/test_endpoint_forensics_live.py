@@ -50,6 +50,7 @@ from conformance.protocols.endpoint_forensics import (
     UnknownHunt,
 )
 from conformance.suites.endpoint_forensics import SUITE
+from homelabnext.conform import ports
 from homelabnext.conform.adapters.endpoint_forensics import ProgramEndpointForensics, make
 from tests.modules.endpoint_forensics_module import MID, SERVER, SP, env_for, ref, server_defaults
 from tests.modules.endpoint_forensics_script import CYCLE, catalog_doc, load
@@ -68,9 +69,7 @@ GROUP = grp.getgrgid(os.getgid()).gr_name
 
 
 def free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("localhost", 0))
-        return s.getsockname()[1]
+    return ports.free_port("localhost")
 
 
 def sha(path: Path) -> str:

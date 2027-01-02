@@ -26,6 +26,8 @@ from typing import ClassVar
 
 import pytest
 
+from homelabnext.conform import ports
+
 ROOT = Path(__file__).resolve().parents[2]
 FILES = ROOT / "modules" / "lab-checks" / "roles" / "lab_checks" / "files"
 LOOP = ".".join(["127", "0", "0", "1"])
@@ -88,9 +90,7 @@ def test_http_probe_passes_on_the_wanted_status_and_fails_otherwise(server, caps
 
 
 def test_http_probe_fails_when_nothing_answers_and_cannot_measure_a_bad_url():
-    with socket.socket() as s:
-        s.bind((LOOP, 0))
-        port = s.getsockname()[1]
+    port = ports.free_port(LOOP)
     assert probe.main(["http", f"http://{LOOP}:{port}/", "--timeout", "2"]) == 1
     assert probe.main(["http", "ftp://example.invalid/"]) == 100
     assert probe.main(["nonsense"]) == 100
@@ -179,9 +179,7 @@ def test_prom_probe_compares_the_summed_value_and_distinguishes_empty_from_unrea
     assert (
         probe.main(["prom", server, "x", "--eq", "0"]) == 100
     )  # the metrics API refused: cannot measure
-    with socket.socket() as s:
-        s.bind((LOOP, 0))
-        dead = f"http://{LOOP}:{s.getsockname()[1]}"
+    dead = f"http://{LOOP}:{ports.free_port(LOOP)}"
     assert probe.main(["prom", dead, "up", "--eq", "0", "--timeout", "2"]) == 100
 
 
@@ -339,9 +337,7 @@ def test_lake_table_fresh_probe_is_fail_on_an_unknown_table_and_cant_on_network_
         )
         == 1
     )  # 404 is a failure (not "cant measure")
-    with socket.socket() as s:
-        s.bind((LOOP, 0))
-        dead = f"http://{LOOP}:{s.getsockname()[1]}/v1"
+    dead = f"http://{LOOP}:{ports.free_port(LOOP)}/v1"
     assert (
         probe.main(
             [

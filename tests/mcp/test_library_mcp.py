@@ -9,7 +9,6 @@ import ipaddress
 import json
 import os
 import select
-import socket
 import subprocess
 import sys
 import threading
@@ -21,6 +20,7 @@ from pathlib import Path
 import pytest
 
 from homelabnext import library_mcp
+from homelabnext.conform import ports
 from homelabnext.library_mcp import Library, SettingsError, load_settings, main, make_server
 
 LOOP = str(ipaddress.IPv4Address(0x7F000001))
@@ -467,9 +467,7 @@ def test_check(tmp_path, copy_dir, capsys):
 
 
 def test_sigterm_stops_the_child(tmp_path, copy_dir):
-    with socket.socket() as s:
-        s.bind((LOOP, 0))
-        port = s.getsockname()[1]
+    port = ports.free_port(LOOP)
     switch(copy_dir, "lingers")  # it would outlive its closed stdin by itself
     config = write(tmp_path, doc_for(copy_dir, listen_port=port))
     server = subprocess.Popen(

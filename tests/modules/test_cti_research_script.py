@@ -14,7 +14,6 @@ import ipaddress
 import json
 import os
 import re
-import socket
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
@@ -23,6 +22,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from homelabnext.conform import ports
 from tests.modules.cti_research_front import Front
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -450,9 +450,7 @@ def test_a_refused_alert_fails_a_run_whose_research_was_ok(env):
 
 
 def _closed_port_url() -> str:
-    with socket.socket() as s:
-        s.bind(("localhost", 0))
-        port = s.getsockname()[1]
+    port = ports.free_port("localhost")
     return f"http://localhost:{port}/notify"
 
 

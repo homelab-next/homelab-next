@@ -22,6 +22,8 @@ import pytest
 import yaml
 from rolerun import calls, fake, first_run, logging_fake, run_cases, run_role
 
+from homelabnext.conform import ports
+
 ROOT = Path(__file__).resolve().parents[2]
 ANSIBLE = ROOT / "ansible"
 ROLES = ANSIBLE / "roles"
@@ -1053,11 +1055,7 @@ def test_events_bus_listens_on_ipv6_loopback_in_brackets(tmp_path):
 
 
 def _free_port() -> int:
-    import socket
-
-    with socket.socket() as s:
-        s.bind((LOOP, 0))
-        return s.getsockname()[1]
+    return ports.free_port(LOOP)
 
 
 class _Nats:
