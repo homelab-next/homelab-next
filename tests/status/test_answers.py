@@ -6,6 +6,7 @@ answer that is hard to undo, the website and the app.  Synthetic data only."""
 from __future__ import annotations
 
 import ast
+import email.message
 import hashlib
 import html
 import json
@@ -215,12 +216,85 @@ def test_the_file_leaves_out_the_oldest_and_says_how_many(rig, monkeypatch):
     assert rig.file.stat().st_size <= A.MAX_FILE_BYTES
 
 
+def test_questions_that_still_stand_stay_ahead_of_changed_ones_at_the_size_limit(rig, monkeypatch):
+    deliver(rig, question(), question("Q-102"), question("Q-103"))
+    for qid in ("Q-101", "Q-102", "Q-103"):
+        rig.post(rig.fields(qid, text="x" * 1000))
+    deliver(rig, question(), question("Q-102"), question("Q-103", why="Changed."))
+    monkeypatch.setattr(A, "MAX_FILE_BYTES", rig.file.stat().st_size - 500)
+    assert rig.answers.export()
+    doc = rig.filed()
+    assert doc["left_out"] == 1 and [e["question"] for e in doc["questions"]] == ["Q-102", "Q-101"]
+
+
 def test_a_file_that_could_not_be_written_is_written_at_the_next_look(rig):
     rig.answers.path = str(rig.file.parent / "nowhere" / "answers.json")
-    assert rig.post(rig.fields())[0] == 200 and len(rig.table()) == 1
+    fields = rig.fields()
+    code, _head, body = rig.post(fields)
+    assert code == 503 and len(rig.table()) == 1
+    assert json.loads(body) == {"ok": False, "saved": True, "said": A.BEHIND, "seq": 1}
+    assert rig.shown()["recorded"]["note"] == A.BEHIND
+    assert A.BEHIND in page(rig)
+    # the same answer again while behind tries the export again and still tells the truth
+    code, _head, body = rig.post(fields)
+    assert code == 503 and json.loads(body)["saved"] is True and len(rig.table()) == 1
     rig.answers.path = str(rig.file)
     rig.get(PROJECTS)
     assert rig.filed()["questions"][0]["answer"]["seq"] == 1
+    assert rig.shown()["recorded"]["note"] is None
+
+
+def test_the_website_says_when_the_export_is_behind_and_a_failing_log_keeps_it(rig, monkeypatch):
+    rig.answers.path = str(rig.file.parent / "nowhere" / "answers.json")
+    shown = page(rig)
+    form = {**inputs(shown), "options": "1", "mode": "answer"}
+    code, head, _ = rig.post(form, accept="text/html")
+    assert code == 303 and "said=saved" in head["Location"]
+    landed = page(rig, head["Location"])
+    assert A.BEHIND in landed and "Recorded." not in landed
+    rig.answers.path = str(rig.file)
+    assert "Recorded." in page(rig, head["Location"])
+    deliver(rig, question("Q-101"), question("Q-102"))
+
+    def broken_log(*_a, **_kw):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(rig.approvals.access_log, "append", broken_log)
+    assert rig.post(rig.fields("Q-102"))[0] == 200
+    assert {e["question"] for e in rig.filed()["questions"]} == {"Q-101", "Q-102"}
+
+    def crashed_log(*_a, **_kw):
+        assert rig.answers._behind is True
+        raise RuntimeError("boom")
+
+    deliver(rig, question("Q-101"), question("Q-102"), question("Q-103"))
+    monkeypatch.setattr(rig.approvals.access_log, "append", crashed_log)
+    rig.file.unlink()
+    with pytest.raises(RuntimeError):
+        rig.answers.write(
+            next(iter(rig.approvals.front_door.trusted)),
+            _message_headers(rig, body := urllib.parse.urlencode(rig.fields("Q-103")).encode()),
+            lambda n: body[:n],
+            document=rig.document,
+        )
+    assert rig.answers._behind is True
+    rig.get(PROJECTS)
+    assert {e["question"] for e in rig.filed()["questions"]} == {"Q-101", "Q-102", "Q-103"}
+
+
+def _message_headers(r, body, *, length=None):
+    msg = email.message.Message()
+    raw = {
+        **BOTH,
+        "Host": urllib.parse.urlsplit(r.base).netloc,
+        "Origin": r.base,
+        "Content-Type": FORM,
+        "Accept": JSON,
+        "Content-Length": str(len(body) if length is None else length),
+    }
+    for k, v in raw.items():
+        msg[k] = v
+    return msg
 
 
 @pytest.mark.parametrize(
@@ -293,6 +367,55 @@ def test_a_question_read_in_part_or_finished_gets_no_token(rig):
     assert "<form" not in page(rig) and "<form" not in page(rig, "/kanban?question=Q-102")
 
 
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"why": ["not text"]},
+        {"why": {"a": 1}},
+        {"why": True},
+        {"holds": ["not text"]},
+        {"holds": False},
+        {"about": ["PRJ-009.2"]},
+        {"about": True},
+        {"options": [{"label": "Saturday", "then": ["list"], "hard_to_undo": False}]},
+        {"options": [{"label": "Saturday", "then": True, "hard_to_undo": False}]},
+        {"options": [{"label": True, "then": "ok", "hard_to_undo": False}]},
+        {"options": [{"label": {"a": 1}, "then": "ok", "hard_to_undo": False}]},
+        {"pick": {"option": "Saturday", "because": ["list"]}},
+        {"pick": {"option": "Saturday", "because": True}},
+        {"kind": "decide", "options": [], "pick": None},
+        {"kind": "decide", "options": None, "pick": None},
+        {
+            "pick": None,
+            "options": [
+                {"label": "Saturday", "then": "First.", "hard_to_undo": False},
+                {"label": "  saturday  ", "then": "Second.", "hard_to_undo": False},
+            ],
+        },
+    ],
+)
+def test_unreadable_fields_empty_decide_and_duplicate_labels_cannot_be_answered(rig, bad):
+    q, board = rig.answers._find("Q-101")
+    stale_digest = A.digest_of(q, board.about(q), [])
+    token = rig.approvals.door().item_token(door.ANSWER, "Q-101", stale_digest, "operator")
+    deliver(rig, question(**bad))
+    assert rig.shown()["partly_unread"] is True and rig.shown()["reply"] is None
+    shown = page(rig)
+    assert "Part of this question could not be read." in shown and "<form" not in shown
+    post = {"token": token, "question": "Q-101", "digest": stale_digest, "options": "1",
+            "text": "", "mode": "answer"}  # fmt: skip
+    assert rig.post(post)[0] == 409 and rig.table() == []
+
+
+def test_duplicate_question_ids_mark_the_question_partly_unread_and_keep_the_count(rig):
+    deliver(rig, question("Q-101", ask="First?"), question("Q-101", ask="Second?"))
+    doc = rig.get(PROJECTS)
+    assert doc["questions_unread"] == 1
+    assert doc["questions"][0]["partly_unread"] is True and doc["questions"][0]["reply"] is None
+    shown = page(rig)
+    assert "Part of this question could not be read." in shown and "<form" not in shown
+
+
 def test_the_limits_answer_429_and_write_nothing(tmp_path):
     r = AnswerRig(tmp_path, limits=A.Limits(per_question=2, per_day=3))
     try:
@@ -307,6 +430,80 @@ def test_the_limits_answer_429_and_write_nothing(tmp_path):
         assert r.post(r.fields("Q-102", text="e"), EVE)[0] == 403  # the token is the person's
         r.lab.clock.advance(86400)
         assert r.post(r.fields("Q-102", text="e"))[0] == 200
+    finally:
+        r.close()
+
+
+def test_a_waiting_hard_answer_can_be_changed_up_to_five_times_past_the_limits(tmp_path):
+    three = [
+        {"label": "Saturday", "then": "Easy.", "hard_to_undo": False},
+        {"label": "Delete one", "then": "Hard one.", "hard_to_undo": True},
+        {"label": "Delete two", "then": "Hard two.", "hard_to_undo": True},
+    ]
+    r = AnswerRig(tmp_path, limits=A.Limits(per_question=1, per_day=2, wait_s=600), tells=False)
+    try:
+        usual_board(r)
+        deliver(r, question(options=three), question("Q-102", options=three))
+        assert r.post(r.fields(options="2"))[0] == 200  # reaches per_question=1 on Q-101
+        # keeping the same hard option and only editing text is refused
+        assert r.post(r.fields(options="2", text="more words"))[0] == 429
+        for pick in ("3", "2", "3", "2", "3"):  # 5 changes past per_question
+            assert r.post(r.fields(options=pick))[0] == 200
+        assert r.post(r.fields(options="", mode="explain"))[0] == 429  # 6th past the limit
+        # after changing to an easy option or explain, further changes past the limit are refused
+        r.lab.clock.advance(86400)
+        assert r.post(r.fields("Q-102", options="2"))[0] == 200  # reaches per_question=1 on Q-102
+        assert r.post(r.fields("Q-102", options="1"))[0] == 200  # 1st past limit, now easy
+        assert r.post(r.fields("Q-102", options="2"))[0] == 429
+    finally:
+        r.close()
+
+
+def test_a_waiting_hard_answer_past_per_day_and_not_after_its_wait(tmp_path):
+    three = [
+        {"label": "Saturday", "then": "Easy.", "hard_to_undo": False},
+        {"label": "Delete one", "then": "Hard one.", "hard_to_undo": True},
+        {"label": "Delete two", "then": "Hard two.", "hard_to_undo": True},
+    ]
+    r = AnswerRig(tmp_path, limits=A.Limits(per_question=20, per_day=2, wait_s=600), tells=True)
+    try:
+        usual_board(r)
+        deliver(r, question(options=three), question("Q-102", options=three))
+        assert r.post(r.fields("Q-102", options="1"))[0] == 200
+        assert r.post(r.fields("Q-101", options="2"))[0] == 200  # reaches per_day=2, message queued
+        for pick in ("3", "2", "3", "2"):
+            assert r.post(r.fields("Q-101", options=pick))[0] == 200
+        # 5th change beyond per_day: to "I can't answer this yet"
+        assert r.post(r.fields("Q-101", options="", mode="explain"))[0] == 200
+        assert r.post(r.fields("Q-101", options="1"))[0] == 429
+        # once the message has gone out and wait_s has passed, it cannot bypass a limit
+        r.lab.clock.advance(86400)
+        for seq, _ in r.messages():
+            r.store.told(seq)
+        assert r.post(r.fields("Q-101", options="1", text="new day"))[0] == 200
+        assert r.post(r.fields("Q-102", options="2"))[0] == 200  # reaches per_day=2 on Q-102
+        ((msg_seq, _),) = r.messages()
+        r.store.told(msg_seq)
+        r.lab.clock.advance(599)
+        assert r.post(r.fields("Q-102", options="3"))[0] == 200  # still inside wait_s
+        ((msg_seq, _),) = r.messages()
+        r.store.told(msg_seq)
+        r.lab.clock.advance(600)
+        assert r.post(r.fields("Q-102", options="", mode="explain"))[0] == 429
+    finally:
+        r.close()
+
+
+def test_per_day_limit_ignores_rows_dated_in_the_future(tmp_path):
+    r = AnswerRig(tmp_path, limits=A.Limits(per_question=20, per_day=1))
+    try:
+        usual_board(r)
+        deliver(r, question(), question("Q-102"))
+        r.lab.clock.advance(3600)
+        assert r.post(r.fields("Q-102"))[0] == 200
+        r.lab.clock.advance(-3600)  # the clock was set back: Q-102's row now lies in the future
+        assert r.post(r.fields("Q-101"))[0] == 200
+        assert r.post(r.fields("Q-101", text="second today"))[0] == 429
     finally:
         r.close()
 
@@ -368,6 +565,28 @@ def test_a_repeated_field_is_400_and_a_large_body_413(rig):
     body = urllib.parse.urlencode(rig.fields()).encode()
     assert rig.post(body + b"&options=2")[0] == 400
     assert rig.post(body + b"&text=" + b"x" * A.MAX_FORM_BYTES)[0] == 413
+    assert rig.table() == []
+
+
+def test_a_cut_form_is_refused_before_decoding(rig):
+    client = next(iter(rig.approvals.front_door.trusted))
+    body = urllib.parse.urlencode(rig.fields(text="whole")).encode()
+    code, _, out, _ = rig.answers.write(
+        client,
+        _message_headers(rig, body[:-1], length=len(body)),
+        lambda n: body[:-1],
+        document=rig.document,
+    )
+    assert code == 400 and out == b"refused: the form did not arrive whole\n"
+    # cut mid-UTF-8: still "did not arrive whole", never "malformed form"
+    cut_utf8 = b"text=\xc3"
+    code, _, out, _ = rig.answers.write(
+        client,
+        _message_headers(rig, cut_utf8, length=20),
+        lambda n: cut_utf8,
+        document=rig.document,
+    )
+    assert code == 400 and out == b"refused: the form did not arrive whole\n"
     assert rig.table() == []
 
 
@@ -451,6 +670,84 @@ def test_the_website_asks_a_second_time_for_a_hard_answer(rig):
     code, head, _ = rig.post(sent, accept="text/html")
     assert code == 303 and head["Location"] == "/kanban?question=Q-101&said=recorded"
     assert rig.table()[0]["text"] == fields["text"] and len(rig.messages()) == 1
+
+
+def test_confirm_shows_the_options_by_the_positions_pressed_not_by_label(rig):
+    q = question(
+        kind="tell",
+        pick=None,
+        options=[
+            {"label": "Same", "then": "First consequence.", "hard_to_undo": True},
+            {"label": "Same", "then": "Second consequence.", "hard_to_undo": True},
+        ],
+    )
+    _, _, body, _ = rig.answers._confirm(rig.document(), q, {"text": ""}, [2])
+    shown = body.decode()
+    assert "Second consequence." in shown and "First consequence." not in shown
+
+
+def test_picked_up_and_finished_say_which_answer_the_lab_used(rig):
+    # no answer given here at all: the sentence says so, "The lab has your answer" is absent,
+    # and the message form stays as it is today
+    deliver(rig, question("Q-102", state="picked_up", answer="In chat."))
+    q2, b2 = rig.answers._find("Q-102")
+    assert rig.answers.recorded(q2, b2, []) is None
+    shown = page(rig, "/kanban?question=Q-102")
+    assert "The lab took this question up without an answer given here." in shown
+    assert "The lab has your answer" not in shown and 'name="text"' in shown
+    assert rig.post({**inputs(shown), "mode": "answer", "text": "Hold on."})[0] == 200
+    assert rig.shown("Q-102")["recorded"] is None
+    assert "The lab took this question up without an answer given here." in page(
+        rig, "/kanban?question=Q-102"
+    )
+    deliver(rig, question("Q-102", state="done", answer="In chat.", result="Done."))
+    assert "The lab took this question up without an answer given here." in page(
+        rig, "/kanban?question=Q-102"
+    )
+
+    # two answers on Q-101: seq 2 ("Saturday" at T0), then seq 3 ("Delete the old one" at T0+300)
+    deliver(rig, question())
+    _, _, first_body = rig.post(rig.fields(options="1"))
+    seq1 = json.loads(first_body)["seq"]
+    rig.lab.clock.advance(300)
+    _, _, second_body = rig.post(rig.fields(options="2"))
+    seq2 = json.loads(second_body)["seq"]
+
+    # answer_seq missing on picked_up and done
+    deliver(rig, question(state="picked_up", answer="Saturday"))
+    rec = rig.shown()["recorded"]
+    assert (rec["state"], rec["said"]) == ("recorded", "Recorded")
+    assert rec["note"] == "The lab took this question up; it did not say which answer it used."
+    shown = page(rig)
+    assert rec["note"] in shown and "The lab has your answer" not in shown and "<form" in shown
+    deliver(rig, question(state="done", answer="Saturday", result="Copied."))
+    assert rig.shown()["recorded"]["said"] == "Recorded"
+    assert rig.shown()["recorded"]["note"] == rec["note"]
+
+    # answer_seq names the earlier answer (seq1)
+    deliver(rig, question(state="picked_up", answer="Saturday", answer_seq=seq1))
+    rec = rig.shown()["recorded"]
+    assert (rec["state"], rec["said"]) == ("recorded", "Recorded")
+    assert "earlier answer" in rec["note"]
+    assert "Saturday" in rec["note"] and A._clock_words(iso(T0)) in rec["note"]
+    shown = page(rig)
+    assert rec["note"] in shown and "The lab has your answer" not in shown and "<form" in shown
+
+    # answer_seq names the shown answer (seq2)
+    deliver(rig, question(state="picked_up", answer="Delete the old one", answer_seq=seq2))
+    assert rig.shown()["recorded"]["said"] == "Picked up"
+    assert "The lab has your answer" in page(rig)
+    deliver(
+        rig,
+        question(
+            state="done",
+            answer="Delete the old one",
+            answer_seq=seq2,
+            result="Gone.",
+        ),
+    )
+    rec = rig.shown()["recorded"]
+    assert (rec["said"], rec["stands"], rec["note"]) == ("Finished", True, None)
 
 
 def test_the_website_sends_an_easy_answer_at_once(rig):
@@ -789,14 +1086,15 @@ def stands(r):
     assert "The question changed after this answer" not in page(r)
 
 
-def test_a_card_linked_after_the_answer_does_not_change_the_question(rig):
+def test_a_card_linked_after_the_answer_marks_the_question_changed(rig):
     deliver(rig, question(about="the share"))
     project_board(rig)
     rig.post(rig.fields())
     assert rig.shown()["about_in"] is None
     project_board(rig, names="Q-101")
     assert rig.shown()["about_in"] == "Pick a day"
-    stands(rig)
+    assert refreshed(rig) == {"Q-101": True}
+    assert rig.shown()["recorded"]["stands"] is False
 
 
 def test_a_card_renamed_after_the_answer_does_not_change_the_question(rig):
@@ -804,6 +1102,35 @@ def test_a_card_renamed_after_the_answer_does_not_change_the_question(rig):
     project_board(rig, name="Move the files", names="Q-101")
     assert rig.shown()["about_in"] == "Move the files"
     stands(rig)
+    # renaming the step's own title keeps the same id, so the answer still stands
+    board(
+        rig,
+        project(
+            step(2, short="Choose a quiet day", waits_on="operator", question="Q-101"),
+            short="Move the files",
+        ),
+    )
+    assert rig.shown()["about"] == "Choose a quiet day"
+    stands(rig)
+
+
+def test_moving_the_question_to_another_card_or_step_marks_it_changed(rig):
+    rig.post(rig.fields())
+    # register's own about moves to another step
+    deliver(rig, question(about="PRJ-009.3"))
+    assert refreshed(rig) == {"Q-101": True}
+    deliver(rig, question(about="PRJ-009.2"))
+    stands(rig)
+    # the step that names it moves, even with the same short title
+    board(
+        rig,
+        project(
+            step(2, short="Pick a day", waits_on="operator"),
+            step(3, short="Pick a day", waits_on="operator", question="Q-101"),
+            short="Move the share",
+        ),
+    )
+    assert refreshed(rig) == {"Q-101": True}
 
 
 @pytest.mark.parametrize(
@@ -833,11 +1160,38 @@ def test_a_stored_fingerprint_of_a_question_without_a_card_still_counts(rig):
     stands(rig)
 
 
-@pytest.mark.parametrize("text", ["questions: [", "", "questions: []\n"])
+def test_a_stored_old_fingerprint_on_a_board_step_does_not_turn_stale_at_update(rig):
+    (read,) = rig.registers.questions()[0]
+    q_board = A.Q.Board([read], rig.registers.cards())
+    asked = {k: v for k, v in read.items() if k not in ("state", "answer", "answer_seq", "result")}
+    seen = json.dumps([asked, [q_board.about(read)[0], None]], sort_keys=True, ensure_ascii=True)
+    new = {"by": "operator", "question": "Q-101", "digest": "0" * 64, "mode": "answer",
+           "options": ["Saturday"], "hard": False, "text": "", "then": "open",
+           "asked": hashlib.sha256(seen.encode("ascii")).hexdigest()}  # fmt: skip
+    rig.store.add(new, lambda rows: False, limits=A.Limits(), message=None)
+    stands(rig)
+
+
+@pytest.mark.parametrize("text", ["questions: [", ""])
 def test_a_register_that_cannot_tell_marks_the_answer_changed(rig, text):
     rig.post(rig.fields())
     (rig.registers_dir / "questions.yml").write_text(text, encoding="utf-8")
     assert refreshed(rig) == {"Q-101": True}
+
+
+def test_a_question_removed_from_the_register_leaves_the_file_when_read_cleanly(rig):
+    deliver(rig, question(), question("Q-102"))
+    rig.post(rig.fields("Q-101"))
+    rig.post(rig.fields("Q-102"))
+    deliver(rig, question("Q-102"))
+    assert refreshed(rig) == {"Q-102": False} and rig.filed()["left_out"] == 0
+    (rig.registers_dir / "questions.yml").write_text("questions: []\n", encoding="utf-8")
+    assert refreshed(rig) == {} and len(rig.table()) == 2
+    # when the register cannot be read (missing or holding an unread entry), nothing is left out
+    deliver(rig, 7, question("Q-102"))
+    assert refreshed(rig) == {"Q-101": True, "Q-102": False}
+    (rig.registers_dir / "questions.yml").unlink()
+    assert refreshed(rig) == {"Q-101": True, "Q-102": True}
 
 
 def test_the_collectors_pass_leaves_a_file_that_says_the_same(rig):
@@ -968,6 +1322,10 @@ def test_the_collector_renews_checked_and_leaves_written(rig):
     refreshed(rig)
     assert rig.filed() == {**first, "checked": iso(T0 + A.RECHECK_S)}
     assert A.RECHECK_S <= 540  # a pass a minute renews it within ten minutes
+    # a checked time in the future (the clock was set back) is renewed like an old one
+    rig.lab.clock.advance(-60)
+    refreshed(rig)
+    assert rig.filed() == {**first, "checked": iso(T0 + A.RECHECK_S - 60)}
 
 
 @in_jsdom

@@ -264,8 +264,11 @@ class Attempt:
             return self.refuse(411, view, "no Content-Length")
         if length > max_bytes:
             return self.refuse(413, view, "form too large")
+        body = read_body(length)
+        if len(body) < length:
+            return self.refuse(400, view, "the form did not arrive whole")
         try:
-            raw = read_body(length).decode("utf-8")
+            raw = body.decode("utf-8")
             form = urllib.parse.parse_qs(raw, keep_blank_values=True, strict_parsing=bool(raw))
         except (UnicodeDecodeError, ValueError):
             return self.refuse(400, view, "malformed form")
