@@ -22,9 +22,10 @@ not a defence against the agent's own account.
 * A path is cleaned first: relative, no `..`, no hidden segment, no backslash, no NUL, at most 400
   characters.
 * A path outside the grants and a path that does not exist get the same answer
-  (`no such file in this caller's scope: PATH`), which names only the requested path.
-  `show_file_at_commit` answers differently for a granted path that is not at the served head
-  (below); a path outside the grants still gets this answer whether or not it exists.
+  (`no such file in this caller's scope: PATH`), plus up to five granted regular files with a like
+  name when any exist (never anything outside the caller's grants). `show_file_at_commit` answers
+  differently for a granted path that is not at the served head (below); a path outside the grants
+  still gets this answer whether or not it exists.
 * Git's tree decides what a path is. A symlink (mode 120000) and a submodule (160000) are refused,
   and a symlinked directory on the way makes the path not exist; only a regular file is read.
 * Reads are git plumbing (`ls-tree`, `cat-file`, `rev-parse`, `merge-base`) on the commit the

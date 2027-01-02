@@ -46,6 +46,7 @@ repository) and ``callers`` (a list of ``{user, agent, files?, prefixes?, scope_
 from __future__ import annotations
 
 import datetime as dt
+import difflib
 import ipaddress
 import re
 import subprocess
@@ -53,7 +54,7 @@ import sys
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import yaml
@@ -102,6 +103,9 @@ _YAML_MAP_BLOCK = re.compile(
 )
 _YAML_ERR_MAX = 400
 _YAML_NEAR_MAX = 5
+_LIKE_FILE_MAX = 5
+_LIKE_FILE_CUTOFF = 0.6
+_NO_FILE_ERR_MAX = 600
 _GIT_ENV = {
     "PATH": "/usr/bin:/bin",
     "HOME": "/nonexistent",
@@ -537,6 +541,53 @@ def _no_yaml_entry(path: str, asked: str, total: int, near: Sequence[str]) -> st
     return f"{head}{mid}{tail}"
 
 
+def _like_files(path: str, candidates: Sequence[str]) -> list[str]:
+    """The same file name in another folder first, then the closest names."""
+    want = PurePosixPath(path)
+    want_name = want.name.lower()
+    want_stem = want.stem.lower()
+    same: list[str] = []
+    rest: list[str] = []
+    for candidate in candidates:
+        if candidate == path or _NO_CTRL.search(candidate):
+            continue
+        if PurePosixPath(candidate).name.lower() == want_name:
+            same.append(candidate)
+        else:
+            rest.append(candidate)
+    same.sort()
+    if len(same) >= _LIKE_FILE_MAX or not want_stem:
+        return same[:_LIKE_FILE_MAX]
+    matcher = difflib.SequenceMatcher()
+    matcher.set_seq2(want_stem)
+    scored: list[tuple[float, str]] = []
+    for candidate in rest:
+        stem = PurePosixPath(candidate).stem.lower()
+        if not stem:
+            continue
+        matcher.set_seq1(stem)
+        if (
+            matcher.real_quick_ratio() >= _LIKE_FILE_CUTOFF
+            and matcher.quick_ratio() >= _LIKE_FILE_CUTOFF
+            and (ratio := matcher.ratio()) >= _LIKE_FILE_CUTOFF
+        ):
+            scored.append((ratio, candidate))
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    need = _LIKE_FILE_MAX - len(same)
+    return same + [candidate for _, candidate in scored[:need]]
+
+
+def _no_such_file_message(path: str, candidates: Sequence[str]) -> str:
+    base = f"no such file in this caller's scope: {path}"
+    head = f"{base}; files with a like name: "
+    shown: list[str] = []
+    for name in _like_files(path, candidates):
+        if len(head) + len(", ".join([*shown, name])) > _NO_FILE_ERR_MAX:
+            break
+        shown.append(name)
+    return head + ", ".join(shown) if shown else base
+
+
 class NoSuchFile(ToolError):
     """git read the commit's tree, and it has no entry at the path."""
 
@@ -596,10 +647,20 @@ class RepoReader:
             raise ToolError("the configured ref cannot be read")
         return out
 
+    def _no_such_file(self, path: str, caller: Caller | None) -> str:
+        plain = f"no such file in this caller's scope: {path}"
+        if caller is None:
+            return plain
+        try:
+            candidates = self._granted_files(caller)
+        except ToolError:
+            return plain
+        return _no_such_file_message(path, candidates)
+
     def _blob(self, caller: Caller, commit: str, path: str) -> bytes:
         if not caller.covers(path):
-            raise ToolError(f"no such file in this caller's scope: {path}")
-        return self._object(commit, path)
+            raise ToolError(self._no_such_file(path, caller))
+        return self._object(commit, path, caller=caller)
 
     def _entry(self, commit: str, path: str) -> tuple[str, str, str] | None:
         """``(mode, kind, object id)`` of git's tree entry for exactly ``path``, or None when the
@@ -616,12 +677,11 @@ class RepoReader:
             return None
         return fields[0], fields[1], fields[2]
 
-    def _object(self, commit: str, path: str) -> bytes:
+    def _object(self, commit: str, path: str, caller: Caller | None = None) -> bytes:
         """The bytes of a regular file of ``commit``; the caller's grants are checked before."""
-        gone = ToolError(f"no such file in this caller's scope: {path}")
         entry = self._entry(commit, path)
         if entry is None:
-            raise NoSuchFile(str(gone))
+            raise NoSuchFile(self._no_such_file(path, caller))
         mode, kind, sha = entry
         if kind != "blob" or mode not in _REGULAR:
             raise ToolError(_NOT_REGULAR + path)
@@ -630,7 +690,7 @@ class RepoReader:
             raise ToolError("the file is too large to read")
         done = self._git("cat-file", "blob", sha)
         if done.returncode != 0:
-            raise gone
+            raise ToolError(self._no_such_file(path, caller))
         return done.stdout
 
     def _lines(self, caller: Caller, args: Mapping[str, Any], commit: str) -> list[str]:
@@ -638,9 +698,7 @@ class RepoReader:
 
     # -- tools
 
-    def list_repo_files(self, caller: Caller, args: Mapping[str, Any]) -> dict[str, Any]:
-        raw = args.get("prefix")
-        prefix = "" if raw == "" else clean_path(raw, directory=True)
+    def _granted_files(self, caller: Caller, prefix: str = "") -> list[str]:
         queries = set()
         for grant in caller.files + caller.prefixes:  # only what a grant can reach is asked for
             if grant.startswith(prefix):
@@ -660,7 +718,12 @@ class RepoReader:
                 is_file = mode in _REGULAR and kind.startswith("blob")
                 if is_file and caller.covers(path) and path.startswith(prefix):
                     found.add(path)
-        files = sorted(found)
+        return sorted(found)
+
+    def list_repo_files(self, caller: Caller, args: Mapping[str, Any]) -> dict[str, Any]:
+        raw = args.get("prefix")
+        prefix = "" if raw == "" else clean_path(raw, directory=True)
+        files = self._granted_files(caller, prefix)
         cap = self.s.list_max
         return {"prefix": prefix, "files": files[:cap], "count": len(files),
                 "truncated": len(files) > cap}  # fmt: skip
