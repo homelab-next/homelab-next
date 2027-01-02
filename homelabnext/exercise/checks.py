@@ -22,6 +22,7 @@ loopback source address made from the run id (:func:`token`).  Nothing is suppre
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import ipaddress
 import json
@@ -86,7 +87,8 @@ class Check:
     technique: str
     tactic: str
     path: str  # the file it creates and removes ("" for none); ``{m}`` is the marker
-    dirs: tuple[str, ...] = ()  # the folders it makes for that file and removes, outermost first
+    dirs: tuple[str, ...] = ()  # folders made for that file and removed, outermost first
+    sudo: bool = True  # False: run as the SSH login user, without sudo
 
 
 CHECKS: dict[str, Check] = {
@@ -106,6 +108,13 @@ CHECKS: dict[str, Check] = {
     "kernel-module-list": Check("T1547.006", "persistence", "/etc/modules-load.d/{m}.conf"),
     "ssh-refused": Check("T1110.001", "credential-access", ""),
     "dns-listed-name": Check("T1071.004", "command-and-control", ""),
+    "inline-python": Check("T1059.006", "execution", "", sudo=False),
+    "download-to-shell": Check("T1059.004", "execution", "", sudo=False),
+    "interactive-shell": Check("T1059.004", "execution", "", sudo=False),
+    "decoded-to-shell": Check("T1140", "defense-evasion", "", sudo=False),
+    "staged-binary": Check("T1105", "command-and-control", "/dev/shm/{m}", sudo=False),
+    "shadow-read": Check("T1003.008", "credential-access", "", sudo=False),
+    "log-removed": Check("T1070.002", "defense-evasion", "/var/log/{m}.log"),
 }
 
 
@@ -173,17 +182,64 @@ def _ssh_refused(marker: str) -> str:
     )
 
 
+def _check_marker(marker: str) -> None:
+    if not marker or any(bad in marker for bad in ("/", "\0", "\n", "\r", "..")):
+        raise CheckError("marker holds a path separator, traversal or line break")
+
+
 def _paths(name: str, marker: str) -> tuple[str, list[str]]:
     """The quoted file and, deepest first, the quoted folders of a check that makes a file."""
+    _check_marker(marker)
     check = CHECKS[name]
     dirs = [shlex.quote(d.format(m=marker)) for d in reversed(check.dirs)]
     return shlex.quote(check.path.format(m=marker)), dirs
 
 
+def _command_line(name: str, marker: str) -> str | None:
+    """The one-line body of a command check, or None for the older file, DNS and SSH checks."""
+    qm = shlex.quote(marker)
+    if name == "inline-python":
+        prog = shlex.quote(f"print({json.dumps(marker)})")
+        return f"command -v python3 >/dev/null || exit 67; python3 -c {prog}\n"
+    if name == "download-to-shell":
+        cmd = shlex.quote(f"curl -s file:///dev/null | sh # {marker}")
+        return f"command -v curl >/dev/null || exit 67; sh -c {cmd}\n"
+    if name == "interactive-shell":
+        cmd = shlex.quote(f"true # {marker}")
+        return f"command -v bash >/dev/null || exit 67; bash -i -c {cmd} 2>/dev/null\n"
+    if name == "decoded-to-shell":
+        b64 = base64.b64encode(f": {qm}".encode()).decode("ascii")
+        cmd = shlex.quote(f"echo {shlex.quote(b64)} | base64 -d | sh # {marker}")
+        return f"command -v base64 >/dev/null || exit 67; sh -c {cmd}\n"
+    if name == "staged-binary":
+        q, _ = _paths(name, marker)
+        undo = shlex.quote(f"rm -f -- {q}")
+        return (
+            f"trap {undo} EXIT; trap 'exit 1' INT TERM HUP; "
+            f"cp -- /usr/bin/true {q}; {q}; rm -- {q}; trap - EXIT\n"
+        )
+    if name == "shadow-read":
+        return (
+            '[ "$(id -u)" -ne 0 ] || exit 65; command -v grep >/dev/null || exit 67; '
+            f"out=$(LC_ALL=C grep -c {qm} /etc/shadow 2>&1) || true; "
+            "case $out in *'Permission denied'*) ;; *) exit 66 ;; esac\n"
+        )
+    if name == "log-removed":
+        q, _ = _paths(name, marker)
+        undo = shlex.quote(f"rm -f -- {q}")
+        note = shlex.quote(f"# hnx detection check {marker}: removes itself")
+        return (
+            f"trap {undo} EXIT; trap 'exit 1' INT TERM HUP; set -C; "
+            f"printf '%s\\n' {note} > {q}; rm -- {q}; trap - EXIT\n"
+        )
+    return None
+
+
 def script(name: str, marker: str, host: str, dns: ListedDns | None = None) -> str:
-    """The shell text run on the target as root.  It first checks that it is on ``host``.  A file
-    it makes holds one comment line, is never enabled, loaded or run, and is removed on any exit,
-    with the folders made for it."""
+    """The shell text run on the target (as root when ``Check.sudo`` is true, else as the login
+    user).  It first checks that it is on ``host``.  Any file or folder it makes is removed on
+    exit; a persistence file holds one comment line and is never enabled, loaded or run."""
+    _check_marker(marker)
     head = f'set -eu\n[ "$(hostname -s)" = {shlex.quote(host)} ] || exit 64\n'
     if name == "ssh-refused":
         return head + _ssh_refused(marker)
@@ -191,24 +247,31 @@ def script(name: str, marker: str, host: str, dns: ListedDns | None = None) -> s
         if dns is None:
             raise CheckError("the checks file has no listed_dns")
         return head + _LOOKUP.format(name=f"{marker}.{dns.name}", server=dns.resolver)
-    if not CHECKS[name].path:  # .invalid is reserved (RFC 2606): the lookup can only fail
-        return head + f"getent hosts {marker}.invalid >/dev/null 2>&1 || true\n"
+    line = _command_line(name, marker)
+    if line is not None:
+        return head + line
+    if name == "dns-reserved":  # .invalid is reserved (RFC 2606): the lookup can only fail
+        return head + f"getent hosts {shlex.quote(f'{marker}.invalid')} >/dev/null 2>&1 || true\n"
     q, dirs = _paths(name, marker)
     undo = f"rm -f -- {q}"
     make = ""
     if dirs:
         undo += f"; rmdir -- {' '.join(dirs)} 2>/dev/null || true"
         make = f"mkdir -- {' '.join(reversed(dirs))}\n"
+    note = shlex.quote(f"# hnx detection check {marker}: removes itself")
     return head + (
         f"set -C\ntrap {shlex.quote(undo)} EXIT\ntrap 'exit 1' INT TERM HUP\n{make}"
-        f"printf '# hnx detection check {marker}: removes itself\\n' > {q}\nsleep 5\n"
+        f"printf '%s\\n' {note} > {q}\nsleep 5\n"
     )
 
 
-#: how the runner's own removal is started.  The paths go in on standard input, never on a command
-#: line: ``sudo`` logs its command line, and an alert on that log would hold the marker and be read
-#: as the SIEM having seen the technique
+#: how the script and the runner's own removal are started, as root (``Check.sudo``) or as the
+#: login user.  The script and paths go in on standard input, never on a command line: ``sudo``
+#: logs its command line, and an alert on that log would hold the marker and pass for the technique
+RUN = "sudo -n sh -s"
+USER_RUN = "sh -s"
 CLEANUP = "sudo -n sh -eu -s"
+USER_CLEANUP = "sh -eu -s"
 
 
 def cleanup_script(name: str, marker: str) -> str:
@@ -515,12 +578,14 @@ def run_check(
     record("stopped", "not_run", started)  # on disk before anything happens on the target
     if name in QUIET:
         atomic_write_text(last, started.isoformat() + "\n")
+    shell = RUN if check.sudo else USER_RUN
+    clean_shell = CLEANUP if check.sudo else USER_CLEANUP
     code, out, cleanup = 255, "", "none"
     try:
-        code, out = remote(dest, "sudo -n sh -s", text)
+        code, out = remote(dest, shell, text)
     finally:
         if path:  # again, whatever happened, and then look: the script's own trap is not trusted
-            gone, _ = remote(dest, CLEANUP, cleanup_script(name, marker))
+            gone, _ = remote(dest, clean_shell, cleanup_script(name, marker))
             cleanup = "clean" if gone == 0 else "NOT VERIFIED: look for " + path
     finished = now()
     rec = record(*(("finished", "success") if code == 0 else ("failed", "not_run")), finished)
