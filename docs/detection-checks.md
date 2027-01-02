@@ -62,10 +62,23 @@ listed_dns:
 | `kernel-module-list` | T1547.006 | a comment-only file in `/etc/modules-load.d`, naming no module, 5 s | nothing |
 | `ssh-refused` | T1110.001 | one sign-in as `claude` from the target to itself, with no key or password | the refusal in the logs |
 | `dns-listed-name` | T1071.004 | one question for a listed name to your own resolver, recursion off | the question in the logs |
+| `inline-python` | T1059.006 | `python3 -c` printing the marker, login user, instant | nothing |
+| `download-to-shell` | T1059.004 | `curl -s file:///dev/null | sh` in `sh -c`, instant | nothing |
+| `interactive-shell` | T1059.004 | `bash -i -c` running `true`, login user, instant | nothing |
+| `decoded-to-shell` | T1140 | base64 `: <marker>` piped to `base64 -d | sh`, instant | nothing |
+| `staged-binary` | T1105 | `/usr/bin/true` in `/dev/shm`, run once and removed at once | nothing |
+| `shadow-read` | T1003.008 | refused `grep -c` on `/etc/shadow` as login user, instant | nothing |
+| `log-removed` | T1070.002 | a comment-only `.log` in `/var/log`, removed at once | nothing |
 
 The commands are code, not settings. After each run the file and any folder made for it are removed
 again and looked for (the paths go in on standard input, so that `sudo`'s log does not name them). A file check asks whether a change that lasts five seconds is seen: a folder
 that the SIEM agent only scans on a schedule will read `missed`.
+
+The command checks (`inline-python` through `shadow-read`, run as the login user without `sudo`,
+and `log-removed`) test rules over process and file-removal records rather than a five-second file
+watch. They need the Linux audit daemon (`auditd`) on the target recording the commands of login
+sessions and forwarding those records to the SIEM. Without that audit stream, the commands still
+run harmlessly and the check comes out `missed` (or `blind` if the host sends nothing at all).
 
 **`ssh-refused`.** The run stops (`not_run`) if the account exists or if sshd did not answer
 "Permission denied". The source is a loopback address made from the run id: that is how the alert

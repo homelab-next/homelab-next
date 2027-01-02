@@ -3,10 +3,13 @@
 
 from __future__ import annotations
 
+import base64
 import dataclasses
 import ipaddress
 import json
+import os
 import shlex
+import shutil
 import socket
 import struct
 import subprocess
@@ -98,7 +101,7 @@ class Lab:
                 [sys.executable, "-", *args], input=text, capture_output=True, text=True, check=True
             )
             return 0, p.stdout
-        if command == "sudo -n sh -s":
+        if command in (checks.RUN, checks.USER_RUN):
             for rule, at, marked, agent in self.alerts:
                 self.write(rule, at, marked, agent)
             return self.action, ""
@@ -260,7 +263,7 @@ def this_host():
 def moved(text, root):
     """The real shell text, with every folder it writes in moved under ``root``."""
     etc = ("cron.d", "systemd/system", "profile.d", "default", "udev/rules.d", "modules-load.d")
-    for d in (*(f"/etc/{e}" for e in etc), "/home"):
+    for d in (*(f"/etc/{e}" for e in etc), "/home", "/dev/shm", "/var/log"):
         (root / d[1:]).mkdir(parents=True, exist_ok=True)
         text = text.replace(f"{d}/", f"{root}{d}/")
     return text
@@ -270,14 +273,20 @@ def files(root):
     return sorted(str(p.relative_to(root)) for p in root.rglob("*"))
 
 
+def stop_while_file_lives(text, step):
+    if "sleep 5\n" in text:
+        return text.replace("sleep 5\n", f"{step}\n", 1)
+    assert "; rm -- " in text
+    return text.replace("; rm -- ", f"; {step}; rm -- ", 1)
+
+
 @pytest.mark.parametrize("signal", ["INT", "TERM", "HUP"])
 @pytest.mark.parametrize("name", FILE_CHECKS)
 def test_a_check_interrupted_in_the_middle_leaves_nothing(tmp_path, name, signal):
     text = moved(checks.script(name, "hnx-validation-x", this_host()), tmp_path)
     before = files(tmp_path)
     seen = tmp_path.parent / f"{tmp_path.name}.seen"
-    assert "sleep 5\n" in text
-    text = text.replace("sleep 5\n", f"find {tmp_path} -type f > {seen}\nkill -{signal} $$\n")
+    text = stop_while_file_lives(text, f"find {tmp_path} -type f > {seen}; kill -{signal} $$")
     got = subprocess.run(["sh", "-s"], input=text, capture_output=True, text=True)
     assert got.returncode != 0
     assert "hnx-validation-x" in seen.read_text()  # the file was there when it was stopped
@@ -288,7 +297,7 @@ def test_a_check_interrupted_in_the_middle_leaves_nothing(tmp_path, name, signal
 def test_the_runners_own_removal_clears_what_a_killed_script_left(tmp_path, name):
     text = moved(checks.script(name, "hnx-validation-x", this_host()), tmp_path)
     before = files(tmp_path)
-    text = text.replace("sleep 5\n", "kill -KILL $$\n")  # no trap can run
+    text = stop_while_file_lives(text, "kill -KILL $$")  # no trap can run
     subprocess.run(["sh", "-s"], input=text, text=True)
     assert files(tmp_path) != before
     clean = moved(checks.cleanup_script(name, "hnx-validation-x"), tmp_path)
@@ -302,10 +311,13 @@ def test_the_runners_own_removal_clears_what_a_killed_script_left(tmp_path, name
 def test_a_runner_stopped_during_the_action_still_removes(tmp_path, name):
     lab = Lab(tmp_path)
     remote = lab.remote
+    check = checks.CHECKS[name]
+    expected_run = checks.RUN if check.sudo else checks.USER_RUN
+    expected_clean = checks.CLEANUP if check.sudo else checks.USER_CLEANUP
 
     def stopped(dest, command, text):
         got = remote(dest, command, text)
-        if command == "sudo -n sh -s":
+        if command == expected_run:
             raise KeyboardInterrupt
         return got
 
@@ -313,11 +325,11 @@ def test_a_runner_stopped_during_the_action_still_removes(tmp_path, name):
     with pytest.raises(KeyboardInterrupt):
         run(tmp_path, lab, name=name, expect={name: []}, dns=DNS)
     _, last, sent = lab.commands[-1]
-    if checks.CHECKS[name].path:
-        assert last == checks.CLEANUP
+    if check.path:
+        assert last == expected_clean
         assert sent.startswith("rm -f -- ")
     else:  # it makes nothing, so there is nothing to send
-        assert last == "sudo -n sh -s"
+        assert last == expected_run
 
 
 @pytest.mark.parametrize("name", sorted(checks.CHECKS))
@@ -614,3 +626,289 @@ def test_a_bad_list_is_refused(tmp_path, dns):
 def test_a_list_and_a_claim_in_expect_together_are_refused(tmp_path):
     with pytest.raises(checks.CheckError, match="hold the claims"):
         site(tmp_path, dns=TWO, expect={"dns-listed-name": ["900"]})
+
+
+COMMAND_CHECKS = (
+    "inline-python",
+    "download-to-shell",
+    "interactive-shell",
+    "decoded-to-shell",
+    "staged-binary",
+    "shadow-read",
+    "log-removed",
+)
+
+
+def test_the_catalogue_lists_every_check_and_which_ones_use_sudo():
+    assert set(checks.CHECKS) == {
+        "authorized-key",
+        "cron-file",
+        "decoded-to-shell",
+        "dns-listed-name",
+        "dns-reserved",
+        "download-to-shell",
+        "inline-python",
+        "interactive-shell",
+        "kernel-module-list",
+        "log-removed",
+        "profile-script",
+        "service-env-file",
+        "shadow-read",
+        "ssh-refused",
+        "staged-binary",
+        "systemd-unit",
+        "udev-rule",
+        "user-shell-start",
+    }
+    without_sudo = {n for n, c in checks.CHECKS.items() if not c.sudo}
+    assert without_sudo == {
+        "inline-python",
+        "download-to-shell",
+        "interactive-shell",
+        "decoded-to-shell",
+        "staged-binary",
+        "shadow-read",
+    }
+    expected = {
+        "inline-python": ("T1059.006", "execution", "", False),
+        "download-to-shell": ("T1059.004", "execution", "", False),
+        "interactive-shell": ("T1059.004", "execution", "", False),
+        "decoded-to-shell": ("T1140", "defense-evasion", "", False),
+        "staged-binary": ("T1105", "command-and-control", "/dev/shm/{m}", False),
+        "shadow-read": ("T1003.008", "credential-access", "", False),
+        "log-removed": ("T1070.002", "defense-evasion", "/var/log/{m}.log", True),
+    }
+    for name, want in expected.items():
+        c = checks.CHECKS[name]
+        assert (c.technique, c.tactic, c.path, c.sudo) == want
+        # two header lines (set -eu and the hostname check), then one line for the check itself
+        assert len(checks.script(name, "hnx-validation-x", HOST).splitlines()) == 3
+
+
+def _traced_env(tmp_path, sudo_log, audit_log):
+    """Put a fake ``sudo`` and exec tracers ahead of the system tools so real bash runs them."""
+    bins = tmp_path / "trace"
+    bins.mkdir(exist_ok=True)
+    sudo = bins / "sudo"
+    sudo.write_text(
+        f'#!/bin/sh\n[ "$1" = "-n" ] && shift\necho "$*" >> {sudo_log}\nexec "$@"\n',
+        encoding="utf-8",
+    )
+    sudo.chmod(0o755)
+    for tool in ("python3", "sh", "bash", "curl", "base64", "cp", "rm", "grep"):
+        real = shutil.which(tool, path="/usr/bin:/bin")
+        assert real is not None
+        wrapper = bins / tool
+        wrapper.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, sys\n"
+            f"with open({str(audit_log)!r}, 'a', encoding='utf-8') as f:\n"
+            f"    f.write(json.dumps([{tool!r}, *sys.argv[1:]]) + '\\n')\n"
+            f"os.execv({real!r}, [{real!r}, *sys.argv[1:]])\n",
+            encoding="utf-8",
+        )
+        wrapper.chmod(0o755)
+    return {**os.environ, "PATH": f"{bins}:/usr/bin:/bin"}
+
+
+def _observed_event(name, records, root, marker):
+    """The command or path record the rule would match on, taken from what actually ran."""
+    if name == "inline-python":
+        (hit,) = [r for r in records if r[:2] == ["python3", "-c"]]
+        return " ".join(hit)
+    if name == "download-to-shell":
+        (hit,) = [r for r in records if r[:2] == ["sh", "-c"]]
+        assert hit[2] == f"curl -s file:///dev/null | sh # {marker}"
+        assert ["curl", "-s", "file:///dev/null"] in records
+        return " ".join(hit)
+    if name == "interactive-shell":
+        (hit,) = [r for r in records if r[:3] == ["bash", "-i", "-c"]]
+        assert hit[3] == f"true # {marker}"
+        return " ".join(hit)
+    if name == "decoded-to-shell":
+        (hit,) = [r for r in records if r[:2] == ["sh", "-c"]]
+        b64 = base64.b64encode(f": {marker}".encode()).decode("ascii")
+        assert hit[2] == f"echo {b64} | base64 -d | sh # {marker}"
+        assert ["base64", "-d"] in records
+        return " ".join(hit)
+    if name == "staged-binary":
+        staged = f"{root}/dev/shm/{marker}"
+        assert ["cp", "--", "/usr/bin/true", staged] in records
+        assert ["rm", "--", staged] in records
+        return staged
+    if name == "shadow-read":
+        (hit,) = [r for r in records if r[0] == "grep"]
+        assert hit == ["grep", "-c", marker, "/etc/shadow"]
+        return " ".join(hit)
+    assert name == "log-removed"
+    log = f"{root}/var/log/{marker}.log"
+    assert ["rm", "--", log] in records
+    return log
+
+
+@pytest.mark.parametrize("name", COMMAND_CHECKS)
+def test_every_command_check_runs_in_bash_with_fake_sudo_and_marks_its_event(tmp_path, name):
+    host = this_host()
+    root = tmp_path / "fs"
+    sudo_log = tmp_path / "sudo.log"
+    audit_log = tmp_path / "audit.jsonl"
+    env = _traced_env(tmp_path, sudo_log, audit_log)
+    bash = shutil.which("bash", path="/usr/bin:/bin")
+    assert bash is not None
+    lab = Lab(tmp_path)
+    base_remote = lab.remote
+    outputs = []
+
+    def real_bash_remote(dest, command, text):
+        if dest == "ansible@siem.example.com":
+            return base_remote(dest, command, text)
+        lab.commands.append((dest, command, text))
+        rewritten = moved(text.replace(shlex.quote(HOST), shlex.quote(host)), root)
+        p = subprocess.run(
+            [bash, "-c", command], input=rewritten, capture_output=True, text=True, env=env
+        )
+        outputs.append((command, p.returncode, p.stdout, p.stderr))
+        if command in (checks.RUN, checks.USER_RUN) and p.returncode == 0:
+            records = [json.loads(line) for line in audit_log.read_text().splitlines()]
+            observed = _observed_event(name, records, root, lab.marker)
+            entry = {
+                "id": f"1-999998-{HOST}",
+                "timestamp": lab.clock.strftime("%Y-%m-%dT%H:%M:%S.000+0000"),
+                "rule": {"id": "999998"},
+                "agent": {"name": HOST},
+                "data": {"audit": {"command": observed}},
+            }
+            with lab.file.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(entry) + "\n")
+        return p.returncode, p.stdout
+
+    lab.remote = real_bash_remote
+    before = files(root) if root.exists() else None
+    got = run(tmp_path, lab, name=name, expect={name: ["999998"]})
+    assert got["verdict"] == "caught"
+    check = checks.CHECKS[name]
+    assert got["cleanup"] == ("clean" if check.path else "none")
+    if name == "inline-python":
+        assert outputs[0][2].strip() == got["marker"]
+    else:
+        assert outputs[0][2] == ""
+    assert all(err == "" for _, _, _, err in outputs)
+    if check.sudo:
+        assert sudo_log.read_text().splitlines() == ["sh -s", "sh -eu -s"]
+    else:
+        assert not sudo_log.exists()
+    if before is None:
+        before = ["dev", "dev/shm", "etc", "etc/cron.d", "etc/default", "etc/modules-load.d",
+                  "etc/profile.d", "etc/systemd", "etc/systemd/system", "etc/udev",
+                  "etc/udev/rules.d", "home", "var", "var/log"]  # fmt: skip
+    assert files(root) == before
+
+
+@pytest.mark.parametrize(
+    ("name", "missing"),
+    [
+        ("inline-python", "python3"),
+        ("download-to-shell", "curl"),
+        ("interactive-shell", "bash"),
+        ("decoded-to-shell", "base64"),
+        ("shadow-read", "grep"),
+    ],
+)
+def test_a_check_without_its_tool_fails_loudly_and_is_never_missed(tmp_path, name, missing):
+    only = tmp_path / "only"
+    only.mkdir()
+    for tool in ("hostname", "sh", "id"):
+        real = shutil.which(tool, path="/usr/bin:/bin")
+        assert real is not None
+        (only / tool).symlink_to(real)
+    sh = shutil.which("sh", path="/usr/bin:/bin")
+    assert sh is not None
+    env = {"PATH": str(only)}
+    host = this_host()
+    text = checks.script(name, "hnx-validation-x", host)
+    got = subprocess.run([sh, "-s"], input=text, capture_output=True, text=True, env=env)
+    assert got.returncode == 67
+    lab = Lab(tmp_path, alerts=[("5715", 0, False, HOST)], action=got.returncode)
+    result = run(tmp_path, lab, name=name, expect={name: ["999998"]})
+    assert result["verdict"] == "not_run"
+
+
+def test_shadow_read_as_root_does_nothing_and_refuses_readable_shadow(tmp_path):
+    bash = shutil.which("bash", path="/usr/bin:/bin")
+    assert bash is not None
+    stub(tmp_path, "id", "echo 0")
+    env = stub(tmp_path, "grep", f"touch {tmp_path}/ran_grep; exit 2")
+    text = checks.script("shadow-read", "hnx-validation-x", this_host())
+    as_root = subprocess.run([bash, "-s"], input=text, capture_output=True, text=True, env=env)
+    assert as_root.returncode == 65
+    assert not (tmp_path / "ran_grep").exists()
+    stub(tmp_path, "id", "echo 1000")
+    env = stub(tmp_path, "grep", "echo 0; exit 1")  # readable, zero matches: not a kernel refusal
+    readable = subprocess.run([bash, "-s"], input=text, capture_output=True, text=True, env=env)
+    assert readable.returncode == 66
+
+
+def test_nothing_but_file_urls_is_ever_fetched(tmp_path):
+    host = this_host()
+    dns = checks.ListedDns("listed.test", RESOLVER, "sensor-a")
+    for name in checks.CHECKS:
+        text = checks.script(name, "hnx-validation-x", host, dns if name == checks.LISTED else None)
+        for scheme in ("http://", "https://", "ftp://", "scp://", "sftp://"):
+            assert scheme not in text
+    bash = shutil.which("bash", path="/usr/bin:/bin")
+    assert bash is not None
+    env = stub(tmp_path, "curl", f'printf "%s\\n" "$@" > {tmp_path}/curl_args')
+    text = checks.script("download-to-shell", "hnx-validation-x", host)
+    got = subprocess.run([bash, "-s"], input=text, capture_output=True, text=True, env=env)
+    assert got.returncode == 0
+    args = (tmp_path / "curl_args").read_text().splitlines()
+    urls = [a for a in args if not a.startswith("-")]
+    assert urls == ["file:///dev/null"]
+
+
+@pytest.mark.parametrize("name", ["staged-binary", "log-removed"])
+def test_cleanup_removes_only_its_exact_path_and_proves_it_is_gone(tmp_path, name):
+    bash = shutil.which("bash", path="/usr/bin:/bin")
+    assert bash is not None
+    clean = moved(checks.cleanup_script(name, "hnx-validation-x"), tmp_path)
+    rel = checks.CHECKS[name].path.format(m="hnx-validation-x").lstrip("/")
+    target = tmp_path / rel
+    neighbors = [
+        target.parent / "keep",
+        target.parent / f"{target.name}.1",
+        target.parent / f"other-{target.name}",
+    ]
+    for p in (target, *neighbors):
+        p.write_text("stay", encoding="utf-8")
+    assert subprocess.run([bash, "-eu", "-s"], input=clean, text=True).returncode == 0
+    assert not target.exists()
+    assert all(p.read_text(encoding="utf-8") == "stay" for p in neighbors)
+    # when the path is a non-empty folder that rm -f cannot remove, cleanup fails loudly
+    target.mkdir()
+    (target / "stuck").write_text("x", encoding="utf-8")
+    failed = subprocess.run([bash, "-eu", "-s"], input=clean, capture_output=True, text=True)
+    assert failed.returncode != 0
+
+
+def test_markers_with_metacharacters_are_quoted_and_unsafe_markers_refused(tmp_path):
+    host = this_host()
+    for bad in ("hnx\nid", "../etc", "sub/file"):
+        with pytest.raises(checks.CheckError, match="marker"):
+            checks.script("staged-binary", bad, host)
+        with pytest.raises(checks.CheckError, match="marker"):
+            checks.cleanup_script("staged-binary", bad)
+    bash = shutil.which("bash", path="/usr/bin:/bin")
+    assert bash is not None
+    tricky = "hnx-validation $(touch pwn); 'x'"
+    for name in ("inline-python", "download-to-shell", "interactive-shell", "decoded-to-shell"):
+        text = checks.script(name, tricky, host)
+        got = subprocess.run([bash, "-s"], input=text, capture_output=True, text=True, cwd=tmp_path)
+        assert got.returncode == 0
+    for name in ("staged-binary", "log-removed"):
+        text = moved(checks.script(name, tricky, host), tmp_path)
+        clean = moved(checks.cleanup_script(name, tricky), tmp_path)
+        got = subprocess.run([bash, "-s"], input=text, capture_output=True, text=True, cwd=tmp_path)
+        assert got.returncode == 0
+        got = subprocess.run([bash, "-eu", "-s"], input=clean, text=True, cwd=tmp_path)
+        assert got.returncode == 0
+    assert not (tmp_path / "pwn").exists()
