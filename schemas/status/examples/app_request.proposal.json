@@ -60,6 +60,42 @@
     "not_shown_why": null,
     "text_param": "content",
     "notes": [],
+    "form": {
+      "lines": [
+        {
+          "label": "Asks to",
+          "value": "change: sensor-1.example.com, the access keys",
+          "missing": false
+        },
+        {
+          "label": "What is wrong",
+          "value": "The keys are older than CVE-2026-0001.",
+          "missing": false
+        },
+        {
+          "label": "Way back",
+          "value": "not filled in",
+          "missing": true
+        }
+      ],
+      "touch": [
+        {
+          "label": "Changes who may do what",
+          "value": "yes",
+          "yes": true,
+          "missing": false
+        }
+      ],
+      "missing": "Not filled in: Way back",
+      "more": [
+        {
+          "label": "Title",
+          "value": "Rotate keys",
+          "missing": false
+        }
+      ],
+      "more_missing": ""
+    },
     "modified_param": "content",
     "token": "1000000000.0000000000000000000000000000000000000000000000000000000000000000"
   },

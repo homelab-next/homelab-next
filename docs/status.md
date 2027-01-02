@@ -2039,7 +2039,10 @@ dropped; a note written before the form says `No form fields: written before the
 the form of a note cannot be read, the card says so and stays decidable.  The board ends with a
 folded list of what the agents could not say, of the cards that still wait.  A request that says it
 was denied before links the earlier note when this page has it, and says its name in plain words otherwise.
-Every value and every label is escaped, so nothing an agent wrote becomes markup.  Code:
+Every value and every label is escaped, so nothing an agent wrote becomes markup.  On a hub with a
+form configured, `/app/request.json` carries the same facts as plain data under `form` (or `note`
+when a note has no form or cannot be read), and the phone app draws it above the proposal text with
+*more* folded; it only displays and never changes what is sent or when Approve opens.  Code:
 `homelabnext.status.approval_form`.
 
 **The broker's score.** With the [risk gate](broker.md#risk-gate) on, shadow or enforce, a card

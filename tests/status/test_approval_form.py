@@ -7,6 +7,7 @@ form code fails.  And the page without a form is the page as it was."""
 
 from __future__ import annotations
 
+import html as html_lib
 import json
 import re
 
@@ -17,6 +18,7 @@ from test_app_review import BRIDGE
 from test_approvals import APPROVER, SETTINGS, broker, served  # noqa: F401
 
 from homelabnext.status import approval_form as af
+from homelabnext.status.app import AppSite
 from homelabnext.status.approvals import UNJUDGED, ApprovalsSite, rated
 from homelabnext.status.model import iso
 
@@ -852,3 +854,209 @@ def test_load_checks_byte_limit_duplicate_names_options_and_needed_when(tmp_path
         with pytest.raises(ValueError) as exc:
             af.load(str(p))
         assert 0 < len(str(exc.value)) < 80
+
+
+# ---------------------------------------------------------------- plain() and the phone app
+def plain_of(form, fields, link=None):
+    """One note's plain data: ``fields`` a note's text or the answers."""
+    got = af.fields_of(fields, form.names) if isinstance(fields, str) else fields
+    return af.plain(form, got, link)
+
+
+def _block_words(markup: str) -> str:
+    """The desktop text of ``block()`` (without the phone-only short chip labels)."""
+    no_short = re.sub(r'<span class="phn">.*?</span>', "", markup, flags=re.S)
+    spaced = re.sub(r"</(?:div|summary)>", " ", no_short)
+    return " ".join(html_lib.unescape(re.sub(r"<[^>]*>", "", spaced)).split())
+
+
+def _is_plain_data(value) -> bool:
+    if isinstance(value, (str, bool)):
+        return True
+    if isinstance(value, list):
+        return all(_is_plain_data(v) for v in value)
+    if isinstance(value, dict):
+        return all(isinstance(k, str) and _is_plain_data(v) for k, v in value.items())
+    return False
+
+
+def _plain_parts(data: dict) -> list[str]:
+    parts: list[str] = []
+    for item in data["lines"]:
+        parts.extend([item["label"], item["value"]])
+    for chip in data["touch"]:
+        parts.extend([chip["label"], chip["value"]])
+    if data["missing"]:
+        parts.append(data["missing"])
+    if data["more_missing"]:
+        parts.append(data["more_missing"])
+    for item in data["more"]:
+        parts.extend([item["label"], item["value"]])
+    return parts
+
+
+@pytest.mark.parametrize(
+    "case,link",
+    [
+        (
+            note(
+                action="update",
+                thing="print-example-01 port 631",
+                problem="Labels have not printed.",
+                system="hub",
+                modifies_access="yes",
+                deletes_existing="no",
+                affects_other_systems="yes",
+                kind="service",
+                known="new",
+                undo="Remove the one rule again.",
+                done_when="A test label prints.",
+                title="A proposal",
+            ),
+            None,
+        ),
+        (note(problem="Nothing prints.", system="hub"), None),
+        (
+            note(
+                action="update",
+                thing="t",
+                known="denied_before",
+                known_ref=OLD_NOTE,
+                new_evidence="Only one machine needs the port.",
+                undo="Remove it.",
+                problem="Labels.",
+                system="hub",
+            ),
+            lambda _n: ("/approvals?request=req-older", "Open port 631", "3d ago"),
+        ),
+        (
+            note(
+                action="update",
+                thing="t",
+                known="denied_before",
+                known_ref="a note of last month.md",
+                new_evidence="",
+                problem="p",
+                system="unknown",
+                gap_system="not on the list",
+                undo="u",
+            ),
+            None,
+        ),
+        (note(action="delete", known="adds_to_open"), None),
+    ],
+    ids=["full", "missing", "denied-linked", "unknown-and-unlinked", "fallback-action"],
+)
+def test_plain_matches_block_for_the_same_inputs(form, case, link):
+    markup = block_of(form, case, link)
+    data = plain_of(form, case, link)
+    assert data is not None and _is_plain_data(data)
+    assert json.loads(json.dumps(data)) == data
+    words = _block_words(markup)
+    # every sentence of plain() stands in block()
+    for part in _plain_parts(data):
+        assert " ".join(part.split()) in words
+    # every visible piece of block() stands in plain()
+    plain_words = " ".join(_plain_parts(data))
+    for cls, chunk in re.findall(r'<div class="(fi[^"]*)">(.*?)</div>', markup, flags=re.S):
+        if "touch" in cls:
+            sys_part, *tc_parts = chunk.split('<span class="tc')
+            if sys_text := _block_words(sys_part):
+                assert sys_text in plain_words
+            chips = [_block_words('<span class="tc' + p) for p in tc_parts]
+            assert chips == [f"{c['label']}: {c['value']}" for c in data["touch"]]
+            continue
+        assert _block_words(chunk) in plain_words
+    summary = _block_words(re.search(r"<summary>(.*?)</summary>", markup, flags=re.S).group(1))
+    expected_summary = f"more · {data['more_missing']}" if data["more_missing"] else "more"
+    assert summary == expected_summary
+    assert block_of(form, "---\ntype: proposal\n---\nbody\n") == ""
+    assert plain_of(form, "---\ntype: proposal\n---\nbody\n") is None
+
+
+def test_plain_keeps_hostile_values_as_text_and_cuts_them_like_block(form):
+    long_val = "x" * (af.MAX_VALUE + 120)
+    ctrl_val = "head\x00bell\x07esc\x1b[31m"
+    rtl_val = "left\u202eright\u200fend"
+    fields = {
+        "action": "update",
+        "thing": HOSTILE,
+        "problem": long_val,
+        "system": ctrl_val,
+        "undo": rtl_val,
+        "kind": HOSTILE,
+        "modifies_access": HOSTILE,
+        "title": "y" * (af.MAX_VALUE + 50),
+    }
+    data = af.plain(form, fields)
+    markup = af.block(form, fields)
+    assert data is not None and _is_plain_data(data)
+    by_label = {item["label"]: item["value"] for item in data["lines"] + data["more"]}
+    assert by_label["Asks to"] == f"change {HOSTILE}"
+    assert by_label["What is wrong"] == "x" * af.MAX_VALUE + "…"
+    assert by_label["System"] == ctrl_val
+    assert by_label["Way back"] == rtl_val
+    assert by_label["Kind of thing"] == HOSTILE
+    assert by_label["Title of the note"] == "y" * af.MAX_VALUE + "…"
+    assert data["touch"][0]["value"] == HOSTILE and data["touch"][0]["yes"] is False
+    # cut lengths match block()
+    assert "x" * af.MAX_VALUE + "…" in markup and "x" * (af.MAX_VALUE + 1) not in markup
+    assert "y" * af.MAX_VALUE + "…" in markup and "y" * (af.MAX_VALUE + 1) not in markup
+    assert "&lt;script&gt;" in markup and "&lt;script&gt;" not in json.dumps(data)
+
+
+def test_app_one_with_without_and_raising_form(form, site_of, monkeypatch, capsys):
+    secret = "PRIVATE_FORM_BODY"
+    r = row(
+        1,
+        note(
+            action="update",
+            thing=secret,
+            problem="Labels stopped.",
+            system="hub",
+            modifies_access="yes",
+            undo="Revert rule.",
+        ),
+    )
+    app_none = AppSite(None, approvals=site_of(None, [r]))
+    one_none = app_none._one(r, "operator", True, T0)
+    assert one_none["form"] is None
+
+    app_with = AppSite(None, approvals=site_of(form, [r]))
+    one_with = app_with._one(r, "operator", True, T0)
+    assert one_with["form"] is not None
+    # each site signs with a key of its own, so the tokens differ with or without a form
+    own = {"form", "token"}
+    assert {k: v for k, v in one_with.items() if k not in own} == {
+        k: v for k, v in one_none.items() if k not in own
+    }
+    labels_shown = [item["label"] for item in one_with["form"]["lines"]]
+    assert labels_shown == ["Asks to", "What is wrong", "System", "Way back"]
+    # the list answer stays as it is (no form key)
+    code, listed = app_with._requests(True, "operator")
+    assert code == 200 and "form" not in listed["requests"][0]
+
+    # a note written before the form gets NO_FORM
+    old_r = row(2, note(type="proposal", agent="example-agent"))
+    one_old = AppSite(None, approvals=site_of(form, [old_r]))._one(old_r, "operator", True, T0)
+    assert one_old["form"] == {"note": af.NO_FORM}
+    assert one_old["can_decide"] is True and one_old["token"]
+
+    # a form that raises inside never breaks _one() and logs one line without note text
+    monkeypatch.setattr(af, "plain", lambda *a, **k: (_ for _ in ()).throw(RuntimeError(secret)))
+    one_err = app_with._one(r, "operator", True, T0)
+    assert one_err["form"] == {"note": af.UNREADABLE}
+    assert one_err["digest"] == one_none["digest"] and one_err["token"]
+    err = capsys.readouterr().err
+    assert len(err.splitlines()) == 1
+    assert "RuntimeError" in err and r["request_id"] in err and secret not in err
+
+    class BrokenForm:
+        @property
+        def names(self):
+            raise ValueError(secret)
+
+    one_broken = AppSite(None, approvals=site_of(BrokenForm(), [r]))._one(r, "operator", True, T0)
+    assert one_broken["form"] == {"note": af.UNREADABLE}
+    err2 = capsys.readouterr().err
+    assert len(err2.splitlines()) == 1 and "ValueError" in err2 and secret not in err2

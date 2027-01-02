@@ -305,6 +305,7 @@
         "not_shown_why",
         "text_param",
         "notes",
+        "form",
         "modified_param",
         "token"
       ],
@@ -530,6 +531,31 @@
             "type": "string"
           },
           "description": "The lines the page says about the request beside its texts and parameters."
+        },
+        "form": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "note"
+              ],
+              "properties": {
+                "note": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Why there are no form fields here (a note written before the form, or one whose form could not be read)."
+                }
+              }
+            },
+            {
+              "$ref": "#/$defs/form"
+            }
+          ],
+          "description": "The proposal form of the note, as plain text (the same facts the Approvals card draws); null when this hub has no form or the request could not be read."
         },
         "modified_param": {
           "type": [
@@ -807,6 +833,96 @@
           }
         }
       ]
+    },
+    "form_row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "value",
+        "missing"
+      ],
+      "properties": {
+        "label": {
+          "type": "string",
+          "description": "The label shown for the row (from the labels file, or the card's heading such as \"Asks to\" or \"Denied before\")."
+        },
+        "value": {
+          "type": "string",
+          "description": "The answer in the form's words (\"not filled in\" when left out; \"unknown\" with any gap note when answered unknown)."
+        },
+        "missing": {
+          "type": "boolean",
+          "description": "true: left out or answered unknown."
+        }
+      }
+    },
+    "form": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "One note's proposal form as plain data: the lines at the top, the three \"touches\" chips, what was left out, and the rest under \"more\".",
+      "required": [
+        "lines",
+        "touch",
+        "missing",
+        "more",
+        "more_missing"
+      ],
+      "properties": {
+        "lines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/form_row"
+          },
+          "description": "The lines at the top of the form, in reading order (denied before, asks to, problem, system, way back; each only when present)."
+        },
+        "touch": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "label",
+              "value",
+              "yes",
+              "missing"
+            ],
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1
+              },
+              "value": {
+                "type": "string"
+              },
+              "yes": {
+                "type": "boolean",
+                "description": "true: the note answered yes."
+              },
+              "missing": {
+                "type": "boolean",
+                "description": "true: left out or answered unknown."
+              }
+            }
+          },
+          "description": "The chips that say what the request touches (access, deletes, other systems)."
+        },
+        "missing": {
+          "type": "string",
+          "description": "One line naming the top fields the note left out; empty when none are missing."
+        },
+        "more": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/form_row"
+          },
+          "description": "The folded rows under \"more\": the rest of the form's fields and the note's title."
+        },
+        "more_missing": {
+          "type": "string",
+          "description": "The summary of wanted fields under \"more\" that the note left out; empty when none are missing."
+        }
+      }
     }
   }
 }
